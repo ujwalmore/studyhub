@@ -94,6 +94,32 @@ const SETTINGS_LABELS = {
 };
 const fmtDate = (v) => v ? new Date(v).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
 const fmtDateTime = (v) => v ? new Date(v).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : '—';
+// Tolerate older/alternate notification column names from partial migrations
+// (recipient vs recipient_id, message vs body, url vs link, ...).
+const normalizeNotification = (n) => n && ({
+  ...n,
+  id: n.id ?? n.notification_id ?? `${n.title || 'notification'}-${n.created_at || n.inserted_at || ''}`,
+  title: n.title || 'Notification',
+  body: n.body ?? n.message ?? n.text ?? '',
+  link: n.link ?? n.url ?? n.action_url ?? null,
+  recipient_id: n.recipient_id ?? n.recipient ?? n.user_id ?? n.student_id ?? null,
+  created_at: n.created_at ?? n.inserted_at ?? n.sent_at ?? null,
+});
+const mergeNotifications = (...lists) => {
+  const seen = new Map();
+  lists.flat().filter(Boolean).map(normalizeNotification).forEach(n => {
+    const key = String(n.id).startsWith('local-')
+      ? `local:${n.title}|${n.body}|${n.recipient_id || 'all'}`
+      : String(n.id);
+    if (!seen.has(key)) seen.set(key, n);
+  });
+  // Drop optimistic local copies once the same notification arrives from server.
+  const serverKeys = new Set([...seen.values()].filter(n => !String(n.id).startsWith('local-'))
+    .map(n => `${n.title}|${n.body}|${n.recipient_id || 'all'}`));
+  return [...seen.values()]
+    .filter(n => !String(n.id).startsWith('local-') || !serverKeys.has(`${n.title}|${n.body}|${n.recipient_id || 'all'}`))
+    .sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0));
+};
 const slugify = (v) => String(v || '').toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80);
 const csvCell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
 const downloadCsv = (filename, rows) => {
@@ -150,7 +176,7 @@ export default function App() {
   const [resSort, setResSort] = useState('newest');
   const [resTotal, setResTotal] = useState(0);
   const [resLoading, setResLoading] = useState(false);
-  const [resCounts, setResCounts] = useState(() => Object.fromEntries(resourceSections.map(x => [x.key, x.count])));
+  const [resCounts, setResCounts] = useState(() => Object.fromEntries(resourceSections.map(x => [x.key, null])));
   const [resOptions, setResOptions] = useState({ board: [], sem: [], session: [], year: [] });
   const [board, setBoard] = useState('All');
   const [type, setType] = useState('All');
@@ -228,6 +254,8 @@ export default function App() {
   const [notifReadIds, setNotifReadIds] = useState(() => new Set(JSON.parse(localStorage.getItem('sh_notif_read') || '[]')));
   const [notifOpen, setNotifOpen] = useState(false);
   const [adminNotifications, setAdminNotifications] = useState([]);
+  const [adminNotifError, setAdminNotifError] = useState('');
+  const [adminNotifLoading, setAdminNotifLoading] = useState(false);
   const [notifForm, setNotifForm] = useState({ title: '', body: '', link: '', recipient: 'all', studentSearch: '' });
   const [notifNeedsMigration, setNotifNeedsMigration] = useState(false);
   const pageStackRef = useRef([]);
@@ -296,13 +324,60 @@ export default function App() {
     return () => { stopped = true; clearInterval(t); if (channel) supabase.removeChannel(channel); };
   }, [user?.id]);
 
+  // Admin history is loaded independently of the rest of the dashboard so a
+  // slow/failing payments/orders query can never leave it blank. Tries, in
+  // order: direct select *, unordered select * (older schema), then the
+  // admin_notifications / my_notifications RPCs from migration 0009.
+  async function loadAdminNotifications() {
+    if (!supabase || !isAdmin) return [];
+    setAdminNotifLoading(true);
+    try {
+      let rows = null; let lastError = null;
+      let res = await supabase.from('notifications')
+        .select('*').order('created_at', { ascending: false }).limit(100);
+      if (!res.error) rows = res.data || []; else lastError = res.error;
+      if (!rows?.length) {
+        res = await supabase.from('notifications').select('*').limit(100);
+        if (!res.error && res.data?.length) rows = res.data; else if (res.error) lastError = res.error;
+      }
+      if (!rows?.length) {
+        for (const rpc of ['admin_notifications', 'my_notifications']) {
+          const r = await supabase.rpc(rpc);
+          if (!r.error && Array.isArray(r.data) && r.data.length) { rows = r.data; lastError = null; break; }
+          if (r.error && !/function|schema cache|does not exist/i.test(r.error.message || '')) lastError = r.error;
+        }
+      }
+      if (rows?.length) {
+        setNotifNeedsMigration(false); setAdminNotifError('');
+        setAdminNotifications(prev => mergeNotifications(rows, prev.filter(n => String(n.id).startsWith('local-'))));
+        return rows;
+      }
+      if (lastError) {
+        setNotifNeedsMigration(true);
+        setAdminNotifError(lastError.message || 'Could not load notification history.');
+      } else setAdminNotifError('');
+      return [];
+    } catch (e) {
+      console.error('[StudyHub] admin notifications', e);
+      setAdminNotifError(e?.message || 'Could not load notification history.');
+      return [];
+    } finally { setAdminNotifLoading(false); }
+  }
   async function loadNotifications() {
     if (!supabase) { setNotifItems([]); return; }
-    const { data, error } = await supabase.from('notifications')
+    let { data, error } = await supabase.from('notifications')
       .select('*').order('created_at', { ascending: false }).limit(50);
+    if (error) { // older schema without created_at ordering
+      const retry = await supabase.from('notifications').select('*').limit(50);
+      if (!retry.error) { data = retry.data; error = null; }
+    }
+    if (error) {
+      const rpc = await supabase.rpc('my_notifications');
+      if (!rpc.error && Array.isArray(rpc.data)) { data = rpc.data; error = null; }
+    }
     if (error) { if (isAdmin) setNotifNeedsMigration(true); return; }
     setNotifNeedsMigration(false);
-    setNotifItems(data || []);
+    setNotifItems(mergeNotifications(data || []));
     if (user) {
       const { data: reads } = await supabase.from('notification_reads')
         .select('notification_id').eq('user_id', user.id);
@@ -342,15 +417,29 @@ export default function App() {
       recipient_id: notifForm.recipient === 'all' ? null : notifForm.recipient,
       created_by: user.id,
     };
-    const { error } = await supabase.from('notifications').insert(row);
+    // Ask for the inserted row back; if RETURNING is blocked by an older
+    // select policy, retry a plain insert so sending still works.
+    let inserted = null;
+    let { data, error } = await supabase.from('notifications').insert(row).select('*').single();
+    if (!error) inserted = data;
+    else {
+      const retry = await supabase.from('notifications').insert(row);
+      error = retry.error;
+    }
     setAdminBusy('');
-    if (error) { setNotifNeedsMigration(true); setMsg(friendlyError(error, 'Could not send notification. Run migration 0008 first.', true)); return; }
+    if (error) { setNotifNeedsMigration(true); setMsg(friendlyError(error, 'Could not send notification. Run migrations 0008 and 0009 first.', true)); return; }
+    // Show it in History immediately, then refresh from the server.
+    const optimistic = inserted || { ...row, id: `local-${Date.now()}`, created_at: new Date().toISOString() };
+    setAdminNotifications(prev => mergeNotifications([optimistic], prev));
+    setNotifItems(prev => mergeNotifications([optimistic], prev));
     setNotifForm({ title: '', body: '', link: '', recipient: 'all', studentSearch: '' });
     setMsg(row.recipient_id ? '🔔 Notification sent to the selected student.' : '🔔 Notification sent to all students.');
-    loadNotifications(); loadAdminDashboard();
+    await loadAdminNotifications();
+    loadNotifications();
   }
   async function deleteAdminNotification(id) {
     if (!supabase || !isAdmin || adminBusy) return;
+    if (String(id).startsWith('local-')) { setAdminNotifications(prev => prev.filter(n => n.id !== id)); return; }
     setAdminBusy(`notification-${id}`);
     const { error } = await supabase.from('notifications').delete().eq('id', id);
     setAdminBusy('');
@@ -379,25 +468,34 @@ export default function App() {
     return () => sub.subscription.unsubscribe();
   }, []);
 
-  // Live tab counts (head-only count queries, no rows downloaded).
+  // Live tab counts only (head-only count queries, no rows downloaded).
+  // Headings show '…' until the real count arrives — never a hardcoded number.
   useEffect(() => {
-    if (!supabase) return;
-    Promise.all(resourceSections.map(async (sec) => {
-      const { count, error } = await supabase.from('resources')
-        .select('id', { count: 'exact', head: true })
-        .eq('section', sec.key).eq('published', true);
-      return [sec.key, error ? null : count];
-    })).then(pairs => {
+    if (!supabase) { setResCounts(Object.fromEntries(resourceSections.map(x => [x.key, 0]))); return; }
+    let cancelled = false;
+    (async () => {
+      const pairs = await Promise.all(resourceSections.map(async (sec) => {
+        let { count, error } = await supabase.from('resources')
+          .select('id', { count: 'exact', head: true })
+          .eq('section', sec.key).eq('published', true);
+        if (error) { // older schema without a published column
+          ({ count, error } = await supabase.from('resources')
+            .select('id', { count: 'exact', head: true }).eq('section', sec.key));
+        }
+        return [sec.key, error ? null : (count ?? 0)];
+      }));
+      if (cancelled) return;
       setResCounts(prev => {
         const next = { ...prev };
-        pairs.forEach(([k, c]) => { if (c != null && c > 0) next[k] = c; });
+        pairs.forEach(([k, c]) => { if (c != null) next[k] = c; });
         return next;
       });
-    });
+    })();
+    return () => { cancelled = true; };
   }, []);
 
   // Server-side search/filter/sort with 50-per-page pagination — students
-  // never download all 5,827 rows; Supabase does the filtering.
+  // never download every row; Supabase does the filtering.
   async function loadResources(offset = 0) {
     if (!supabase) { setResources([]); setResTotal(0); return; }
     setResLoading(true);
@@ -581,7 +679,7 @@ export default function App() {
     try {
       const [
         paymentsRes, ordersRes, productsRes, bundlesRes, bundleProductsRes,
-        couponsRes, messagesRes, syncRes, statsRes, notificationsRes,
+        couponsRes, messagesRes, syncRes, statsRes,
       ] = await Promise.all([
         supabase.from('manual_payments')
           .select('*, orders(email, amount_paise, status, coupon, order_items(item_id,item_kind,price))')
@@ -596,7 +694,6 @@ export default function App() {
         supabase.from('messages').select('*').order('created_at', { ascending: false }).limit(200),
         supabase.from('sync_runs').select('*').order('started_at', { ascending: false }).limit(20),
         supabase.rpc('admin_dashboard_stats'),
-        supabase.from('notifications').select('*').order('created_at', { ascending: false }).limit(100),
       ]);
       take('Payments', paymentsRes, setAdminPayments);
       take('Orders', ordersRes, setAdminOrders);
@@ -618,8 +715,7 @@ export default function App() {
       });
       take('Messages', messagesRes, setAdminMessages);
       take('Drive sync runs', syncRes, setAdminSyncRuns);
-      if (notificationsRes.error) setNotifNeedsMigration(true);
-      else { setAdminNotifications(notificationsRes.data || []); setNotifNeedsMigration(false); }
+      loadAdminNotifications();
       if (statsRes.error) {
         setAdminStats(null);
         if (/admin_dashboard_stats|function|schema cache/i.test(statsRes.error.message || '')) setAdminNeedsMigration(true);
@@ -655,6 +751,7 @@ export default function App() {
         return [sec.key, count || 0];
       }));
       setAdminResourceCounts(Object.fromEntries(countPairs));
+      setResCounts(prev => ({ ...prev, ...Object.fromEntries(countPairs) }));
 
       if (errors.length) setMsg(`Some admin data could not load. Admin detail: ${errors.join(' · ')}`);
     } finally { setAdminLoading(false); }
@@ -663,6 +760,7 @@ export default function App() {
   useEffect(() => { if (page === 'account' || page === 'downloads') loadAccountData(); }, [page, user]);
   useEffect(() => { if (user) loadProfile(); else { setProfile(null); setMyOrders([]); setMyPurchases([]); } }, [user?.id]);
   useEffect(() => { if (page === 'admin' && isAdmin) loadAdminDashboard(); }, [page, user?.id]);
+  useEffect(() => { if (page === 'admin' && adminTab === 'notifications' && isAdmin) loadAdminNotifications(); }, [page, adminTab, user?.id]);
 
   const paidProducts = products.filter(p => p.published !== false && Number(p.price) > 0);
   const paidBundles = bundles.filter(b => b.published !== false && Number(b.price) > 0);
@@ -1272,7 +1370,7 @@ export default function App() {
               <button key={s.key} onClick={() => { setSection(s.key); navigate('library'); }} className="text-left bg-white rounded-3xl p-6 shadow-soft">
                 <div className="text-4xl">{s.emoji}</div>
                 <div className="text-xl font-extrabold mt-2">{s.title}</div>
-                <div className="text-violet-600 font-bold">{(resCounts[s.key] ?? s.count).toLocaleString('en-IN')} free files</div>
+                <div className="text-violet-600 font-bold">{resCounts[s.key] == null ? '…' : resCounts[s.key].toLocaleString('en-IN')} free files</div>
                 <p className="text-slate-600 mt-1">{s.blurb}</p>
               </button>
             ))}
@@ -1338,7 +1436,7 @@ export default function App() {
           )}
           <div className="flex gap-2 flex-wrap mt-5 w-full max-w-none">
             {resourceSections.map(s => (
-              <button key={s.key} onClick={() => setSection(s.key)} className={`px-4 sm:px-5 py-2.5 rounded-full font-bold ${section === s.key ? 'bg-violet-600 text-white' : 'bg-white border'}`}>{s.emoji} {s.title} ({(resCounts[s.key] ?? s.count).toLocaleString('en-IN')})</button>
+              <button key={s.key} onClick={() => setSection(s.key)} className={`px-4 sm:px-5 py-2.5 rounded-full font-bold ${section === s.key ? 'bg-violet-600 text-white' : 'bg-white border'}`}>{s.emoji} {s.title} ({resCounts[s.key] == null ? '…' : resCounts[s.key].toLocaleString('en-IN')})</button>
             ))}
           </div>
           {section==='pyq' && <div className="grid grid-cols-3 gap-1 bg-violet-100 p-1 rounded-full mt-4 w-full max-w-none sm:max-w-md">{['DBATU','MSBTE','All'].map(b=><button key={b} onClick={()=>setResBoard(b)} className={`py-2.5 rounded-full font-extrabold text-sm ${resBoard===b?'bg-violet-700 text-white shadow':'text-violet-800'}`}>{b}</button>)}</div>}
@@ -1388,7 +1486,7 @@ export default function App() {
             {!resources.length && !resLoading && (
               <div className="bg-white rounded-3xl p-8 text-center text-slate-500">
                 {resTotal === 0 && !query && resBoard === 'All' && resSem === 'All' && resSession === 'All' && resYear === 'All'
-                  ? (isAdmin ? <>Resources load from Supabase after the Drive sync runs (Admin → Drive Sync, or <code>npm run drive:sync</code>). 5,827 files are ready to import from your four Drive folders.</> : 'Resources are being added. Please check back shortly.')
+                  ? (isAdmin ? <>Resources load from Supabase after the Drive sync runs (Admin → Drive Sync, or <code>npm run drive:sync</code>). {Object.values(resCounts).every(v => v != null) ? `${Object.values(resCounts).reduce((a, b) => a + b, 0).toLocaleString('en-IN')} files are currently imported.` : 'Check the Resources tab for live imported counts.'}</> : 'Resources are being added. Please check back shortly.')
                   : <>No free files match your search. <button onClick={clearResFilters} className="text-violet-600 font-bold">Clear search &amp; filters</button></>}
               </div>
             )}
@@ -2084,7 +2182,7 @@ export default function App() {
               </>)}
 
               {adminTab === 'notifications' && (<>
-                {notifNeedsMigration && <div className="mt-4 bg-amber-50 border border-amber-200 text-amber-900 rounded-3xl p-4 text-sm font-semibold">⚠️ Admin: run <code>supabase/migrations/0008_notifications_presence.sql</code> in the Supabase SQL Editor to enable notifications and live-visitor heartbeat.</div>}
+                {notifNeedsMigration && <div className="mt-4 bg-amber-50 border border-amber-200 text-amber-900 rounded-3xl p-4 text-sm font-semibold">⚠️ Admin: run <code>supabase/migrations/0008_notifications_presence.sql</code> and <code>0009_notifications_history_fix.sql</code> in the Supabase SQL Editor to enable notifications and live-visitor heartbeat.</div>}
                 <form onSubmit={sendAdminNotification} className="bg-white rounded-3xl p-5 shadow-soft mt-4 space-y-3">
                   <h3 className="text-xl font-black">🔔 Send Notification</h3>
                   <p className="text-sm text-slate-500">Send to every student, or choose one student. Students see it in the bell panel with an unread badge.</p>
@@ -2114,9 +2212,11 @@ export default function App() {
                   </button>
                 </form>
                 <div className="bg-white rounded-3xl p-5 shadow-soft mt-4">
-                  <h3 className="text-xl font-black">Notification History</h3>
+                  <div className="flex items-center gap-3"><h3 className="text-xl font-black">Notification History</h3>
+                    <button disabled={adminNotifLoading} onClick={loadAdminNotifications} className="ml-auto px-4 py-2 rounded-full bg-violet-100 text-violet-800 font-extrabold text-sm disabled:opacity-40">{adminNotifLoading ? 'Refreshing…' : '↻ Refresh'}</button></div>
+                  {adminNotifError && <p className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-2xl px-4 py-2 mt-3">Admin detail: {adminNotifError} — run migration 0009 if this persists.</p>}
                   <div className="space-y-2 mt-3">
-                    {adminNotifications.map(n => (
+                    {mergeNotifications(adminNotifications, notifItems).map(n => (
                       <div key={n.id} className="border border-violet-50 rounded-2xl p-4 min-w-0">
                         <div className="flex flex-wrap gap-2 items-center"><b className="break-words">{n.title}</b>
                           <span className="px-2.5 py-1 rounded-full bg-violet-100 text-[11px] font-black">{n.recipient_id ? '👤 ' + (adminStudents.find(x => x.id === n.recipient_id)?.email || 'Individual') : '📣 ALL STUDENTS'}</span>
@@ -2126,7 +2226,7 @@ export default function App() {
                         <div><button disabled={adminBusy === `notification-${n.id}`} onClick={() => deleteAdminNotification(n.id)} className="mt-2 px-4 py-2 rounded-full bg-pink-100 text-pink-700 font-bold text-sm disabled:opacity-40">Delete</button></div>
                       </div>
                     ))}
-                    {!adminNotifications.length && <p className="text-slate-500">No notifications sent yet.</p>}
+                    {!mergeNotifications(adminNotifications, notifItems).length && <p className="text-slate-500">{adminNotifLoading ? 'Loading notification history…' : 'No notifications sent yet.'}</p>}
                   </div>
                 </div>
               </>)}

@@ -18,10 +18,11 @@ export const seedBundles = [
   { id:'b4', title:'Sem 4 Complete Bundle (7 subjects)', semester:4, price:349, original_price:499, emoji:'🏆', gradient:'from-blue-400 via-violet-500 to-pink-500' },
 ];
 
+// No counts here: headings always use live Supabase counts (resCounts state).
 export const resourceSections = [
-  { key:'pyq', title:'PYQ Papers', count:5325, emoji:'📝', blurb:'Previous year question papers — DBATU & MSBTE, year and session wise.' },
-  { key:'notes', title:'Study Notes', count:243, emoji:'📚', blurb:'Unit-wise notes and lab manuals, semester and subject wise.' },
-  { key:'micro', title:'Micro Projects', count:259, emoji:'🔧', blurb:'Micro project files, reports and source code.' },
+  { key:'pyq', title:'PYQ Papers', emoji:'📝', blurb:'Previous year question papers — DBATU & MSBTE, year and session wise.' },
+  { key:'notes', title:'Study Notes', emoji:'📚', blurb:'Unit-wise notes and lab manuals, semester and subject wise.' },
+  { key:'micro', title:'Micro Projects', emoji:'🔧', blurb:'Micro project files, reports and source code.' },
 ];
 
 export const driveFolders = [

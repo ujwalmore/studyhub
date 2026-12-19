@@ -4,8 +4,8 @@ Premium study-materials store for MSBTE Diploma & DBATU BTech students:
 8 products, 3 bundles, STUDY20 coupon, student accounts, owner-only admin,
 view-only paid files with buyer-email watermark, manual UPI QR payments with
 admin approval (Razorpay code dormant for later), and a
-free library (PYQ 5,325 · Study Notes 243 · Micro Projects 259) synced from
-Google Drive. Support: studyhubowner@gmail.com · Telegram @StudyHubOwner.
+free library (PYQ Papers · Study Notes · Micro Projects, with live counts
+from Supabase) synced from Google Drive. Support: studyhubowner@gmail.com · Telegram @StudyHubOwner.
 
 **Stack (one coherent approach):** React + Vite + Tailwind frontend on
 **Netlify** (`netlify.toml` in this package); **Supabase** for Postgres, Auth,
@@ -55,6 +55,12 @@ settings yourself. **Never send secret keys in chat or commit them to GitHub.**
    unread/read tracking, Realtime notification inserts, and live-visitor
    presence heartbeat fallback). Until it runs, the bell shows no
    announcements and live visitors use Realtime presence only.
+3g. **SQL Editor** → paste and run
+   `supabase/migrations/0009_notifications_history_fix.sql`
+   (repairs alternate/missing notification columns from partial migrations,
+   adds an explicit admin-read-all policy, and the `admin_notifications()` /
+   `my_notifications()` RPC fallbacks so admin Notification History always
+   shows sent notifications).
 4. **Authentication → Providers → Email**: enable. Keep “Confirm email” ON.
 5. **Project Settings → API**: copy **Project URL** and **anon public key**
    (frontend) and **service_role key** (server secret — never expose).
@@ -128,7 +134,7 @@ or suspend anyone. Tabs:
 - **Notifications:** send an announcement to **all students** or to one
   searched/selected student, with optional link; history and delete.
   Students see unread badge + bell panel, mark read / mark all read
-  (requires migration 0008).
+  (requires migrations 0008 + 0009).
 - **Messages:** search, unread/replied tracking, reply by email, Telegram,
   mark read/replied and delete.
 5. To change the QR later: replace `public/payment-qr.jpg` and regenerate
@@ -184,7 +190,7 @@ git push -u origin main
    (`cover_path`), or keep the built-in gradient covers.
 2. Google Cloud Console → enable **Drive API** → Credentials → API key
    (restrict it to Drive API). Put it in Supabase secrets (step 2).
-3. Import the 5,827 free resources — either trigger `drive-sync` as admin,
+3. Import the free resources — either trigger `drive-sync` as admin,
    or locally:
    ```bash
    SUPABASE_URL=... SUPABASE_SERVICE_ROLE_KEY=... GOOGLE_DRIVE_API_KEY=... npm run drive:sync
