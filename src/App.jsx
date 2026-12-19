@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { supabase, isConfigured, ADMIN_EMAIL } from './lib/supabase.js';
 import { seedProducts, seedBundles, resourceSections } from './lib/seed.js';
 import { PAYMENT_QR_DATA_URI, PAYMENT_PAYEE } from './lib/paymentQr.js';
@@ -222,6 +222,42 @@ export default function App() {
   const [microBranch, setMicroBranch] = useState('All');
   const [savedResources, setSavedResources] = useState(() => JSON.parse(localStorage.getItem('sh_saved_resources') || '[]'));
   const [downloadQuery, setDownloadQuery] = useState('');
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [liveVisitors, setLiveVisitors] = useState(1);
+  const [notifItems, setNotifItems] = useState([]);
+  const [notifReadIds, setNotifReadIds] = useState(() => new Set(JSON.parse(localStorage.getItem('sh_notif_read') || '[]')));
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [adminNotifications, setAdminNotifications] = useState([]);
+  const [notifForm, setNotifForm] = useState({ title: '', body: '', link: '', recipient: 'all', studentSearch: '' });
+  const [notifNeedsMigration, setNotifNeedsMigration] = useState(false);
+  const pageStackRef = useRef([]);
+  const pageRef = useRef(page);
+  useEffect(() => { pageRef.current = page; }, [page]);
+  const navigate = (next) => {
+    if (!next || next === pageRef.current) { window.scrollTo({ top: 0 }); return; }
+    pageStackRef.current = [...pageStackRef.current.slice(-30), pageRef.current];
+    setPage(next); setMenuOpen(false);
+    try { window.history.pushState({ studyhubPage: next }, '', window.location.href); } catch {}
+    window.scrollTo({ top: 0 });
+  };
+  const goBack = () => {
+    const stack = pageStackRef.current;
+    const prev = stack[stack.length - 1] || 'home';
+    pageStackRef.current = stack.slice(0, -1);
+    setPage(prev); setMenuOpen(false); setNotifOpen(false);
+    window.scrollTo({ top: 0 });
+  };
+  useEffect(() => {
+    const onPop = (e) => {
+      const target = e.state?.studyhubPage;
+      if (target) { setPage(target); return; }
+      const stack = pageStackRef.current;
+      if (stack.length) { const prev = stack[stack.length - 1]; pageStackRef.current = stack.slice(0, -1); setPage(prev); }
+      else setPage('home');
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
 
   const isAdmin = user?.email?.toLowerCase() === ADMIN_EMAIL;
 
@@ -231,19 +267,112 @@ export default function App() {
   useEffect(() => { localStorage.setItem('sh_notifications', notifications ? '1' : '0'); }, [notifications]);
   useEffect(() => { localStorage.setItem('sh_saved_resources', JSON.stringify(savedResources)); }, [savedResources]);
   const toggleSavedResource = (r) => setSavedResources(prev => prev.some(x => x.id === r.id) ? prev.filter(x => x.id !== r.id) : [r, ...prev]);
-  const goLibrary = (sec) => { setSection(sec); setPage('library'); window.scrollTo({top:0}); };
+  const goLibrary = (sec) => { setSection(sec); navigate('library'); };
   const displayName = profile?.full_name?.split(' ')[0] || user?.email?.split('@')[0] || 'Student';
+  const unreadNotifications = notifItems.filter(n => !notifReadIds.has(n.id)).length;
+
+  // Live visitors: Supabase Realtime presence, with heartbeat-table fallback
+  // (migration 0008) so the count still works if Realtime is unavailable.
+  useEffect(() => {
+    if (!supabase) { setLiveVisitors(1); return; }
+    let visitorId = localStorage.getItem('sh_visitor_id');
+    if (!visitorId) { visitorId = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random()); localStorage.setItem('sh_visitor_id', visitorId); }
+    let channel = null; let stopped = false;
+    try {
+      channel = supabase.channel('studyhub-live-visitors', { config: { presence: { key: visitorId } } });
+      channel.on('presence', { event: 'sync' }, () => {
+        const count = Object.keys(channel.presenceState() || {}).length;
+        if (count > 0) setLiveVisitors(count);
+      }).subscribe(async (status) => {
+        if (status === 'SUBSCRIBED' && !stopped) await channel.track({ visitor: visitorId, at: new Date().toISOString() });
+      });
+    } catch (e) { console.error('[StudyHub] presence', e); }
+    const heartbeat = async () => {
+      const { data, error } = await supabase.rpc('presence_heartbeat', { p_visitor_id: visitorId });
+      if (!error && Number(data) > 0) setLiveVisitors(prev => Math.max(prev, Number(data)));
+    };
+    heartbeat();
+    const t = setInterval(heartbeat, 30000);
+    return () => { stopped = true; clearInterval(t); if (channel) supabase.removeChannel(channel); };
+  }, [user?.id]);
+
+  async function loadNotifications() {
+    if (!supabase) { setNotifItems([]); return; }
+    const { data, error } = await supabase.from('notifications')
+      .select('*').order('created_at', { ascending: false }).limit(50);
+    if (error) { if (isAdmin) setNotifNeedsMigration(true); return; }
+    setNotifNeedsMigration(false);
+    setNotifItems(data || []);
+    if (user) {
+      const { data: reads } = await supabase.from('notification_reads')
+        .select('notification_id').eq('user_id', user.id);
+      if (reads) setNotifReadIds(new Set(reads.map(r => r.notification_id)));
+    }
+  }
+  useEffect(() => {
+    loadNotifications();
+    const t = setInterval(loadNotifications, 30000);
+    let channel = null;
+    if (supabase) {
+      try {
+        channel = supabase.channel('studyhub-notifications')
+          .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications' }, () => loadNotifications())
+          .subscribe();
+      } catch (e) { console.error('[StudyHub] notifications realtime', e); }
+    }
+    return () => { clearInterval(t); if (channel) supabase.removeChannel(channel); };
+  }, [user?.id]);
+  async function markNotificationsRead(ids) {
+    const next = new Set(notifReadIds); ids.forEach(id => next.add(id));
+    setNotifReadIds(next);
+    localStorage.setItem('sh_notif_read', JSON.stringify([...next]));
+    if (supabase && user && ids.length) {
+      await supabase.from('notification_reads')
+        .upsert(ids.map(id => ({ notification_id: id, user_id: user.id })), { onConflict: 'notification_id,user_id' });
+    }
+  }
+  async function sendAdminNotification(e) {
+    e.preventDefault();
+    if (!supabase || !isAdmin || adminBusy) return;
+    if (!notifForm.title.trim() || !notifForm.body.trim()) { setMsg('Notification title and message are required.'); return; }
+    setAdminBusy('notification-send');
+    const row = {
+      title: notifForm.title.trim(), body: notifForm.body.trim(),
+      link: notifForm.link.trim() || null,
+      recipient_id: notifForm.recipient === 'all' ? null : notifForm.recipient,
+      created_by: user.id,
+    };
+    const { error } = await supabase.from('notifications').insert(row);
+    setAdminBusy('');
+    if (error) { setNotifNeedsMigration(true); setMsg(friendlyError(error, 'Could not send notification. Run migration 0008 first.', true)); return; }
+    setNotifForm({ title: '', body: '', link: '', recipient: 'all', studentSearch: '' });
+    setMsg(row.recipient_id ? '🔔 Notification sent to the selected student.' : '🔔 Notification sent to all students.');
+    loadNotifications(); loadAdminDashboard();
+  }
+  async function deleteAdminNotification(id) {
+    if (!supabase || !isAdmin || adminBusy) return;
+    setAdminBusy(`notification-${id}`);
+    const { error } = await supabase.from('notifications').delete().eq('id', id);
+    setAdminBusy('');
+    if (error) { setMsg(friendlyError(error, 'Could not delete notification.', true)); return; }
+    setAdminNotifications(prev => prev.filter(n => n.id !== id));
+    loadNotifications();
+  }
 
   useEffect(() => {
     if (!supabase) return;
     supabase.auth.getSession().then(({ data }) => setUser(data.session?.user || null));
     const { data: sub } = supabase.auth.onAuthStateChange((_e, s) => setUser(s?.user || null));
-    supabase.from('products').select('*').eq('published', true).then(({ data }) => {
-      if (data?.length) setProducts(data.map(p => ({ ...p, emoji: p.emoji || '📚', gradient: p.gradient || 'from-pink-400 via-violet-500 to-blue-500' })));
-    });
-    supabase.from('bundles').select('*').eq('published', true).then(({ data }) => {
-      if (data?.length) setBundles(data.map(b => ({ ...b, emoji: b.emoji || '🎒', gradient: b.gradient || 'from-pink-400 via-violet-500 to-blue-500' })));
-    });
+    // Paid catalogue must always be visible: live published rows when they
+    // exist, otherwise the seed catalogue (never an empty Premium section).
+    supabase.from('products').select('*').eq('published', true).then(({ data, error }) => {
+      if (!error && data?.length) setProducts(data.map(p => ({ ...p, emoji: p.emoji || '📚', gradient: p.gradient || 'from-pink-400 via-violet-500 to-blue-500', published: true })));
+      else setProducts(seedProducts);
+    }).catch(() => setProducts(seedProducts));
+    supabase.from('bundles').select('*').eq('published', true).then(({ data, error }) => {
+      if (!error && data?.length) setBundles(data.map(b => ({ ...b, emoji: b.emoji || '🎒', gradient: b.gradient || 'from-pink-400 via-violet-500 to-blue-500', published: true })));
+      else setBundles(seedBundles);
+    }).catch(() => setBundles(seedBundles));
     supabase.from('coupons').select('*').eq('active', true).then(({ data }) => {
       if (data?.length) setCoupons(data);
     });
@@ -277,8 +406,14 @@ export default function App() {
     if (resBoard !== 'All') q = q.eq('board', resBoard);
     if (resSem !== 'All') q = q.eq('semester', Number(resSem));
     if (resSession !== 'All') q = q.eq('session', resSession);
-    if (resYear !== 'All') q = q.eq('academic_year', resYear);
-    const term = query.trim().replace(/[,()]/g, ' ').replace(/\s+/g, ' ');
+    if (resYear !== 'All') q = q.ilike('academic_year', `%${resYear}%`);
+    // Search understands "Sem 5", "Semester 5" and a year like "2024".
+    let rawQuery = query.trim();
+    const semInSearch = rawQuery.match(/\b(?:sem(?:ester)?)\s*[- ]?([1-8])\b/i);
+    if (semInSearch && resSem === 'All') { q = q.eq('semester', Number(semInSearch[1])); rawQuery = rawQuery.replace(semInSearch[0], ' '); }
+    const yearInSearch = rawQuery.match(/\b(20(?:1[5-9]|2[0-6]))\b/);
+    if (yearInSearch && resYear === 'All') { q = q.ilike('academic_year', `%${yearInSearch[1]}%`); }
+    const term = rawQuery.replace(/[,()]/g, ' ').replace(/\s+/g, ' ');
     // Each word must match somewhere, so "Summer 2024" and "DSA Sem 3" work.
     term.split(' ').filter(Boolean).slice(0, 6).forEach(word => {
       const like = `%${word}%`;
@@ -424,7 +559,7 @@ export default function App() {
   }
   async function changePassword(e) {
     e.preventDefault();
-    if (!supabase || !user) { setPage('login'); return; }
+    if (!supabase || !user) { navigate('login'); return; }
     if (passwordForm.next.length < 6) { setMsg('New password must be at least 6 characters.'); return; }
     if (passwordForm.next !== passwordForm.confirm) { setMsg('New password and confirm password do not match.'); return; }
     setChangingPassword(true);
@@ -446,7 +581,7 @@ export default function App() {
     try {
       const [
         paymentsRes, ordersRes, productsRes, bundlesRes, bundleProductsRes,
-        couponsRes, messagesRes, syncRes, statsRes,
+        couponsRes, messagesRes, syncRes, statsRes, notificationsRes,
       ] = await Promise.all([
         supabase.from('manual_payments')
           .select('*, orders(email, amount_paise, status, coupon, order_items(item_id,item_kind,price))')
@@ -461,6 +596,7 @@ export default function App() {
         supabase.from('messages').select('*').order('created_at', { ascending: false }).limit(200),
         supabase.from('sync_runs').select('*').order('started_at', { ascending: false }).limit(20),
         supabase.rpc('admin_dashboard_stats'),
+        supabase.from('notifications').select('*').order('created_at', { ascending: false }).limit(100),
       ]);
       take('Payments', paymentsRes, setAdminPayments);
       take('Orders', ordersRes, setAdminOrders);
@@ -482,6 +618,8 @@ export default function App() {
       });
       take('Messages', messagesRes, setAdminMessages);
       take('Drive sync runs', syncRes, setAdminSyncRuns);
+      if (notificationsRes.error) setNotifNeedsMigration(true);
+      else { setAdminNotifications(notificationsRes.data || []); setNotifNeedsMigration(false); }
       if (statsRes.error) {
         setAdminStats(null);
         if (/admin_dashboard_stats|function|schema cache/i.test(statsRes.error.message || '')) setAdminNeedsMigration(true);
@@ -526,12 +664,19 @@ export default function App() {
   useEffect(() => { if (user) loadProfile(); else { setProfile(null); setMyOrders([]); setMyPurchases([]); } }, [user?.id]);
   useEffect(() => { if (page === 'admin' && isAdmin) loadAdminDashboard(); }, [page, user?.id]);
 
+  const paidProducts = products.filter(p => p.published !== false && Number(p.price) > 0);
+  const paidBundles = bundles.filter(b => b.published !== false && Number(b.price) > 0);
   const filtered = useMemo(() => {
-    let list = products.filter(p =>
+    const q = query.trim().toLowerCase();
+    const semInSearch = q.match(/\b(?:sem(?:ester)?)\s*[- ]?([1-8])\b/);
+    const yearInSearch = q.match(/\b(20(?:1[5-9]|2[0-6]))\b/);
+    let list = paidProducts.filter(p =>
       (board === 'All' || p.board === board) &&
       (type === 'All' || p.type === type) &&
       (sem === 'All' || String(p.semester) === sem) &&
-      (`${p.title} ${p.board} sem ${p.semester} ${p.type}`.toLowerCase().includes(query.toLowerCase())));
+      (!semInSearch || String(p.semester) === semInSearch[1]) &&
+      (!yearInSearch || String(p.academic_year || p.created_at || '').includes(yearInSearch[1]) || !p.created_at) &&
+      (`${p.title} ${p.board} sem ${p.semester} semester ${p.semester} ${p.type} ${p.department || ''}`.toLowerCase().includes(q.replace(/\b(?:sem(?:ester)?)\s*[- ]?[1-8]\b/g, '').replace(/\b20(?:1[5-9]|2[0-6])\b/g, '').trim() || q)));
     if (sort === 'price-low') list = [...list].sort((a, b) => a.price - b.price);
     if (sort === 'price-high') list = [...list].sort((a, b) => b.price - a.price);
     if (sort === 'popular') list = [...list].sort((a, b) => (b.sales || 0) - (a.sales || 0));
@@ -577,7 +722,7 @@ export default function App() {
   async function submitManualPayment(e) {
     e.preventDefault();
     if (!supabase) { setMsg(isAdmin ? 'Demo mode: configure Supabase keys to take payments. Cart total ' + inr(total) : `Payments are temporarily unavailable. ${SUPPORT}`); return; }
-    if (!user) { setPage('login'); setMsg('Please log in first so purchases bind to your account.'); return; }
+    if (!user) { navigate('login'); setMsg('Please log in first so purchases bind to your account.'); return; }
     if (profile?.suspended && !isAdmin) { setMsg('Your account is suspended. Please contact support on Telegram @StudyHubOwner.'); return; }
     const utr = payForm.utr.trim().toUpperCase();
     if (!/^[A-Z0-9]{6,30}$/.test(utr)) { setMsg('Enter a valid UTR / transaction ID from your UPI app (6–30 letters or numbers).'); return; }
@@ -616,7 +761,7 @@ export default function App() {
       supabase.from('profiles').update({ full_name: payerName, phone: payerPhone })
         .eq('id', user.id).then(() => loadProfile());
       setMsg(`Payment submitted — waiting admin approval. Amount ${inr(data?.amount ?? total)}, UTR ${utr}. Your files unlock in My Profile after approval.`);
-      setPage('account');
+      navigate('account');
     } finally { setSubmitting(false); }
   }
 
@@ -950,7 +1095,7 @@ export default function App() {
   // Razorpay checkout kept dormant for later re-enable (no UI button).
   async function razorpayCheckoutDormant() {
     if (!supabase) { setMsg(isAdmin ? 'Demo mode: configure Supabase + Razorpay keys to take payments. Cart total ' + inr(total) : `Payments are temporarily unavailable. ${SUPPORT}`); return; }
-    if (!user) { setPage('login'); setMsg('Please log in first so purchases bind to your account.'); return; }
+    if (!user) { navigate('login'); setMsg('Please log in first so purchases bind to your account.'); return; }
     // Server creates the Razorpay order from database prices — the client
     // total is never trusted. See supabase/functions/create-razorpay-order.
     const { data, error } = await supabase.functions.invoke('create-razorpay-order', {
@@ -1002,47 +1147,82 @@ export default function App() {
     <div className="min-h-screen app-shell w-full max-w-none overflow-x-hidden">
       <header className="sticky top-0 z-40 w-full max-w-none bg-white/90 backdrop-blur-xl border-b border-violet-100 shadow-[0_8px_30px_rgba(76,29,149,.06)]">
         <div className="w-full max-w-none lg:max-w-6xl min-w-0 mx-auto px-4 py-3 flex items-center gap-2 sm:gap-3">
+          <button aria-label="Menu" onClick={() => setMenuOpen(true)} className="w-10 h-10 shrink-0 rounded-full hover:bg-violet-50 text-2xl font-black text-violet-950">☰</button>
           <img src="/icon.svg" alt="StudyHub" className="w-10 h-10 rounded-2xl shadow-soft" />
-          <button onClick={() => setPage('home')} className="text-[22px] sm:text-2xl font-black tracking-tight text-violet-950">Study<span className="text-violet-600">Hub</span></button>
+          <button onClick={() => navigate('home')} className="text-[22px] sm:text-2xl font-black tracking-tight text-violet-950">Study<span className="text-violet-600">Hub</span></button>
           <nav className="ml-auto hidden lg:flex gap-1 font-bold text-sm text-slate-600">
-            {[['home','Home'],['browse','Premium'],['library','Free Library'],['downloads','My Library'],['account','Profile'],['settings','Settings']].map(([key,label]) => <button key={key} onClick={() => key==='library' ? goLibrary(section) : setPage(key)} className={`px-3 py-2 rounded-full ${page===key?'bg-violet-100 text-violet-700':'hover:bg-violet-50'}`}>{label}</button>)}
-            {isAdmin && <button onClick={() => setPage('admin')} className="px-3 py-2 rounded-full hover:bg-violet-50">Admin{adminOverview.pending ? ` (${adminOverview.pending})` : ''}</button>}
+            {[['home','Home'],['browse','Premium'],['library','Free Library'],['downloads','My Library'],['account','Profile'],['settings','Settings']].map(([key,label]) => <button key={key} onClick={() => key==='library' ? goLibrary(section) : navigate(key)} className={`px-3 py-2 rounded-full ${page===key?'bg-violet-100 text-violet-700':'hover:bg-violet-50'}`}>{label}</button>)}
+            {isAdmin && <button onClick={() => navigate('admin')} className="px-3 py-2 rounded-full hover:bg-violet-50">Admin{adminOverview.pending ? ` (${adminOverview.pending})` : ''}</button>}
           </nav>
-          <button aria-label="Notifications" onClick={() => setMsg(notifications ? '🔔 Notifications are on. New uploads and payment updates will appear here.' : '🔕 Notifications are off. Turn them on in Settings & Support.')} className="ml-auto lg:ml-2 w-10 h-10 rounded-full bg-violet-50 text-lg">🔔</button>
-          <button onClick={() => setPage('cart')} className="bg-violet-600 text-white px-3 sm:px-4 py-2 rounded-full font-extrabold shadow-soft">🛒 {cart.length}</button>
-          <button onClick={() => setPage(user ? 'account' : 'login')} className="hidden sm:block border border-violet-200 bg-white px-4 py-2 rounded-full font-extrabold text-violet-800">{user ? '👤 Profile' : 'Login'}</button>
+          <span title="Students online now" className="ml-auto lg:ml-2 shrink-0 px-2.5 py-1.5 rounded-full bg-emerald-50 text-emerald-700 text-xs font-black">🟢 {liveVisitors.toLocaleString('en-IN')} live</span>
+          <button aria-label="Notifications" onClick={() => { setNotifOpen(v => !v); loadNotifications(); }} className="relative shrink-0 w-10 h-10 rounded-full bg-violet-50 text-lg">🔔{unreadNotifications > 0 && <span className="absolute -top-1 -right-1 min-w-5 h-5 px-1 rounded-full bg-pink-600 text-white text-[11px] font-black flex items-center justify-center">{unreadNotifications > 99 ? '99+' : unreadNotifications}</span>}</button>
+          <button onClick={() => navigate('cart')} className="bg-violet-600 text-white px-3 sm:px-4 py-2 rounded-full font-extrabold shadow-soft">🛒 {cart.length}</button>
+          <button onClick={() => navigate(user ? 'account' : 'login')} className="hidden sm:block border border-violet-200 bg-white px-4 py-2 rounded-full font-extrabold text-violet-800">{user ? '👤 Profile' : 'Login'}</button>
         </div>
       </header>
+
+      {menuOpen && (
+        <div className="fixed inset-0 z-50 bg-violet-950/50" onClick={() => setMenuOpen(false)}>
+          <aside className="h-full w-[82%] max-w-xs bg-white p-5 shadow-2xl overflow-y-auto" onClick={e => e.stopPropagation()}>
+            <div className="flex items-center gap-3"><img src="/icon.svg" alt="" className="w-11 h-11 rounded-2xl" /><div><b className="text-xl">StudyHub</b><div className="text-xs font-bold text-emerald-600">🟢 {liveVisitors.toLocaleString('en-IN')} live visitors</div></div><button aria-label="Close menu" onClick={() => setMenuOpen(false)} className="ml-auto w-9 h-9 rounded-full bg-violet-50 font-black">✕</button></div>
+            <nav className="mt-6 space-y-1 font-extrabold">
+              {[['🏠 Home', () => navigate('home')], ['📝 PYQs', () => goLibrary('pyq')], ['📚 Notes', () => goLibrary('notes')], ['💻 Micro Projects', () => goLibrary('micro')], ['👑 Premium Paid Notes', () => navigate('browse')], ['🔖 My Library', () => navigate(user ? 'downloads' : 'login')], ['🛒 Cart', () => navigate('cart')], ['👤 Profile', () => navigate(user ? 'account' : 'login')], ['⚙️ Settings & Support', () => navigate('settings')], ...(isAdmin ? [['👑 Admin Dashboard', () => navigate('admin')]] : [])].map(([label, action]) => (
+                <button key={label} onClick={action} className="w-full text-left px-4 py-3 rounded-2xl hover:bg-violet-50">{label}</button>
+              ))}
+            </nav>
+            <p className="text-xs text-slate-500 mt-6">Premium notes, IMP questions &amp; projects for MSBTE &amp; DBATU students.</p>
+          </aside>
+        </div>
+      )}
+      {notifOpen && (
+        <div className="fixed inset-0 z-50 bg-violet-950/40" onClick={() => setNotifOpen(false)}>
+          <section className="absolute right-3 top-16 w-[calc(100%-1.5rem)] max-w-md max-h-[75vh] overflow-y-auto bg-white rounded-3xl shadow-2xl p-4" onClick={e => e.stopPropagation()}>
+            <div className="flex items-center gap-2"><h2 className="text-xl font-black">🔔 Notifications</h2>{unreadNotifications > 0 && <span className="px-2 py-0.5 rounded-full bg-pink-100 text-pink-700 text-xs font-black">{unreadNotifications} new</span>}<button aria-label="Close notifications" onClick={() => setNotifOpen(false)} className="ml-auto w-9 h-9 rounded-full bg-violet-50 font-black">✕</button></div>
+            {!notifications && <p className="text-sm text-slate-500 mt-2">Notifications are off in Settings, but admin announcements still appear here.</p>}
+            {notifItems.length > 0 && unreadNotifications > 0 && <button onClick={() => markNotificationsRead(notifItems.map(n => n.id))} className="mt-3 text-sm font-extrabold text-violet-700">Mark all read</button>}
+            <div className="space-y-2 mt-3">
+              {notifItems.map(n => (
+                <article key={n.id} className={`rounded-2xl p-4 border ${notifReadIds.has(n.id) ? 'bg-white border-violet-50' : 'bg-violet-50 border-violet-200'}`}>
+                  <div className="flex gap-2"><b className="flex-1 min-w-0 break-words">{n.title}</b>{!notifReadIds.has(n.id) && <span className="w-2.5 h-2.5 mt-1.5 shrink-0 rounded-full bg-pink-600" />}</div>
+                  <p className="text-sm text-slate-600 mt-1 whitespace-pre-wrap break-words">{n.body}</p>
+                  <div className="flex flex-wrap items-center gap-3 mt-2 text-xs text-slate-500"><span>{fmtDateTime(n.created_at)}</span>
+                    {n.link && <a href={n.link} target={/^https?:/i.test(n.link) ? '_blank' : undefined} rel="noreferrer" onClick={() => markNotificationsRead([n.id])} className="font-extrabold text-violet-700">Open →</a>}
+                    {!notifReadIds.has(n.id) && <button onClick={() => markNotificationsRead([n.id])} className="font-extrabold text-violet-700">Mark read</button>}
+                  </div>
+                </article>
+              ))}
+              {!notifItems.length && <p className="text-slate-500 text-center py-8">No notifications yet. New uploads and admin announcements will appear here.</p>}
+            </div>
+          </section>
+        </div>
+      )}
 
       {msg && <div className="w-full max-w-none lg:max-w-6xl mx-auto px-4 mt-4"><div className="max-w-full min-w-0 break-words [overflow-wrap:anywhere] bg-violet-50 border border-violet-200 rounded-2xl px-4 py-3 font-semibold">{msg}<button className="float-right" onClick={() => setMsg('')}>✕</button></div></div>}
       {isAdmin && !isConfigured && <div className="w-full max-w-none lg:max-w-6xl mx-auto px-4 mt-3 text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-2xl px-4 py-2">Demo mode — seed catalog shown. Add Supabase keys (see README) for live data, login and payments.</div>}
 
       <main className="w-full max-w-none lg:max-w-6xl min-w-0 mx-auto px-4 pb-28 md:pb-16 overflow-x-hidden">
+        {page !== 'home' && (
+          <div className="flex items-center gap-3 pt-4">
+            <button onClick={goBack} aria-label="Back" className="w-10 h-10 shrink-0 rounded-full bg-white shadow-sm font-black text-lg">←</button>
+            <span className="font-black text-violet-950 capitalize">{({ browse: 'Premium Paid Notes', library: section === 'pyq' ? 'PYQ Explorer' : section === 'notes' ? 'Notes Library' : 'Micro Projects', cart: 'Your Cart', login: 'Welcome Back', account: 'My Profile', downloads: 'My Downloads', settings: 'Settings & Support', admin: 'Admin Dashboard' })[page] || page}</span>
+            <span className="ml-auto shrink-0 px-2.5 py-1.5 rounded-full bg-emerald-50 text-emerald-700 text-xs font-black">🟢 {liveVisitors.toLocaleString('en-IN')} live</span>
+          </div>
+        )}
         {page === 'home' && (<>
-          <section className="relative overflow-hidden rounded-[2rem] mt-4 px-5 py-10 sm:p-12 text-center text-white bg-[radial-gradient(circle_at_20%_10%,#a855f7_0,transparent_32%),radial-gradient(circle_at_85%_85%,#6d28d9_0,transparent_35%),linear-gradient(145deg,#1e1b4b,#4c1d95_55%,#7c3aed)] shadow-[0_25px_60px_rgba(76,29,149,.35)]">
-            <div className="absolute -left-10 -bottom-16 w-56 h-56 rounded-full bg-fuchsia-500/20 blur-2xl" /><div className="absolute -right-8 -top-16 w-56 h-56 rounded-full bg-indigo-300/20 blur-2xl" />
-            <div className="relative">
-              <div className="mx-auto w-24 h-24 sm:w-28 sm:h-28 rounded-[2rem] bg-white/10 border border-white/20 backdrop-blur flex items-center justify-center text-6xl sm:text-7xl shadow-2xl">🎓</div>
-              <h1 className="mt-5 text-5xl sm:text-7xl font-black tracking-tight">StudyHub</h1>
-              <p className="mt-2 text-lg sm:text-2xl font-bold text-violet-100">Notes • PYQs • Projects</p>
-              <p className="mt-3 max-w-xl mx-auto text-violet-100/90">Your all-in-one study resource platform for MSBTE &amp; DBATU college students.</p>
-              <button onClick={() => goLibrary('pyq')} className="mt-7 bg-white text-violet-800 px-8 py-3.5 rounded-full font-black shadow-xl">Get Started →</button>
-              <div className="mt-6 flex justify-center gap-2"><span className="w-2.5 h-2.5 rounded-full bg-white"/><span className="w-2.5 h-2.5 rounded-full bg-white/40"/><span className="w-2.5 h-2.5 rounded-full bg-white/40"/></div>
-            </div>
-          </section>
-
-          <section className="mt-7">
+          <section className="mt-5">
             <div className="flex items-center gap-3">
-              <div className="w-12 h-12 rounded-full bg-gradient-to-br from-violet-500 to-indigo-700 text-white flex items-center justify-center font-black">{initialsOf(profile?.full_name, user?.email || 'Student')}</div>
-              <div><h2 className="text-xl sm:text-2xl font-black">Hi, {displayName}! 👋</h2><p className="text-sm text-slate-500">Keep learning, keep growing!</p></div>
-              <button onClick={() => setPage('settings')} aria-label="Settings" className="ml-auto w-11 h-11 rounded-full bg-white shadow-sm text-xl">⚙️</button>
+              {profile?.avatar_url
+                ? <img src={profile.avatar_url} alt={displayName} className="w-14 h-14 rounded-full object-cover bg-violet-100" />
+                : <div className="w-14 h-14 rounded-full bg-gradient-to-br from-violet-500 to-indigo-700 text-white flex items-center justify-center font-black text-lg">{initialsOf(profile?.full_name, user?.email || 'Student')}</div>}
+              <div className="min-w-0"><h2 className="text-xl sm:text-2xl font-black truncate">Hi, {displayName}! 👋</h2><p className="text-sm text-slate-500">Keep Learning, Keep Growing!</p><p className="text-xs font-black text-emerald-600 mt-0.5">🟢 {liveVisitors.toLocaleString('en-IN')} live visitors</p></div>
+              <button onClick={() => { setNotifOpen(true); loadNotifications(); }} aria-label="Notifications" className="relative ml-auto w-11 h-11 rounded-full bg-white shadow-sm text-xl">🔔{unreadNotifications > 0 && <span className="absolute -top-1 -right-1 min-w-5 h-5 px-1 rounded-full bg-pink-600 text-white text-[11px] font-black flex items-center justify-center">{unreadNotifications}</span>}</button>
             </div>
             <div className="relative mt-4"><span className="absolute left-5 top-1/2 -translate-y-1/2">🔍</span><input value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>{if(e.key==='Enter') goLibrary(section);}} placeholder="Search for notes, PYQs, projects…" className="w-full bg-white border border-violet-100 rounded-full pl-12 pr-5 py-4 shadow-sm outline-none focus:ring-4 focus:ring-violet-100" /></div>
-            <button onClick={() => setPage('browse')} className="w-full mt-4 text-left rounded-3xl p-5 text-white bg-gradient-to-r from-violet-800 via-violet-600 to-fuchsia-600 shadow-soft flex items-center gap-4">
-              <span className="text-3xl">👑</span><span className="flex-1"><b className="text-lg block">StudyHub Premium</b><span className="text-sm text-violet-100">Premium notes &amp; projects · Extra 20% off bundles with STUDY20</span></span><span className="text-2xl">›</span>
+            <button onClick={() => navigate('browse')} className="w-full mt-4 text-left rounded-3xl p-5 text-white bg-gradient-to-r from-violet-800 via-violet-600 to-fuchsia-600 shadow-soft flex items-center gap-4">
+              <span className="text-3xl">👑</span><span className="flex-1"><b className="text-lg block">StudyHub Premium</b><span className="text-sm text-violet-100">Ad-free · Early Access · More Resources</span></span><span className="text-2xl">›</span>
             </button>
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mt-4">
-              {[['📝','PYQs','Previous year question papers',()=>goLibrary('pyq')],['📚','Notes','Subject & unit-wise study notes',()=>goLibrary('notes')],['💻','Micro Projects','Mini & academic project ideas',()=>goLibrary('micro')],['🔖','My Library','Purchased & saved resources',()=>setPage(user?'downloads':'login')]].map(([icon,title,desc,action])=>(
+              {[['📝','PYQs','Previous Year Question Papers',()=>goLibrary('pyq')],['📚','Notes','Subject-wise Study Notes',()=>goLibrary('notes')],['💻','Micro Projects','Mini & Academic Project Ideas',()=>goLibrary('micro')],['🔖','My Library','Saved & Downloaded Resources',()=>navigate(user?'downloads':'login')]].map(([icon,title,desc,action])=>(
                 <button key={title} onClick={action} className="text-left bg-white rounded-3xl p-4 sm:p-5 shadow-sm border border-violet-50 hover:-translate-y-0.5 transition"><span className="w-11 h-11 rounded-2xl bg-violet-100 flex items-center justify-center text-2xl">{icon}</span><b className="block mt-3">{title}</b><span className="text-xs sm:text-sm text-slate-500">{desc}</span></button>
               ))}
             </div>
@@ -1054,7 +1234,23 @@ export default function App() {
             </div>
           </section>
 
-          <h2 className="text-2xl font-extrabold mb-4">🔥 Trending Right Now</h2>
+          <div className="flex items-center mt-9 mb-3"><h2 className="text-xl sm:text-2xl font-black">👑 Premium Paid Notes</h2><button onClick={() => navigate('browse')} className="ml-auto text-violet-700 font-extrabold text-sm">View All →</button></div>
+          <p className="text-sm text-slate-500 -mt-1 mb-3">Paid notes, IMP questions and projects — pay by UPI, admin approves, files open view-only inside StudyHub.</p>
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            {paidProducts.map(p => <ProductCard key={p.id} p={p} onAdd={addToCart} onView={openViewer} />)}
+          </div>
+          {!paidProducts.length && <p className="bg-white rounded-3xl p-6 text-center text-slate-500 shadow-sm">Premium paid notes are being added. Please check back shortly.</p>}
+          <div className="grid md:grid-cols-3 gap-4 mt-4">
+            {paidBundles.map(b => (
+              <div key={b.id} className="bg-white rounded-3xl p-4 shadow-soft">
+                <Cover item={b} />
+                <div className="mt-3 flex items-baseline gap-2"><span className="text-2xl font-extrabold">{inr(b.price)}</span>{b.original_price && <s className="text-slate-400">{inr(b.original_price)}</s>}<span className="ml-auto text-xs font-black text-violet-700 bg-violet-50 px-2 py-1 rounded-full">BUNDLE</span></div>
+                <button onClick={() => addToCart(b.id)} className="mt-3 w-full bg-violet-600 text-white py-2.5 rounded-full font-bold">Add Bundle to Cart</button>
+              </div>
+            ))}
+          </div>
+
+          <h2 className="text-2xl font-extrabold mt-12 mb-4">🔥 Trending Right Now</h2>
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
             {[...products].sort((a, b) => (b.sales || 0) - (a.sales || 0)).slice(0, 4).map(p => <ProductCard key={p.id} p={p} onAdd={addToCart} onView={openViewer} />)}
           </div>
@@ -1073,7 +1269,7 @@ export default function App() {
           <h2 className="text-2xl font-extrabold mt-12 mb-4">📖 Free Library</h2>
           <div className="grid md:grid-cols-3 gap-4">
             {resourceSections.map(s => (
-              <button key={s.key} onClick={() => { setSection(s.key); setPage('library'); }} className="text-left bg-white rounded-3xl p-6 shadow-soft">
+              <button key={s.key} onClick={() => { setSection(s.key); navigate('library'); }} className="text-left bg-white rounded-3xl p-6 shadow-soft">
                 <div className="text-4xl">{s.emoji}</div>
                 <div className="text-xl font-extrabold mt-2">{s.title}</div>
                 <div className="text-violet-600 font-bold">{(resCounts[s.key] ?? s.count).toLocaleString('en-IN')} free files</div>
@@ -1090,10 +1286,10 @@ export default function App() {
         </>)}
 
         {page === 'browse' && (<>
-          <h2 className="text-3xl font-extrabold py-8">Browse Materials</h2>
+          <h2 className="text-3xl font-extrabold pt-4 pb-2">👑 Premium Paid Notes</h2><p className="text-slate-500 mb-4">All published paid notes, IMP questions, projects and bundles. Search by subject, semester or year.</p>
           <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search subject, board, semester…" className="w-full border rounded-full px-5 py-3 bg-white" />
           <div className="flex flex-wrap gap-2 mt-3">
-            {[['Board', board, setBoard, ['All', 'MSBTE', 'DBATU']], ['Type', type, setType, ['All', 'Notes', 'IMP Questions', 'Mini Project', 'Micro Project']], ['Semester', sem, setSem, ['All', '3', '4', '5']], ['Sort', sort, setSort, ['popular', 'price-low', 'price-high']]].map(([label, val, setter, opts]) => (
+            {[['Board', board, setBoard, ['All', 'MSBTE', 'DBATU']], ['Type', type, setType, ['All', 'Notes', 'IMP Questions', 'Mini Project', 'Micro Project']], ['Semester', sem, setSem, ['All', '1', '2', '3', '4', '5', '6', '7', '8']], ['Sort', sort, setSort, ['popular', 'price-low', 'price-high']]].map(([label, val, setter, opts]) => (
               <select key={label} aria-label={label} value={val} onChange={e => setter(e.target.value)} className="border rounded-full px-4 py-2 bg-white font-semibold">
                 {opts.map(o => <option key={o} value={o}>{label}: {o}</option>)}
               </select>
@@ -1103,17 +1299,43 @@ export default function App() {
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mt-6">
             {filtered.map(p => <ProductCard key={p.id} p={p} onAdd={addToCart} onView={openViewer} />)}
           </div>
-          {!filtered.length && <p className="py-10 text-center text-slate-500">No materials match — try Clear All.</p>}
+          {!filtered.length && <p className="py-10 text-center text-slate-500">No paid notes match — try Clear All.</p>}
+          <h3 className="text-2xl font-extrabold mt-10 mb-4">🎁 Premium Bundles</h3>
+          <div className="grid md:grid-cols-3 gap-4">
+            {paidBundles.filter(b => sem === 'All' || String(b.semester) === sem).map(b => (
+              <div key={b.id} className="bg-white rounded-3xl p-4 shadow-soft">
+                <Cover item={b} />
+                <div className="mt-3 flex items-baseline gap-2"><span className="text-2xl font-extrabold">{inr(b.price)}</span>{b.original_price && <s className="text-slate-400">{inr(b.original_price)}</s>}</div>
+                <button onClick={() => addToCart(b.id)} className="mt-3 w-full bg-violet-600 text-white py-2.5 rounded-full font-bold">Add Bundle to Cart</button>
+              </div>
+            ))}
+          </div>
         </>)}
 
         {page === 'library' && (<>
           <div className="flex flex-wrap items-center gap-3 pt-6">
-            <button onClick={()=>setPage('home')} aria-label="Back" className="w-10 h-10 rounded-full bg-white shadow-sm font-black">←</button>
+            <button onClick={()=>navigate('home')} aria-label="Back" className="w-10 h-10 rounded-full bg-white shadow-sm font-black">←</button>
             <h2 className="text-2xl sm:text-3xl font-black">{section==='pyq'?'PYQ Explorer':section==='notes'?'Notes Library':'Micro Projects'}</h2>
             <span className="text-sm font-bold text-emerald-600 bg-emerald-50 px-3 py-1 rounded-full">Free · No login needed</span>
             <button onClick={() => shareResources()} className="ml-auto px-5 py-2.5 rounded-full bg-gradient-to-r from-pink-500 to-violet-600 text-white font-extrabold">🔗 Share</button>
           </div>
           <p className="text-slate-600 mt-2">Preview or download PYQ papers, notes and micro projects — free for every student.</p>
+          {section === 'notes' && (
+            <section className="mt-5 bg-gradient-to-r from-violet-800 via-violet-600 to-fuchsia-600 rounded-3xl p-4 sm:p-5 text-white shadow-soft">
+              <div className="flex items-center gap-2"><h3 className="text-lg sm:text-xl font-black">👑 Premium Paid Notes</h3><button onClick={() => navigate('browse')} className="ml-auto text-sm font-extrabold bg-white/15 px-3 py-1.5 rounded-full">View All →</button></div>
+              <div className="flex gap-3 overflow-x-auto no-scrollbar mt-3 pb-1">
+                {paidProducts.map(p => (
+                  <div key={p.id} className="shrink-0 w-52 bg-white text-violet-950 rounded-3xl p-3">
+                    <div className="text-3xl">{p.emoji || '📚'}</div>
+                    <b className="block mt-1 leading-tight line-clamp-2">{cleanDisplayTitle(p.title)}</b>
+                    <span className="text-xs text-slate-500">{p.board} · Sem {p.semester} · {p.type}</span>
+                    <div className="flex items-center gap-2 mt-2"><b>{inr(p.price)}</b>{p.original_price && <s className="text-slate-400 text-sm">{inr(p.original_price)}</s>}</div>
+                    <button onClick={() => addToCart(p.id)} className="mt-2 w-full bg-violet-600 text-white py-2 rounded-full font-bold text-sm">Add to Cart</button>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
           <div className="flex gap-2 flex-wrap mt-5 w-full max-w-none">
             {resourceSections.map(s => (
               <button key={s.key} onClick={() => setSection(s.key)} className={`px-4 sm:px-5 py-2.5 rounded-full font-bold ${section === s.key ? 'bg-violet-600 text-white' : 'bg-white border'}`}>{s.emoji} {s.title} ({(resCounts[s.key] ?? s.count).toLocaleString('en-IN')})</button>
@@ -1125,8 +1347,10 @@ export default function App() {
           {section==='micro' && <div className="flex gap-2 overflow-x-auto no-scrollbar mt-4 pb-1">{['All','CSE','IT','AIML','EXTC'].map(b=><button key={b} onClick={()=>{setMicroBranch(b); setQuery(b==='All'?'':b==='CSE'?'Computer':b==='IT'?'Information Technology':b);}} className={`shrink-0 px-5 py-2.5 rounded-full font-extrabold text-sm ${microBranch===b?'bg-violet-700 text-white':'bg-white border border-violet-100'}`}>{b}</button>)}</div>}
           <input value={query} onChange={e => setQuery(e.target.value)} placeholder={section==='notes'?'🔍 Search subjects or notes…':section==='micro'?'🔍 Search projects…':'🔍 Search subject, paper, year… e.g. DSA, Summer 2024'} className="w-full border border-violet-100 rounded-full px-5 py-3.5 bg-white mt-4 shadow-sm outline-none focus:ring-4 focus:ring-violet-100" />
           <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2 mt-3 w-full max-w-none">
-            {[['Board', resBoard, setResBoard, resOptions.board], ['Semester', resSem, setResSem, resOptions.sem],
-              ['Session', resSession, setResSession, resOptions.session], ['Year', resYear, setResYear, resOptions.year]]
+            {[['Board', resBoard, setResBoard, ['DBATU', 'MSBTE', ...resOptions.board]],
+              ['Semester', resSem, setResSem, ['1', '2', '3', '4', '5', '6', '7', '8']],
+              ['Session', resSession, setResSession, ['Summer', 'Winter', ...resOptions.session]],
+              ['Year', resYear, setResYear, [...Array.from({ length: 12 }, (_, i) => String(2026 - i)), ...resOptions.year]]]
               .map(([label, val, setter, opts]) => (
               <select key={label} aria-label={label} value={val} onChange={e => setter(e.target.value)} className="border rounded-full px-4 py-2 bg-white font-semibold w-full sm:w-auto">
                 <option value="All">{label}: All</option>
@@ -1199,7 +1423,7 @@ export default function App() {
             {cartItems.length > 0 && (!user ? (
               <div className="bg-white rounded-3xl p-5 mt-4 shadow-soft text-center">
                 <p className="font-bold mb-3">Please log in first so purchases bind to your account.</p>
-                <button onClick={() => setPage('login')} className="bg-violet-600 text-white px-8 py-3 rounded-full font-extrabold">Login to Pay</button>
+                <button onClick={() => navigate('login')} className="bg-violet-600 text-white px-8 py-3 rounded-full font-extrabold">Login to Pay</button>
               </div>
             ) : (
               <form onSubmit={submitManualPayment} className="bg-white rounded-3xl p-5 mt-4 shadow-soft">
@@ -1257,15 +1481,15 @@ export default function App() {
               <div className="text-5xl">👤</div>
               <h2 className="text-2xl font-extrabold mt-3">My Profile</h2>
               <p className="text-slate-600 mt-2">Log in to see your profile, purchased notes &amp; projects, and payment history.</p>
-              <button onClick={() => setPage('login')} className="mt-5 bg-violet-600 text-white px-8 py-3 rounded-full font-extrabold">Student Login</button>
+              <button onClick={() => navigate('login')} className="mt-5 bg-violet-600 text-white px-8 py-3 rounded-full font-extrabold">Student Login</button>
             </div>
           </section>
         ) : (
           <section className="py-5 w-full max-w-none md:max-w-3xl mx-auto">
             <div className="flex items-center gap-3 w-full">
-              <button aria-label="Back" onClick={() => setPage('home')} className="w-10 h-10 shrink-0 rounded-full bg-white shadow-sm font-black">←</button>
+              <button aria-label="Back" onClick={() => navigate('home')} className="w-10 h-10 shrink-0 rounded-full bg-white shadow-sm font-black">←</button>
               <h2 className="flex-1 text-center text-2xl sm:text-3xl font-black">My Profile</h2>
-              <button aria-label="Settings" onClick={() => setPage('settings')} className="w-10 h-10 shrink-0 rounded-full bg-white shadow-sm text-xl">⚙️</button>
+              <button aria-label="Settings" onClick={() => navigate('settings')} className="w-10 h-10 shrink-0 rounded-full bg-white shadow-sm text-xl">⚙️</button>
             </div>
 
             {/* Profile header — screenshot style */}
@@ -1285,13 +1509,13 @@ export default function App() {
                 <span className={`px-4 py-2 rounded-full text-sm font-extrabold ${profile?.suspended ? 'bg-pink-100 text-pink-700' : 'bg-emerald-100 text-emerald-700'}`}>{profile?.suspended ? '⛔ Suspended' : '✅ Active'}</span>
               </div>
               {profile?.suspended && <p className="mt-3 text-sm font-semibold bg-pink-50 rounded-2xl px-4 py-2">Your account is suspended. Please contact support on Telegram @StudyHubOwner.</p>}
-              {isAdmin && <button onClick={() => setPage('admin')} className="mt-4 px-5 py-2.5 rounded-full bg-violet-100 text-violet-800 font-extrabold">Open Admin Dashboard</button>}
+              {isAdmin && <button onClick={() => navigate('admin')} className="mt-4 px-5 py-2.5 rounded-full bg-violet-100 text-violet-800 font-extrabold">Open Admin Dashboard</button>}
             </div>
 
             {/* Stats — Downloads / Saved / Projects */}
             <div className="grid grid-cols-3 gap-3 mt-4 text-center w-full">
-              {[['⬇️', downloadsCount, 'Downloads', () => setPage('downloads')],
-                ['🔖', savedResources.length, 'Saved', () => setPage('downloads')],
+              {[['⬇️', downloadsCount, 'Downloads', () => navigate('downloads')],
+                ['🔖', savedResources.length, 'Saved', () => navigate('downloads')],
                 ['📊', projectsCount, 'Projects', () => goLibrary('micro')]].map(([icon, value, label, action]) => (
                 <button key={label} onClick={action} className="bg-white rounded-3xl p-4 shadow-soft min-w-0">
                   <div className="text-2xl text-violet-700">{icon}</div>
@@ -1308,7 +1532,7 @@ export default function App() {
 
             {/* Activity / Contributions / Achievements */}
             <div className="bg-white rounded-[2rem] shadow-soft mt-4 overflow-hidden divide-y divide-violet-50 w-full">
-              <button onClick={() => setPage('downloads')} className="w-full flex items-center gap-4 p-5 text-left min-w-0">
+              <button onClick={() => navigate('downloads')} className="w-full flex items-center gap-4 p-5 text-left min-w-0">
                 <span className="text-2xl">🗂️</span><span className="flex-1 min-w-0"><b className="block">My Activity</b><span className="text-sm text-slate-500">Your downloads and views</span></span><span className="font-black text-slate-400">›</span>
               </button>
               <button onClick={() => setShowContribute(v => !v)} className="w-full flex items-center gap-4 p-5 text-left min-w-0">
@@ -1394,7 +1618,7 @@ export default function App() {
                 <div className="text-4xl">📭</div>
                 <p className="font-bold mt-2">No purchases yet</p>
                 <p className="text-slate-600 text-sm mt-1">Approved payments unlock your notes &amp; projects here — view-only inside StudyHub with your email watermarked.</p>
-                <button onClick={() => setPage('browse')} className="mt-4 bg-violet-600 text-white px-6 py-2.5 rounded-full font-extrabold">Browse Materials →</button>
+                <button onClick={() => navigate('browse')} className="mt-4 bg-violet-600 text-white px-6 py-2.5 rounded-full font-extrabold">Browse Materials →</button>
               </div>
             )}
 
@@ -1429,27 +1653,27 @@ export default function App() {
                 <div className="text-4xl">🧾</div>
                 <p className="font-bold mt-2">No orders yet</p>
                 <p className="text-slate-600 text-sm mt-1">When you pay via UPI and submit your UTR, the order and its approval status will appear here.</p>
-                <button onClick={() => setPage('browse')} className="mt-4 bg-violet-600 text-white px-6 py-2.5 rounded-full font-extrabold">Browse Materials →</button>
+                <button onClick={() => navigate('browse')} className="mt-4 bg-violet-600 text-white px-6 py-2.5 rounded-full font-extrabold">Browse Materials →</button>
               </div>
             )}
 
             <div className="grid sm:grid-cols-3 gap-2 mt-5">
-              <button onClick={()=>setPage('downloads')} className="px-5 py-3 rounded-2xl bg-white shadow-sm font-extrabold text-left">⬇️ My Downloads <span className="float-right">›</span></button>
-              <button onClick={()=>setPage('settings')} className="px-5 py-3 rounded-2xl bg-white shadow-sm font-extrabold text-left">⚙️ Settings &amp; Support <span className="float-right">›</span></button>
+              <button onClick={()=>navigate('downloads')} className="px-5 py-3 rounded-2xl bg-white shadow-sm font-extrabold text-left">⬇️ My Downloads <span className="float-right">›</span></button>
+              <button onClick={()=>navigate('settings')} className="px-5 py-3 rounded-2xl bg-white shadow-sm font-extrabold text-left">⚙️ Settings &amp; Support <span className="float-right">›</span></button>
               <button onClick={loadAccountData} className="px-5 py-3 rounded-2xl bg-violet-100 font-extrabold">↻ Refresh</button>
             </div>
             <div className="flex flex-wrap gap-2 mt-3">
-              <button onClick={async () => { await supabase?.auth.signOut(); setUser(null); setProfile(null); setPage('home'); setMsg('Logged out. See you soon!'); }} className="px-5 py-2.5 rounded-full bg-pink-100 text-pink-700 font-extrabold">Logout</button>
+              <button onClick={async () => { await supabase?.auth.signOut(); setUser(null); setProfile(null); navigate('home'); setMsg('Logged out. See you soon!'); }} className="px-5 py-2.5 rounded-full bg-pink-100 text-pink-700 font-extrabold">Logout</button>
             </div>
           </section>
         ))}
 
         {page === 'downloads' && (
           <section className="py-6 w-full max-w-none md:max-w-3xl mx-auto">
-            <div className="flex items-center gap-3"><button onClick={()=>setPage('home')} className="w-10 h-10 rounded-full bg-white shadow-sm font-black">←</button><h2 className="text-2xl sm:text-3xl font-black">My Downloads</h2></div>
+            <div className="flex items-center gap-3"><button onClick={()=>navigate('home')} className="w-10 h-10 rounded-full bg-white shadow-sm font-black">←</button><h2 className="text-2xl sm:text-3xl font-black">My Downloads</h2></div>
             <div className="grid grid-cols-2 gap-1 bg-violet-100 p-1 rounded-full mt-5"><span className="py-2.5 rounded-full bg-violet-700 text-white text-center font-extrabold text-sm">Downloaded / Purchased</span><span className="py-2.5 rounded-full text-center font-extrabold text-sm text-violet-800">Saved / Bookmarks ({savedResources.length})</span></div>
             <input value={downloadQuery} onChange={e=>setDownloadQuery(e.target.value)} placeholder="🔍 Search in downloads…" className="w-full border border-violet-100 rounded-full px-5 py-3.5 bg-white mt-4 shadow-sm" />
-            {!user ? <div className="bg-white rounded-3xl p-6 mt-4 text-center shadow-sm"><p className="font-bold">Log in to see purchased notes &amp; projects.</p><button onClick={()=>setPage('login')} className="mt-4 bg-violet-700 text-white px-7 py-3 rounded-full font-black">Login</button></div> : <>
+            {!user ? <div className="bg-white rounded-3xl p-6 mt-4 text-center shadow-sm"><p className="font-bold">Log in to see purchased notes &amp; projects.</p><button onClick={()=>navigate('login')} className="mt-4 bg-violet-700 text-white px-7 py-3 rounded-full font-black">Login</button></div> : <>
               <h3 className="font-black mt-6 mb-2">Purchased Notes &amp; Projects</h3>
               {myPurchases.filter(pr=>{const item=products.find(x=>x.id===pr.product_id); return (item?.title||pr.product_id).toLowerCase().includes(downloadQuery.toLowerCase());}).map(pr=>{const item=products.find(x=>x.id===pr.product_id); return <div key={pr.product_id} className="bg-white rounded-3xl p-4 mb-2 shadow-sm flex items-center gap-3 max-w-full min-w-0 overflow-hidden"><span className="w-11 h-14 shrink-0 rounded-2xl bg-red-50 text-red-600 font-black text-xs flex items-center justify-center">PDF</span><div className="flex-1 min-w-0"><b className="block max-w-full break-words [overflow-wrap:anywhere] line-clamp-2">{cleanDisplayTitle(item?.title||pr.product_id)}</b><span className="block max-w-full break-words [overflow-wrap:anywhere] text-xs text-slate-500">Purchased {fmtDate(pr.created_at)} · View-only</span></div><button onClick={()=>item&&openViewer(item)} className="px-4 py-2 rounded-full bg-violet-700 text-white font-bold text-sm">View</button></div>;})}
               {!myPurchases.length && <p className="bg-white rounded-3xl p-5 shadow-sm text-slate-500">No purchases yet. Approved payments will appear here.</p>}
@@ -1463,13 +1687,13 @@ export default function App() {
         {page === 'settings' && (
           <section className="py-5 w-full max-w-none md:max-w-2xl mx-auto">
             <div className="flex items-center gap-3 w-full">
-              <button aria-label="Back" onClick={() => setPage(user ? 'account' : 'home')} className="w-10 h-10 shrink-0 rounded-full bg-white shadow-sm font-black">←</button>
+              <button aria-label="Back" onClick={() => navigate(user ? 'account' : 'home')} className="w-10 h-10 shrink-0 rounded-full bg-white shadow-sm font-black">←</button>
               <h2 className="flex-1 text-center text-2xl sm:text-3xl font-black">{L.settings}</h2>
               <span className="w-10 shrink-0" />
             </div>
             <div className="bg-white rounded-[2rem] shadow-soft mt-5 overflow-hidden divide-y divide-violet-50 w-full max-w-none">
-              <button onClick={() => setPage(user ? 'account' : 'login')} className="w-full flex items-center gap-4 p-5 text-left min-w-0"><span className="text-xl">👤</span><span className="flex-1 min-w-0"><b className="block">{L.account}</b><span className="text-sm text-slate-500">{L.accountSub}</span></span><span className="font-black text-slate-400">›</span></button>
-              <button onClick={() => user ? setShowPasswordForm(v => !v) : setPage('login')} className="w-full flex items-center gap-4 p-5 text-left min-w-0"><span className="text-xl">🔒</span><span className="flex-1 min-w-0"><b className="block">{L.password}</b><span className="text-sm text-slate-500">{L.passwordSub}</span></span><span className="font-black text-slate-400">›</span></button>
+              <button onClick={() => navigate(user ? 'account' : 'login')} className="w-full flex items-center gap-4 p-5 text-left min-w-0"><span className="text-xl">👤</span><span className="flex-1 min-w-0"><b className="block">{L.account}</b><span className="text-sm text-slate-500">{L.accountSub}</span></span><span className="font-black text-slate-400">›</span></button>
+              <button onClick={() => user ? setShowPasswordForm(v => !v) : navigate('login')} className="w-full flex items-center gap-4 p-5 text-left min-w-0"><span className="text-xl">🔒</span><span className="flex-1 min-w-0"><b className="block">{L.password}</b><span className="text-sm text-slate-500">{L.passwordSub}</span></span><span className="font-black text-slate-400">›</span></button>
               {showPasswordForm && user && (
                 <form onSubmit={changePassword} className="p-5 bg-violet-50/60">
                   <div className="grid sm:grid-cols-2 gap-3">
@@ -1502,7 +1726,7 @@ export default function App() {
                 </form>
               )}
               <div className="flex items-center gap-4 p-5 min-w-0"><span className="text-xl">ℹ️</span><span className="flex-1 min-w-0"><b className="block">{L.about}</b><span className="text-sm text-slate-500">Notes • PYQs • Projects · App version 1.0.0</span></span><span className="font-black text-slate-400">›</span></div>
-              {user && <button onClick={async () => { await supabase?.auth.signOut(); setUser(null); setProfile(null); setPage('home'); setMsg('Logged out. See you soon!'); }} className="w-full flex items-center gap-4 p-5 text-left text-red-600 min-w-0"><span className="text-xl">↩️</span><b>{L.logout}</b></button>}
+              {user && <button onClick={async () => { await supabase?.auth.signOut(); setUser(null); setProfile(null); navigate('home'); setMsg('Logged out. See you soon!'); }} className="w-full flex items-center gap-4 p-5 text-left text-red-600 min-w-0"><span className="text-xl">↩️</span><b>{L.logout}</b></button>}
             </div>
 
             <div className="mt-6 rounded-[2rem] overflow-hidden bg-[linear-gradient(180deg,#ede9fe,#c4b5fd)] text-center pt-8 pb-6 px-4 w-full">
@@ -1537,7 +1761,7 @@ export default function App() {
                 {[
                   ['overview', '📊 Overview'], ['payments', `💸 Payments${adminOverview.pending ? ` (${adminOverview.pending})` : ''}`],
                   ['products', '📦 Products'], ['bundles', '🎒 Bundles'], ['coupons', '🏷️ Coupons'],
-                  ['students', '🎓 Students'], ['resources', '📚 Resources'], ['messages', `✉️ Messages${adminOverview.unread ? ` (${adminOverview.unread})` : ''}`],
+                  ['students', '🎓 Students'], ['resources', '📚 Resources'], ['notifications', '🔔 Notifications'], ['messages', `✉️ Messages${adminOverview.unread ? ` (${adminOverview.unread})` : ''}`],
                 ].map(([key, label]) => (
                   <button key={key} role="tab" aria-selected={adminTab === key} onClick={() => setAdminTab(key)}
                     className={`shrink-0 px-4 sm:px-5 py-2.5 rounded-full font-extrabold text-sm shadow-sm ${adminTab === key ? 'bg-gradient-to-r from-violet-800 to-fuchsia-600 text-white' : 'bg-white text-violet-900 border border-violet-100'}`}>
@@ -1859,6 +2083,54 @@ export default function App() {
                 </div>
               </>)}
 
+              {adminTab === 'notifications' && (<>
+                {notifNeedsMigration && <div className="mt-4 bg-amber-50 border border-amber-200 text-amber-900 rounded-3xl p-4 text-sm font-semibold">⚠️ Admin: run <code>supabase/migrations/0008_notifications_presence.sql</code> in the Supabase SQL Editor to enable notifications and live-visitor heartbeat.</div>}
+                <form onSubmit={sendAdminNotification} className="bg-white rounded-3xl p-5 shadow-soft mt-4 space-y-3">
+                  <h3 className="text-xl font-black">🔔 Send Notification</h3>
+                  <p className="text-sm text-slate-500">Send to every student, or choose one student. Students see it in the bell panel with an unread badge.</p>
+                  <input required value={notifForm.title} onChange={e => setNotifForm({ ...notifForm, title: e.target.value })} placeholder="Title — e.g. New PYQ papers added" className="w-full border rounded-2xl px-4 py-3" />
+                  <textarea required value={notifForm.body} onChange={e => setNotifForm({ ...notifForm, body: e.target.value })} placeholder="Message for students…" rows={3} className="w-full border rounded-2xl px-4 py-3" />
+                  <input value={notifForm.link} onChange={e => setNotifForm({ ...notifForm, link: e.target.value })} placeholder="Optional link — https://… or /?section=pyq" className="w-full border rounded-2xl px-4 py-3" />
+                  <div className="grid sm:grid-cols-2 gap-3">
+                    <label className={`rounded-2xl border p-4 font-extrabold cursor-pointer ${notifForm.recipient === 'all' ? 'border-violet-600 bg-violet-50' : 'border-violet-100'}`}>
+                      <input type="radio" name="notif-recipient" className="mr-2" checked={notifForm.recipient === 'all'} onChange={() => setNotifForm({ ...notifForm, recipient: 'all' })} />
+                      📣 All students
+                    </label>
+                    <label className={`rounded-2xl border p-4 font-extrabold cursor-pointer ${notifForm.recipient !== 'all' ? 'border-violet-600 bg-violet-50' : 'border-violet-100'}`}>
+                      <input type="radio" name="notif-recipient" className="mr-2" checked={notifForm.recipient !== 'all'} onChange={() => setNotifForm({ ...notifForm, recipient: adminStudents.find(x => x.role !== 'admin')?.id || '' })} />
+                      👤 Individual student
+                    </label>
+                  </div>
+                  {notifForm.recipient !== 'all' && (<>
+                    <input value={notifForm.studentSearch} onChange={e => setNotifForm({ ...notifForm, studentSearch: e.target.value })} placeholder="Search student by name, email, phone or course…" className="w-full border rounded-full px-4 py-3" />
+                    <select required value={notifForm.recipient} onChange={e => setNotifForm({ ...notifForm, recipient: e.target.value })} className="w-full border rounded-full px-4 py-3 bg-white font-semibold">
+                      <option value="">Select student…</option>
+                      {adminStudents.filter(x => x.role !== 'admin' && `${x.full_name || ''} ${x.email} ${x.phone || ''} ${x.course || ''}`.toLowerCase().includes(notifForm.studentSearch.toLowerCase()))
+                        .map(x => <option key={x.id} value={x.id}>{x.full_name || x.email} — {x.email}{x.course ? ` · ${x.course}` : ''}</option>)}
+                    </select>
+                  </>)}
+                  <button disabled={adminBusy === 'notification-send'} className="w-full bg-gradient-to-r from-violet-800 to-fuchsia-600 text-white py-3.5 rounded-full font-black disabled:opacity-40">
+                    {adminBusy === 'notification-send' ? 'Sending…' : notifForm.recipient === 'all' ? '📣 Send to All Students' : '🔔 Send to Selected Student'}
+                  </button>
+                </form>
+                <div className="bg-white rounded-3xl p-5 shadow-soft mt-4">
+                  <h3 className="text-xl font-black">Notification History</h3>
+                  <div className="space-y-2 mt-3">
+                    {adminNotifications.map(n => (
+                      <div key={n.id} className="border border-violet-50 rounded-2xl p-4 min-w-0">
+                        <div className="flex flex-wrap gap-2 items-center"><b className="break-words">{n.title}</b>
+                          <span className="px-2.5 py-1 rounded-full bg-violet-100 text-[11px] font-black">{n.recipient_id ? '👤 ' + (adminStudents.find(x => x.id === n.recipient_id)?.email || 'Individual') : '📣 ALL STUDENTS'}</span>
+                          <span className="ml-auto text-xs text-slate-500">{fmtDateTime(n.created_at)}</span></div>
+                        <p className="text-sm text-slate-600 mt-1 whitespace-pre-wrap break-words">{n.body}</p>
+                        {n.link && <a href={n.link} target="_blank" rel="noreferrer" className="text-sm font-bold text-violet-700 break-all">{n.link}</a>}
+                        <div><button disabled={adminBusy === `notification-${n.id}`} onClick={() => deleteAdminNotification(n.id)} className="mt-2 px-4 py-2 rounded-full bg-pink-100 text-pink-700 font-bold text-sm disabled:opacity-40">Delete</button></div>
+                      </div>
+                    ))}
+                    {!adminNotifications.length && <p className="text-slate-500">No notifications sent yet.</p>}
+                  </div>
+                </div>
+              </>)}
+
               {adminTab === 'messages' && (<>
                 <div className="flex flex-wrap items-center gap-3 mt-4"><h3 className="text-2xl font-black">✉️ Messages</h3><span className="px-3 py-1 rounded-full bg-amber-100 font-bold text-sm">{adminOverview.unread} unread</span></div>
                 <input value={messageSearch} onChange={e => setMessageSearch(e.target.value)} placeholder="🔍 Search name, email or message…" className="w-full border border-violet-100 rounded-full px-5 py-3 bg-white shadow-sm mt-4" />
@@ -1905,7 +2177,7 @@ export default function App() {
 
       <a href={TELEGRAM} target="_blank" rel="noreferrer" aria-label="Telegram support" className="fixed bottom-24 md:bottom-5 right-4 md:right-5 w-12 h-12 md:w-14 md:h-14 rounded-full bg-sky-500 text-white text-xl md:text-2xl flex items-center justify-center shadow-soft z-50">✈️</a>
       <nav aria-label="Main" className="md:hidden fixed bottom-0 inset-x-0 z-50 bg-white/95 backdrop-blur-xl border-t border-violet-100 px-2 pt-2 pb-[max(.5rem,env(safe-area-inset-bottom))] grid grid-cols-5 shadow-[0_-10px_35px_rgba(76,29,149,.12)]">
-        {[['home','🏠','Home',()=>setPage('home')],['pyq','📝','PYQs',()=>goLibrary('pyq')],['notes','📚','Notes',()=>goLibrary('notes')],['micro','💻','Projects',()=>goLibrary('micro')],['account','👤','Profile',()=>setPage(user?'account':'login')]].map(([key,icon,label,action])=>{const active=(key==='home'&&page==='home')||(page==='library'&&section===key)||(key==='account'&&(page==='account'||page==='login'||page==='settings'||page==='downloads')); return <button key={key} onClick={action} className={`py-1.5 rounded-2xl text-[11px] font-extrabold ${active?'text-violet-700 bg-violet-100':'text-slate-500'}`}><span className="block text-xl leading-6">{icon}</span>{label}</button>;})}
+        {[['home','🏠','Home',()=>navigate('home')],['pyq','📝','PYQs',()=>goLibrary('pyq')],['notes','📚','Notes',()=>goLibrary('notes')],['micro','💻','Projects',()=>goLibrary('micro')],['account','👤','Profile',()=>navigate(user?'account':'login')]].map(([key,icon,label,action])=>{const active=(key==='home'&&page==='home')||(page==='library'&&section===key)||(key==='account'&&(page==='account'||page==='login'||page==='settings'||page==='downloads')); return <button key={key} onClick={action} className={`py-1.5 rounded-2xl text-[11px] font-extrabold ${active?'text-violet-700 bg-violet-100':'text-slate-500'}`}><span className="block text-xl leading-6">{icon}</span>{label}</button>;})}
       </nav>
       {resourceDetail && (
         <div className="fixed inset-0 z-[60] bg-violet-950/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={()=>setResourceDetail(null)}>

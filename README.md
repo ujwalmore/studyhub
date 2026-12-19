@@ -49,6 +49,12 @@ settings yourself. **Never send secret keys in chat or commit them to GitHub.**
    coupons honoured by the manual-payment RPC, suspended students blocked
    from new payment submissions, and grants that match the existing RLS).
    The dashboard still loads before 0007, but those features need it.
+3f. **SQL Editor** → paste and run
+   `supabase/migrations/0008_notifications_presence.sql`
+   (admin notifications to all students or one student, student bell with
+   unread/read tracking, Realtime notification inserts, and live-visitor
+   presence heartbeat fallback). Until it runs, the bell shows no
+   announcements and live visitors use Realtime presence only.
 4. **Authentication → Providers → Email**: enable. Keep “Confirm email” ON.
 5. **Project Settings → API**: copy **Project URL** and **anon public key**
    (frontend) and **service_role key** (server secret — never expose).
@@ -119,6 +125,10 @@ or suspend anyone. Tabs:
   paid spend, email/WhatsApp links, suspend/unsuspend via admin RPC.
 - **Resources:** PYQ/Notes/Micro counts, **Run Drive Sync** button (invokes
   the `drive-sync` Edge Function as admin) and last sync runs/errors.
+- **Notifications:** send an announcement to **all students** or to one
+  searched/selected student, with optional link; history and delete.
+  Students see unread badge + bell panel, mark read / mark all read
+  (requires migration 0008).
 - **Messages:** search, unread/replied tracking, reply by email, Telegram,
   mark read/replied and delete.
 5. To change the QR later: replace `public/payment-qr.jpg` and regenerate
