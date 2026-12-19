@@ -1,0 +1,41 @@
+# StudyHub — Netlify hosting (frontend only)
+# Backend stays on Supabase (Postgres/Auth/Storage/Edge Functions for
+# Razorpay order/verify/webhook, view-only files, Drive sync).
+# Environment variables are set in Netlify UI:
+#   Site configuration -> Environment variables
+#   VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY, VITE_RAZORPAY_KEY_ID,
+#   VITE_ADMIN_EMAIL=studyhubowner@gmail.com, VITE_SITE_URL
+# Never put secret keys (service_role, Razorpay secret) in Netlify vars.
+
+[build]
+  command = "npm run build"
+  publish = "dist"
+
+[build.environment]
+  NODE_VERSION = "20"
+
+# SPA fallback: all routes serve the React app (React Router / client routing)
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    X-Frame-Options = "SAMEORIGIN"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    Permissions-Policy = "camera=(), microphone=(), geolocation=()"
+
+# Hashed Vite assets can be cached forever
+[[headers]]
+  for = "/assets/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"
+
+# HTML must always be fresh so new deploys show immediately
+[[headers]]
+  for = "/index.html"
+  [headers.values]
+    Cache-Control = "no-cache"

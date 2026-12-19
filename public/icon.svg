@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f472b6"/>
+      <stop offset="0.55" stop-color="#a855f7"/>
+      <stop offset="1" stop-color="#3b82f6"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="28" fill="url(#g)"/>
+  <!-- open book -->
+  <path d="M64 44c-8-6-18-8-30-6v44c12-2 22 0 30 6 8-6 18-8 30-6V38c-12-2-22 0-30 6z" fill="#ffffff"/>
+  <path d="M64 44v44" stroke="#a855f7" stroke-width="4" stroke-linecap="round"/>
+  <path d="M42 52c6-1 11 0 15 2M42 63c6-1 11 0 15 2M71 54c4-2 9-3 15-2M71 65c4-2 9-3 15-2" stroke="#c084fc" stroke-width="4" stroke-linecap="round" fill="none"/>
+  <!-- graduation cap -->
+  <path d="M64 14l34 13-34 13L30 27z" fill="#1e1b4b"/>
+  <path d="M48 34v10c0 5 7 9 16 9s16-4 16-9V34l-16 6z" fill="#312e81"/>
+  <path d="M98 27v16" stroke="#fbbf24" stroke-width="4" stroke-linecap="round"/>
+  <circle cx="98" cy="47" r="4" fill="#fbbf24"/>
+</svg>

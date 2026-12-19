@@ -1,1 +1,156 @@
-# studyhub
+# StudyHub — Production Deployment (Step 3)
+
+Premium study-materials store for MSBTE Diploma & DBATU BTech students:
+8 products, 3 bundles, STUDY20 coupon, student accounts, owner-only admin,
+view-only paid files with buyer-email watermark, Razorpay payments, and a
+free library (PYQ 5,325 · Study Notes 243 · Micro Projects 259) synced from
+Google Drive. Support: studyhubowner@gmail.com · Telegram @StudyHubOwner.
+
+**Stack (one coherent approach):** React + Vite + Tailwind frontend on
+**Netlify** (`netlify.toml` in this package); **Supabase** for Postgres, Auth,
+Storage and Edge Functions (Razorpay order/verify/webhook, view-only file
+access, Drive sync).
+No secret keys are in this package — you paste them into Supabase/Netlify
+settings yourself. **Never send secret keys in chat or commit them to GitHub.**
+
+---
+
+## 0. Accounts you need (free tiers are enough to start)
+- [ ] Razorpay account with KYC approved (for live payments)
+- [ ] Supabase account — https://supabase.com
+- [ ] Netlify account — https://app.netlify.com (sign in with GitHub)
+- [ ] GitHub account (you have github.com/ujwalmore)
+- [ ] Google Cloud account (free Drive API key for sync)
+- [ ] A domain, e.g. `studyhub.in` (~₹800–₹1,200/yr) — optional at first;
+      the free `*.netlify.app` URL works for testing
+
+## 1. Supabase — database, auth, storage
+1. Supabase → **New project** (region: Mumbai `ap-south-1` if offered). Save the database password.
+2. **SQL Editor** → paste and run `supabase/migrations/0001_schema.sql`
+   (tables, RLS, admin guard, storage buckets `covers` + private `product-files`).
+3. **SQL Editor** → paste and run `supabase/migrations/0002_seed.sql`
+   (8 products, 3 bundles, STUDY20).
+4. **Authentication → Providers → Email**: enable. Keep “Confirm email” ON.
+5. **Project Settings → API**: copy **Project URL** and **anon public key**
+   (frontend) and **service_role key** (server secret — never expose).
+6. Create your admin account: sign up on the deployed site (step 4) with
+   **studyhubowner@gmail.com** — the database trigger makes only this email
+   admin; students can never self-assign admin.
+
+## 2. Supabase — Edge Functions + secrets
+Install the CLI (`npm i -g supabase`), then from this folder:
+```bash
+supabase login
+supabase link --project-ref YOUR_PROJECT_REF
+supabase functions deploy create-razorpay-order
+supabase functions deploy verify-razorpay-payment
+supabase functions deploy razorpay-webhook --no-verify-jwt
+supabase functions deploy get-view-url
+supabase functions deploy drive-sync
+supabase secrets set RAZORPAY_KEY_ID=rzp_test_xxx RAZORPAY_KEY_SECRET=xxx \
+  RAZORPAY_WEBHOOK_SECRET=xxx GOOGLE_DRIVE_API_KEY=xxx SYNC_SECRET=pick-a-long-random-string
+```
+(`SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY` are provided
+to functions automatically.)
+
+**Daily Drive sync (optional):** Supabase → Database → Extensions → enable
+`pg_cron` + `pg_net`, then schedule a daily POST to
+`https://YOUR-PROJECT.supabase.co/functions/v1/drive-sync` with header
+`x-sync-secret: <your SYNC_SECRET>`. Or just run `npm run drive:sync`
+manually / trigger it from the admin panel.
+
+## 3. Razorpay — keys + webhook
+1. Razorpay Dashboard → switch to **Test Mode** → Settings → API Keys →
+   **Generate Test Key**. Copy Key ID (`rzp_test_…`) and Key Secret into the
+   Supabase secrets above. Test UPI: `success@razorpay`.
+2. Settings → **Webhooks → Add**: URL
+   `https://YOUR-PROJECT.supabase.co/functions/v1/razorpay-webhook`,
+   secret = same value as `RAZORPAY_WEBHOOK_SECRET`,
+   events: `payment.captured`, `payment.failed`.
+3. After KYC approval, generate **Live** keys and replace the test keys in
+   Supabase secrets + `VITE_RAZORPAY_KEY_ID` in Netlify. That is the only
+   change needed to take real money (~2% + GST per successful payment).
+
+## 4. GitHub + Netlify — deploy the frontend
+```bash
+git init && git add . && git commit -m "StudyHub production"
+git remote add origin https://github.com/ujwalmore/studyhub.git
+git push -u origin main
+```
+1. Netlify → **Add new site → Import an existing project → GitHub** →
+   authorize and pick the `ujwalmore/studyhub` repo.
+2. Build settings are read automatically from `netlify.toml` in this package
+   (build command `npm run build`, publish directory `dist`, SPA redirect
+   `/* -> /index.html`). If Netlify asks, enter those same values.
+3. **Site configuration → Environment variables** → add these (Production):
+   | Variable | Value |
+   |---|---|
+   | `VITE_SUPABASE_URL` | `https://YOUR-PROJECT.supabase.co` |
+   | `VITE_SUPABASE_ANON_KEY` | anon public key from Supabase |
+   | `VITE_RAZORPAY_KEY_ID` | `rzp_test_…` first, live Key ID after KYC |
+   | `VITE_ADMIN_EMAIL` | `studyhubowner@gmail.com` |
+   | `VITE_SITE_URL` | your site URL, e.g. `https://studyhub.netlify.app` |
+
+   Only these `VITE_` values go in Netlify. Secret keys (service_role,
+   Razorpay Key Secret, webhook secret) live **only** in Supabase secrets.
+4. **Deploy site**. Open the `*.netlify.app` URL and check the store loads
+   with live data. Every future `git push` to `main` redeploys automatically.
+5. **Custom domain (optional):** Site configuration → **Domain management →
+   Add a domain** → enter your domain (e.g. `studyhub.in`) → follow the DNS
+   records Netlify shows at your domain registrar. Netlify provisions a free
+   HTTPS certificate automatically once DNS verifies; then update
+   `VITE_SITE_URL` to the custom domain and redeploy.
+
+## 5. Upload your product files + import the free library
+1. Supabase → Storage → `product-files` → upload each product PDF/ZIP
+   (private bucket). Then set `products.file_path` to the uploaded path
+   (Table Editor → products). Covers go in the public `covers` bucket
+   (`cover_path`), or keep the built-in gradient covers.
+2. Google Cloud Console → enable **Drive API** → Credentials → API key
+   (restrict it to Drive API). Put it in Supabase secrets (step 2).
+3. Import the 5,827 free resources — either trigger `drive-sync` as admin,
+   or locally:
+   ```bash
+   SUPABASE_URL=... SUPABASE_SERVICE_ROLE_KEY=... GOOGLE_DRIVE_API_KEY=... npm run drive:sync
+   ```
+   Folders must stay shared as “Anyone with the link can view”.
+   De-duplication is by Drive file ID, so re-running never duplicates.
+   (51 Google Docs/Slides were skipped previously — export those as PDF in
+   Drive to include them.)
+
+## 6. Final checks before sharing (do all of these)
+- [ ] Sign up as admin with studyhubowner@gmail.com; confirm Admin panel opens.
+- [ ] Sign up as a test student; confirm **no** Admin access anywhere.
+- [ ] Test-mode purchase with UPI `success@razorpay`; file unlocks in My Library.
+- [ ] Paid file opens **view-only inside the site** with your email watermark;
+      logged-out/non-buyer access is denied.
+- [ ] STUDY20 takes 20% off a bundle at checkout; invalid coupon is rejected.
+- [ ] PYQ / Notes / Micro Projects counts and search (“Summer 2024”) work on your phone.
+- [ ] Confirm the **DSA price**: seeded at ₹49 (the Space showed ₹1, likely a
+      test price) — change in Table Editor if you want a different price.
+      Remember your rule: ask/confirm price before publishing any new
+      note/project.
+- [ ] Switch Razorpay to live keys, make one real ₹10–₹49 purchase with your
+      own UPI, confirm access unlocks and money appears in Razorpay.
+- [ ] Share the link on Telegram @StudyHubOwner and Instagram.
+
+## Local development
+```bash
+npm install
+cp .env.example .env   # fill VITE_ values
+npm run dev
+npm run build          # production build check
+```
+Without `.env` values the app runs in demo mode with the seed catalog, so
+you can preview the design before connecting accounts.
+
+## Security notes
+- Prices are always read from the database on the server; the browser total
+  is never trusted. Payment signature **and** webhook are verified before
+  access is granted; granting is idempotent (no double sales).
+- Orders/purchases can only be written by Edge Functions (service role);
+  RLS lets students read only their own rows.
+- Only `studyhubowner@gmail.com` can be admin — enforced by a database
+  trigger, RLS policies, and the Drive-sync function.
+- Paid files: private bucket, 60-second signed URLs after a purchase check,
+  buyer-email watermark, save/print blocking. See `docs/VIEWER.md`.

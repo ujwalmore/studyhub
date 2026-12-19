@@ -1,0 +1,7 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+body { font-family: Inter, system-ui, sans-serif; color:#172554; background:linear-gradient(180deg,#fdf2f8 0%,#eef2ff 45%,#ffffff 100%); }
+.no-select { -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
+@media print { .viewer-print-block { display:none !important; } }

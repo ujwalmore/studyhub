@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 160">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f472b6"/>
+      <stop offset="0.55" stop-color="#a855f7"/>
+      <stop offset="1" stop-color="#3b82f6"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="16" width="128" height="128" rx="28" fill="url(#g)"/>
+  <path d="M72 60c-8-6-18-8-30-6v44c12-2 22 0 30 6 8-6 18-8 30-6V54c-12-2-22 0-30 6z" fill="#ffffff"/>
+  <path d="M72 60v44" stroke="#a855f7" stroke-width="4" stroke-linecap="round"/>
+  <path d="M50 68c6-1 11 0 15 2M50 79c6-1 11 0 15 2M79 70c4-2 9-3 15-2M79 81c4-2 9-3 15-2" stroke="#c084fc" stroke-width="4" stroke-linecap="round" fill="none"/>
+  <path d="M72 30l34 13-34 13L38 43z" fill="#1e1b4b"/>
+  <path d="M56 50v10c0 5 7 9 16 9s16-4 16-9V50l-16 6z" fill="#312e81"/>
+  <path d="M106 43v16" stroke="#fbbf24" stroke-width="4" stroke-linecap="round"/>
+  <circle cx="106" cy="63" r="4" fill="#fbbf24"/>
+  <text x="156" y="86" font-family="Segoe UI, Arial, sans-serif" font-size="54" font-weight="800" fill="#1e1b4b">Study<tspan fill="url(#g)">Hub</tspan></text>
+  <text x="158" y="118" font-family="Segoe UI, Arial, sans-serif" font-size="17" letter-spacing="3" fill="#64748b">PREMIUM STUDY MATERIALS</text>
+</svg>
