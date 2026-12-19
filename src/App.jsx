@@ -5,6 +5,19 @@ import { PAYMENT_QR_DATA_URI, PAYMENT_PAYEE } from './lib/paymentQr.js';
 
 const inr = (n) => `₹${Number(n).toLocaleString('en-IN')}`;
 const TELEGRAM = 'https://t.me/StudyHubOwner';
+const cleanName = (v) => (v || '').trim().replace(/\s+/g, ' ');
+// Accepts 9876543210 / 91 9876543210 / +91-98765-43210 -> +919876543210, else null.
+const normalizePhone = (v) => {
+  let d = (v || '').replace(/[\s-]/g, '');
+  if (d.startsWith('+91')) d = d.slice(3);
+  else if (/^91\d{10}$/.test(d)) d = d.slice(2);
+  return /^[6-9]\d{9}$/.test(d) ? '+91' + d : null;
+};
+const fmtDate = (v) => v ? new Date(v).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
+const initialsOf = (name, email) => {
+  const src = cleanName(name) || (email || '').split('@')[0].replace(/[^a-zA-Z ]/g, ' ');
+  return src.split(' ').filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join('') || 'S';
+};
 
 function Cover({ item, large }) {
   return (
@@ -42,6 +55,11 @@ export default function App() {
   const [myPurchases, setMyPurchases] = useState([]);
   const [adminPayments, setAdminPayments] = useState([]);
   const [reviewing, setReviewing] = useState(null);
+  const [profile, setProfile] = useState(null);
+  const [profileForm, setProfileForm] = useState({ fullName: '', phone: '' });
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [profileNeedsMigration, setProfileNeedsMigration] = useState(false);
+  const [accountLoading, setAccountLoading] = useState(false);
 
   const isAdmin = user?.email?.toLowerCase() === ADMIN_EMAIL;
 
@@ -64,15 +82,67 @@ export default function App() {
       .then(({ data }) => setResources(data || []));
   }, [section]);
 
+  async function loadProfile() {
+    if (!supabase || !user) { setProfile(null); return null; }
+    let { data, error } = await supabase.from('profiles')
+      .select('id, email, role, suspended, created_at, full_name, phone')
+      .eq('id', user.id).maybeSingle();
+    if (error) {
+      // Migration 0005 not run yet: fall back to the pre-profile columns so
+      // the page still works; editing unlocks after 0005 runs.
+      setProfileNeedsMigration(true);
+      ({ data } = await supabase.from('profiles')
+        .select('id, email, role, suspended, created_at')
+        .eq('id', user.id).maybeSingle());
+    } else setProfileNeedsMigration(false);
+    const prof = data || { email: user.email, role: isAdmin ? 'admin' : 'student', created_at: user.created_at };
+    setProfile(prof);
+    setProfileForm({ fullName: prof.full_name || '', phone: prof.phone || '' });
+    // Prefill checkout name/phone from the profile (only empty fields, so
+    // anything the student already typed is never overwritten).
+    if (prof.full_name || prof.phone) {
+      setPayForm(prev => ({
+        ...prev,
+        payerName: prev.payerName || prof.full_name || '',
+        payerPhone: prev.payerPhone || prof.phone || '',
+      }));
+    }
+    return prof;
+  }
   async function loadAccountData() {
-    if (!supabase || !user) { setMyOrders([]); setMyPurchases([]); return; }
-    const [{ data: orders }, { data: purchases }] = await Promise.all([
-      supabase.from('orders').select('*, order_items(item_id,item_kind,price), manual_payments(utr,status,amount,created_at)')
-        .eq('user_id', user.id).order('created_at', { ascending: false }),
-      supabase.from('purchases').select('product_id, created_at').eq('user_id', user.id),
-    ]);
-    setMyOrders(orders || []);
-    setMyPurchases(purchases || []);
+    if (!supabase || !user) { setMyOrders([]); setMyPurchases([]); setProfile(null); return; }
+    setAccountLoading(true);
+    try {
+      const [{ data: orders }, { data: purchases }] = await Promise.all([
+        supabase.from('orders').select('*, order_items(item_id,item_kind,price), manual_payments(utr,status,amount,created_at)')
+          .eq('user_id', user.id).order('created_at', { ascending: false }),
+        supabase.from('purchases').select('product_id, created_at').eq('user_id', user.id)
+          .order('created_at', { ascending: false }),
+      ]);
+      setMyOrders(orders || []);
+      setMyPurchases(purchases || []);
+      await loadProfile();
+    } finally { setAccountLoading(false); }
+  }
+  async function saveProfile(e) {
+    e.preventDefault();
+    if (!supabase || !user) return;
+    const fullName = cleanName(profileForm.fullName);
+    if (fullName.length < 2) { setMsg('Please enter your full name (at least 2 characters).'); return; }
+    const phone = normalizePhone(profileForm.phone);
+    if (!phone) { setMsg('Please enter a valid 10-digit Indian mobile / WhatsApp number.'); return; }
+    setSavingProfile(true);
+    // Only full_name + phone are sent — the database grants/trigger reject
+    // any attempt to change email, role or suspension from the client.
+    const { data, error } = await supabase.from('profiles')
+      .update({ full_name: fullName, phone }).eq('id', user.id)
+      .select('id, email, role, suspended, created_at, full_name, phone').single();
+    setSavingProfile(false);
+    if (error) { setMsg('Could not save profile: ' + error.message); return; }
+    setProfile(data);
+    setProfileForm({ fullName: data.full_name || '', phone: data.phone || '' });
+    setPayForm(prev => ({ ...prev, payerName: data.full_name || prev.payerName, payerPhone: data.phone || prev.payerPhone }));
+    setMsg('✅ Profile saved.');
   }
   async function loadAdminPayments() {
     if (!supabase || !isAdmin) { setAdminPayments([]); return; }
@@ -83,6 +153,7 @@ export default function App() {
     setAdminPayments(data || []);
   }
   useEffect(() => { if (page === 'account') loadAccountData(); }, [page, user]);
+  useEffect(() => { if (user) loadProfile(); else { setProfile(null); setMyOrders([]); setMyPurchases([]); } }, [user?.id]);
   useEffect(() => { if (page === 'admin') loadAdminPayments(); }, [page, user]);
 
   const filtered = useMemo(() => {
@@ -130,13 +201,10 @@ export default function App() {
     if (!user) { setPage('login'); setMsg('Please log in first so purchases bind to your account.'); return; }
     const utr = payForm.utr.trim().toUpperCase();
     if (!/^[A-Z0-9]{6,30}$/.test(utr)) { setMsg('Enter a valid UTR / transaction ID from your UPI app (6–30 letters or numbers).'); return; }
-    const payerName = payForm.payerName.trim().replace(/\s+/g, ' ');
+    const payerName = cleanName(payForm.payerName);
     if (payerName.length < 2) { setMsg('Please enter your full name (at least 2 characters). Name is compulsory.'); return; }
-    let payerPhone = payForm.payerPhone.replace(/[\s-]/g, '');
-    if (payerPhone.startsWith('+91')) payerPhone = payerPhone.slice(3);
-    else if (/^91\d{10}$/.test(payerPhone)) payerPhone = payerPhone.slice(2);
-    if (!/^[6-9]\d{9}$/.test(payerPhone)) { setMsg('Please enter a valid 10-digit Indian mobile / WhatsApp number. Phone is compulsory.'); return; }
-    payerPhone = '+91' + payerPhone;
+    const payerPhone = normalizePhone(payForm.payerPhone);
+    if (!payerPhone) { setMsg('Please enter a valid 10-digit Indian mobile / WhatsApp number. Phone is compulsory.'); return; }
     if (proofFile && proofFile.size > 5 * 1024 * 1024) { setMsg('Screenshot is too large — please upload an image under 5 MB.'); return; }
     setSubmitting(true);
     try {
@@ -162,8 +230,12 @@ export default function App() {
         return;
       }
       setCart([]); setCoupon(''); setProofFile(null);
-      setPayForm({ utr: '', payerName: '', payerPhone: '' });
-      setMsg(`Payment submitted — waiting admin approval. Amount ${inr(data?.amount ?? total)}, UTR ${utr}. Your files unlock in My Library after approval.`);
+      setPayForm({ utr: '', payerName, payerPhone });
+      // Remember name/phone on the profile for next time (best-effort;
+      // ignored until migration 0005 has run).
+      supabase.from('profiles').update({ full_name: payerName, phone: payerPhone })
+        .eq('id', user.id).then(() => loadProfile());
+      setMsg(`Payment submitted — waiting admin approval. Amount ${inr(data?.amount ?? total)}, UTR ${utr}. Your files unlock in My Profile after approval.`);
       setPage('account');
     } finally { setSubmitting(false); }
   }
@@ -205,7 +277,7 @@ export default function App() {
       handler: async (resp) => {
         const { data: v, error: ve } = await supabase.functions.invoke('verify-razorpay-payment', { body: resp });
         if (ve || !v?.ok) { setMsg('Payment received but verification pending — it will unlock via webhook shortly.'); return; }
-        setCart([]); setMsg('Payment successful! Open My Library to view your files inside StudyHub.');
+        setCart([]); setMsg('Payment successful! Open My Profile to view your files inside StudyHub.');
       },
       modal: { ondismiss: () => setMsg('Payment cancelled — your cart is saved.') },
     });
@@ -218,6 +290,13 @@ export default function App() {
     if (error || !data?.url) { setMsg('Buy this product first — paid files open view-only inside StudyHub after payment.'); return; }
     setViewer({ item, url: data.url });
   }
+
+  const pendingPayments = myOrders.filter(o => {
+    const mp = Array.isArray(o.manual_payments) ? o.manual_payments[0] : o.manual_payments;
+    return o.status === 'pending_approval' || mp?.status === 'pending';
+  }).length;
+  const totalSpent = myOrders.filter(o => o.status === 'paid')
+    .reduce((sum, o) => sum + Number(o.amount_paise || 0) / 100, 0);
 
   return (
     <div className="min-h-screen">
@@ -235,7 +314,7 @@ export default function App() {
             {isAdmin && <button onClick={() => setPage('admin')}>Admin</button>}
           </nav>
           <button onClick={() => setPage('cart')} className="ml-auto md:ml-4 bg-violet-600 text-white px-4 py-2 rounded-full font-bold">🛒 {cart.length}</button>
-          <button onClick={() => setPage(user ? 'account' : 'login')} className="border border-violet-300 px-4 py-2 rounded-full font-bold">{user ? 'Account' : 'Login'}</button>
+          <button onClick={() => setPage(user ? 'account' : 'login')} className="border border-violet-300 px-4 py-2 rounded-full font-bold">{user ? '👤 Profile' : 'Login'}</button>
         </div>
       </header>
 
@@ -358,7 +437,7 @@ export default function App() {
                   <li>Pay {inr(total)} to the QR above.</li>
                   <li>Copy the UTR / transaction ID from your UPI app.</li>
                   <li>Submit it below — admin will verify and approve.</li>
-                  <li>After approval, files unlock in My Library (view-only).</li>
+                  <li>After approval, files unlock in My Profile (view-only).</li>
                 </ol>
                 <label className="block mt-4 font-bold text-sm">UTR / Transaction ID *</label>
                 <input required value={payForm.utr} onChange={e => setPayForm({ ...payForm, utr: e.target.value })} placeholder="e.g. 412345678901" className="w-full border rounded-full px-4 py-3 mt-1" autoComplete="off" />
@@ -393,44 +472,143 @@ export default function App() {
           </form>
         )}
 
-        {page === 'account' && (
-          <section className="py-10 max-w-2xl mx-auto">
-            <h2 className="text-3xl font-extrabold">My Library</h2>
-            <p className="text-slate-600 mt-1">{user?.email} {isAdmin && '· Admin'}</p>
-            {isAdmin && <button onClick={() => setPage('admin')} className="mt-3 px-5 py-2.5 rounded-full bg-violet-600 text-white font-bold">Open Admin Dashboard</button>}
+        {page === 'account' && (!user ? (
+          <section className="py-10 max-w-md mx-auto text-center">
+            <div className="bg-white rounded-3xl p-8 shadow-soft">
+              <div className="text-5xl">👤</div>
+              <h2 className="text-2xl font-extrabold mt-3">My Profile</h2>
+              <p className="text-slate-600 mt-2">Log in to see your profile, purchased notes &amp; projects, and payment history.</p>
+              <button onClick={() => setPage('login')} className="mt-5 bg-violet-600 text-white px-8 py-3 rounded-full font-extrabold">Student Login</button>
+            </div>
+          </section>
+        ) : (
+          <section className="py-8 max-w-3xl mx-auto">
+            <h2 className="text-3xl font-extrabold">My Profile</h2>
 
-            <h3 className="text-xl font-extrabold mt-6 mb-2">📚 Unlocked Files</h3>
-            {myPurchases.length ? myPurchases.map(pr => {
+            {/* Profile header */}
+            <div className="mt-4 rounded-3xl p-5 sm:p-6 text-white bg-gradient-to-r from-pink-500 via-violet-600 to-blue-600 shadow-soft">
+              <div className="flex flex-wrap items-center gap-4">
+                <div className="w-16 h-16 sm:w-20 sm:h-20 shrink-0 rounded-full bg-white/25 border-2 border-white/60 flex items-center justify-center text-2xl sm:text-3xl font-extrabold">
+                  {initialsOf(profile?.full_name, user.email)}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="text-xl sm:text-2xl font-extrabold break-words">{profile?.full_name || 'StudyHub Student'}</div>
+                  <div className="text-sm opacity-90 break-all">📧 {user.email}</div>
+                  <div className="text-sm opacity-90">📱 {profile?.phone || 'Phone not added yet'}</div>
+                  <div className="text-sm opacity-90">🗓️ Member since {fmtDate(profile?.created_at || user.created_at)}</div>
+                </div>
+                <div className="flex flex-col gap-2">
+                  <span className="px-3 py-1 rounded-full bg-white text-violet-700 text-xs font-extrabold text-center">{(profile?.role || (isAdmin ? 'admin' : 'student')) === 'admin' ? '👑 Admin' : '🎓 Student'}</span>
+                  <span className={`px-3 py-1 rounded-full text-xs font-extrabold text-center ${profile?.suspended ? 'bg-pink-600 text-white' : 'bg-emerald-500 text-white'}`}>{profile?.suspended ? '⛔ Suspended' : '✅ Active'}</span>
+                </div>
+              </div>
+              {profile?.suspended && <p className="mt-3 text-sm font-semibold bg-black/20 rounded-2xl px-4 py-2">Your account is suspended. Please contact support on Telegram @StudyHubOwner.</p>}
+              {isAdmin && <button onClick={() => setPage('admin')} className="mt-4 px-5 py-2.5 rounded-full bg-white text-violet-700 font-extrabold">Open Admin Dashboard</button>}
+            </div>
+
+            {/* Stats */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-4 text-center">
+              {[['📚', myPurchases.length, 'Purchased items'],
+                ['🧾', myOrders.length, 'Total orders'],
+                ['⏳', pendingPayments, 'Pending payments'],
+                ['💰', inr(totalSpent), 'Total spent']].map(([icon, value, label]) => (
+                <div key={label} className="bg-white rounded-3xl p-4 shadow-soft">
+                  <div className="text-2xl">{icon}</div>
+                  <div className="text-xl font-extrabold mt-1">{value}</div>
+                  <div className="text-xs font-semibold text-slate-500">{label}</div>
+                </div>
+              ))}
+            </div>
+
+            {/* Edit profile */}
+            <form onSubmit={saveProfile} className="bg-white rounded-3xl p-5 mt-4 shadow-soft">
+              <h3 className="text-lg font-extrabold">✏️ Edit Profile</h3>
+              {profileNeedsMigration && <p className="text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-2xl px-4 py-2 mt-2">Profile editing will switch on after the owner runs database migration 0005. Your purchases and orders below already work.</p>}
+              <div className="grid sm:grid-cols-2 gap-3 mt-3">
+                <div>
+                  <label className="block font-bold text-sm mb-1">Full name *</label>
+                  <input required minLength={2} value={profileForm.fullName} onChange={e => setProfileForm({ ...profileForm, fullName: e.target.value })} placeholder="Your full name" autoComplete="name" className="w-full border rounded-full px-4 py-3" />
+                </div>
+                <div>
+                  <label className="block font-bold text-sm mb-1">Phone / WhatsApp *</label>
+                  <input required type="tel" inputMode="tel" value={profileForm.phone} onChange={e => setProfileForm({ ...profileForm, phone: e.target.value })} placeholder="10-digit mobile number" autoComplete="tel" className="w-full border rounded-full px-4 py-3" />
+                </div>
+              </div>
+              <label className="block font-bold text-sm mb-1 mt-3">Email (cannot be changed)</label>
+              <input disabled value={user.email} className="w-full border rounded-full px-4 py-3 bg-slate-50 text-slate-500" />
+              <button disabled={savingProfile || profileNeedsMigration} className="mt-4 w-full sm:w-auto bg-gradient-to-r from-pink-500 to-violet-600 text-white px-8 py-3 rounded-full font-extrabold disabled:opacity-40">
+                {savingProfile ? 'Saving…' : 'Save Profile'}
+              </button>
+              <p className="text-xs text-slate-500 mt-2">Your name and phone auto-fill at checkout. Only you and the admin can see your profile.</p>
+            </form>
+
+            {/* Purchased notes & projects */}
+            <h3 className="text-xl font-extrabold mt-8 mb-2">📚 My Purchased Notes &amp; Projects</h3>
+            {accountLoading && !myPurchases.length ? <p className="bg-white rounded-3xl p-5 shadow-soft text-slate-500">Loading your purchases…</p>
+            : myPurchases.length ? myPurchases.map(pr => {
               const item = products.find(x => x.id === pr.product_id);
               return (
-                <div key={pr.product_id} className="bg-white rounded-2xl p-4 mb-2 flex items-center gap-3 shadow-sm">
-                  <span className="text-2xl">{item?.emoji || '📚'}</span>
-                  <span className="flex-1 font-bold">{item?.title || pr.product_id}</span>
-                  <button onClick={() => item && openViewer(item)} className="px-4 py-2 rounded-full bg-violet-600 text-white font-bold text-sm">👀 View</button>
+                <div key={pr.product_id} className="bg-white rounded-2xl p-4 mb-2 flex flex-wrap items-center gap-3 shadow-sm">
+                  <span className="text-3xl">{item?.emoji || '📚'}</span>
+                  <div className="flex-1 min-w-[180px]">
+                    <div className="font-bold">{item?.title || pr.product_id}</div>
+                    <div className="text-xs text-slate-500">
+                      {item ? `${item.type || 'Notes'}${item.board ? ` · ${item.board}` : ''}${item.semester ? ` · Sem ${item.semester}` : ''} · ` : ''}Purchased {fmtDate(pr.created_at)}
+                    </div>
+                  </div>
+                  <button onClick={() => item && openViewer(item)} className="px-5 py-2.5 rounded-full bg-violet-600 text-white font-bold text-sm">👀 View</button>
                 </div>
               );
-            }) : <p className="bg-white rounded-3xl p-5 shadow-soft">Nothing purchased yet — explore the catalog! Approved payments unlock files here, view-only inside StudyHub with your email watermarked.</p>}
+            }) : (
+              <div className="bg-white rounded-3xl p-6 shadow-soft text-center">
+                <div className="text-4xl">📭</div>
+                <p className="font-bold mt-2">No purchases yet</p>
+                <p className="text-slate-600 text-sm mt-1">Approved payments unlock your notes &amp; projects here — view-only inside StudyHub with your email watermarked.</p>
+                <button onClick={() => setPage('browse')} className="mt-4 bg-violet-600 text-white px-6 py-2.5 rounded-full font-extrabold">Browse Materials →</button>
+              </div>
+            )}
 
-            <h3 className="text-xl font-extrabold mt-6 mb-2">🧾 My Orders &amp; Payments</h3>
-            {myOrders.length ? myOrders.map(o => {
+            {/* Orders & payments history */}
+            <h3 className="text-xl font-extrabold mt-8 mb-2">🧾 My Orders &amp; Payments</h3>
+            {accountLoading && !myOrders.length ? <p className="bg-white rounded-3xl p-5 shadow-soft text-slate-500">Loading your orders…</p>
+            : myOrders.length ? myOrders.map(o => {
               const mp = Array.isArray(o.manual_payments) ? o.manual_payments[0] : o.manual_payments;
               const label = o.status === 'paid' ? '✅ Approved — unlocked'
-                : o.status === 'pending_approval' ? '⏳ Payment submitted — waiting admin approval'
+                : o.status === 'pending_approval' ? '⏳ Waiting admin approval'
                 : o.status === 'rejected' ? '❌ Rejected — contact Telegram @StudyHubOwner'
                 : o.status;
+              const pill = o.status === 'paid' ? 'bg-emerald-100 text-emerald-700'
+                : o.status === 'pending_approval' ? 'bg-amber-100 text-amber-700'
+                : o.status === 'rejected' ? 'bg-pink-100 text-pink-700' : 'bg-slate-100 text-slate-600';
               return (
                 <div key={o.id} className="bg-white rounded-2xl p-4 mb-2 shadow-sm">
-                  <div className="flex flex-wrap gap-2 items-baseline"><b>{inr(o.amount_paise / 100)}</b><span className="font-semibold">{label}</span>
-                    <span className="text-xs text-slate-500 ml-auto">{new Date(o.created_at).toLocaleString('en-IN')}</span></div>
-                  <div className="text-sm text-slate-600 mt-1">{(o.order_items || []).map(i => [...products, ...bundles].find(x => x.id === i.item_id)?.title || i.item_id).join(', ')}</div>
-                  {mp?.utr && <div className="text-xs text-slate-500 mt-1">UTR: {mp.utr} · Payment: {mp.status}</div>}
+                  <div className="flex flex-wrap gap-2 items-center">
+                    <b className="text-lg">{inr(o.amount_paise / 100)}</b>
+                    <span className={`px-3 py-1 rounded-full text-xs font-extrabold ${pill}`}>{label}</span>
+                    <span className="text-xs text-slate-500 ml-auto">{fmtDate(o.created_at)}</span>
+                  </div>
+                  <div className="text-sm text-slate-600 mt-1">{(o.order_items || []).map(i => [...products, ...bundles].find(x => x.id === i.item_id)?.title || i.item_id).join(', ') || '—'}</div>
+                  <div className="text-xs text-slate-500 mt-1">
+                    {mp?.utr ? `UTR: ${mp.utr} · Payment: ${mp.status}` : 'No UTR submitted'}
+                    {o.coupon ? ` · Coupon: ${o.coupon}` : ''}
+                  </div>
                 </div>
               );
-            }) : <p className="text-slate-500">No orders yet.</p>}
-            <button onClick={loadAccountData} className="mt-3 px-5 py-2.5 rounded-full bg-violet-100 font-bold">↻ Refresh Status</button>
-            <button onClick={async () => { await supabase?.auth.signOut(); setUser(null); setPage('home'); }} className="mt-3 ml-2 px-5 py-2.5 rounded-full bg-pink-100 font-bold">Logout</button>
+            }) : (
+              <div className="bg-white rounded-3xl p-6 shadow-soft text-center">
+                <div className="text-4xl">🧾</div>
+                <p className="font-bold mt-2">No orders yet</p>
+                <p className="text-slate-600 text-sm mt-1">When you pay via UPI and submit your UTR, the order and its approval status will appear here.</p>
+                <button onClick={() => setPage('browse')} className="mt-4 bg-violet-600 text-white px-6 py-2.5 rounded-full font-extrabold">Browse Materials →</button>
+              </div>
+            )}
+
+            <div className="flex flex-wrap gap-2 mt-5">
+              <button onClick={loadAccountData} className="px-5 py-2.5 rounded-full bg-violet-100 font-bold">↻ Refresh</button>
+              <button onClick={async () => { await supabase?.auth.signOut(); setUser(null); setProfile(null); setPage('home'); setMsg('Logged out. See you soon!'); }} className="px-5 py-2.5 rounded-full bg-pink-100 text-pink-700 font-extrabold">Logout</button>
+            </div>
           </section>
-        )}
+        ))}
 
         {page === 'admin' && (
           <section className="py-10">

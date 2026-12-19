@@ -34,6 +34,11 @@ settings yourself. **Never send secret keys in chat or commit them to GitHub.**
 3b. **SQL Editor** → paste and run `supabase/migrations/0003_manual_payments.sql`, then `supabase/migrations/0004_name_phone_required.sql` (compulsory payer name/phone; also run 0004 alone on a database where 0003 already ran)
    (manual UPI payments: `manual_payments` table, private `payment-proofs`
    bucket, submit/review RPCs). Required for the current checkout.
+3c. **SQL Editor** → paste and run `supabase/migrations/0005_profile.sql`
+   (student profile: `full_name` + `phone` on profiles, backfilled from
+   past payments; students can update only their own name/phone — email,
+   role and suspension can never be changed from the website). Required
+   for the My Profile edit form; the page still loads without it.
 4. **Authentication → Providers → Email**: enable. Keep “Confirm email” ON.
 5. **Project Settings → API**: copy **Project URL** and **anon public key**
    (frontend) and **service_role key** (server secret — never expose).
@@ -76,7 +81,7 @@ Razorpay is paused. Checkout is manual:
    from database prices (STUDY20 = 20% off bundles) and creates the order as
    `pending_approval`.
 3. Student sees “Payment submitted — waiting admin approval” and the order
-   status under **My Library → My Orders & Payments**.
+   status under **My Profile → My Orders & Payments**. My Profile also shows the student's details, stats and purchased notes/projects.
 4. Admin (only `studyhubowner@gmail.com`) opens **Admin → Manual UPI
    Payments**, verifies UTR + amount in the PhonePe/UPI app, views the
    screenshot (signed URL), then **Approve & Unlock** or **Reject**.
