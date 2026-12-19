@@ -43,6 +43,12 @@ settings yourself. **Never send secret keys in chat or commit them to GitHub.**
    (profile `course` + `university` + `avatar_url`; students can update only
    their own editable profile fields). Until it runs, course/university/avatar
    save on the student's device only.
+3e. **SQL Editor** → paste and run `supabase/migrations/0007_admin.sql`
+   (best admin dashboard: exact admin stats RPC, admin-only student
+   suspend/unsuspend RPC, message read/replied tracking, dashboard-managed
+   coupons honoured by the manual-payment RPC, suspended students blocked
+   from new payment submissions, and grants that match the existing RLS).
+   The dashboard still loads before 0007, but those features need it.
 4. **Authentication → Providers → Email**: enable. Keep “Confirm email” ON.
 5. **Project Settings → API**: copy **Project URL** and **anon public key**
    (frontend) and **service_role key** (server secret — never expose).
@@ -86,12 +92,35 @@ Razorpay is paused. Checkout is manual:
    `pending_approval`.
 3. Student sees “Payment submitted — waiting admin approval” and the order
    status under **My Profile → My Orders & Payments**. My Profile also shows the student's details, stats and purchased notes/projects.
-4. Admin (only `studyhubowner@gmail.com`) opens **Admin → Manual UPI
-   Payments**, verifies UTR + amount in the PhonePe/UPI app, views the
-   screenshot (signed URL), then **Approve & Unlock** or **Reject**.
+4. Admin (only `studyhubowner@gmail.com`) opens **Admin → Payments**,
+   verifies UTR + amount in the PhonePe/UPI app, views the screenshot
+   (signed URL), then **Approve & Unlock** or **Reject**.
    `review_manual_payment` is atomic and double-approve-proof; approval
    inserts `purchases` rows (bundles expand to products), rejection unlocks
-   nothing.
+   nothing. Payments can be searched/filtered by status and exported to CSV.
+
+### Admin dashboard
+Only `studyhubowner@gmail.com` sees the Admin UI, and every write is still
+enforced server-side by RLS / admin RPCs — students cannot access admin data
+or suspend anyone. Tabs:
+- **Overview:** approved revenue, pending payments, orders, students,
+  products, free-resource counts by section, bundles/coupons/messages,
+  recent payments/orders, and warnings for published products with no
+  private file and bundles containing no products.
+- **Payments:** search, status filter, screenshot, WhatsApp payer link,
+  approve/reject, CSV export.
+- **Products:** add/edit/delete, price, publish/unpublish, featured, cover
+  image upload/path, private PDF/ZIP upload or `file_path`, search.
+  Confirm the price before publishing any note/project.
+- **Bundles:** add/edit/delete, price, publish state and included products.
+- **Coupons:** add/edit/enable/disable/delete; active coupons apply at
+  checkout and are re-validated in `submit_manual_payment` after 0007.
+- **Students:** search name/email/phone/course/university, order count and
+  paid spend, email/WhatsApp links, suspend/unsuspend via admin RPC.
+- **Resources:** PYQ/Notes/Micro counts, **Run Drive Sync** button (invokes
+  the `drive-sync` Edge Function as admin) and last sync runs/errors.
+- **Messages:** search, unread/replied tracking, reply by email, Telegram,
+  mark read/replied and delete.
 5. To change the QR later: replace `public/payment-qr.jpg` and regenerate
    `src/lib/paymentQr.js` with the new image as a base64 data URI, then push.
 
@@ -156,7 +185,7 @@ git push -u origin main
    Drive to include them.)
 
 ## 6. Final checks before sharing (do all of these)
-- [ ] Sign up as admin with studyhubowner@gmail.com; confirm Admin panel opens.
+- [ ] Sign up as admin with studyhubowner@gmail.com; run migration 0007 and confirm Admin Overview/Payments/Products/Bundles/Coupons/Students/Resources/Messages load.
 - [ ] Sign up as a test student; confirm **no** Admin access anywhere.
 - [ ] Test-mode purchase with UPI `success@razorpay`; file unlocks in My Library.
 - [ ] Paid file opens **view-only inside the site** with your email watermark;

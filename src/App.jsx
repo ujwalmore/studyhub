@@ -93,19 +93,41 @@ const SETTINGS_LABELS = {
   mr: { settings:'सेटिंग्ज आणि मदत', account:'खाते सेटिंग्ज', accountSub:'तुमची विद्यार्थी माहिती अपडेट करा', password:'पासवर्ड बदला', passwordSub:'तुमचे खाते सुरक्षित ठेवा', notifications:'सूचना', dark:'डार्क मोड', language:'अॅप भाषा', help:'मदत', helpSub:'मदत मिळवा किंवा समस्या कळवा', feedback:'अभिप्राय पाठवा', feedbackSub:'StudyHub सुधारण्यास मदत करा', about:'StudyHub बद्दल', logout:'लॉगआउट', companion:'तुमचा अभ्यास साथी' },
 };
 const fmtDate = (v) => v ? new Date(v).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
+const fmtDateTime = (v) => v ? new Date(v).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : '—';
+const slugify = (v) => String(v || '').toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80);
+const csvCell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+const downloadCsv = (filename, rows) => {
+  const blob = new Blob([rows.map(row => row.map(csvCell).join(',')).join('\n')], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = filename; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
 const initialsOf = (name, email) => {
   const src = cleanName(name) || (email || '').split('@')[0].replace(/[^a-zA-Z ]/g, ' ');
   return src.split(' ').filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join('') || 'S';
 };
 
 function Cover({ item, large }) {
+  const coverUrl = item.cover_path
+    ? (/^https?:\/\//i.test(item.cover_path) ? item.cover_path
+      : supabase?.storage.from('covers').getPublicUrl(item.cover_path).data.publicUrl)
+    : '';
   return (
     <div className={`relative overflow-hidden max-w-full rounded-2xl bg-gradient-to-br ${item.gradient || 'from-pink-400 via-violet-500 to-blue-500'} ${large ? 'aspect-[16/9]' : 'aspect-[16/10]'}`}>
-      <div className="absolute inset-0 flex flex-col items-center justify-center text-white p-4 text-center">
-        <div className={large ? 'text-6xl' : 'text-5xl'}>{item.emoji || '📚'}</div>
-        <div className={`mt-2 max-w-full min-w-0 font-extrabold leading-tight break-words [overflow-wrap:anywhere] line-clamp-3 ${large ? 'text-2xl' : 'text-base'}`}>{cleanDisplayTitle(item.title)}</div>
-        <div className="text-xs opacity-90 mt-1">{item.board ? `${item.board} · Sem ${item.semester}` : `Sem ${item.semester}`}</div>
-      </div>
+      {coverUrl ? <>
+        <img src={coverUrl} alt={cleanDisplayTitle(item.title)} loading="lazy" className="absolute inset-0 w-full h-full object-contain bg-violet-950/20" />
+        <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-violet-950/85 to-transparent text-white p-3 pt-8">
+          <div className={`max-w-full min-w-0 font-extrabold leading-tight break-words [overflow-wrap:anywhere] line-clamp-2 ${large ? 'text-2xl' : 'text-base'}`}>{cleanDisplayTitle(item.title)}</div>
+          <div className="text-xs opacity-90 mt-0.5">{item.board ? `${item.board} · Sem ${item.semester}` : `Sem ${item.semester}`}</div>
+        </div>
+      </> : (
+        <div className="absolute inset-0 flex flex-col items-center justify-center text-white p-4 text-center">
+          <div className={large ? 'text-6xl' : 'text-5xl'}>{item.emoji || '📚'}</div>
+          <div className={`mt-2 max-w-full min-w-0 font-extrabold leading-tight break-words [overflow-wrap:anywhere] line-clamp-3 ${large ? 'text-2xl' : 'text-base'}`}>{cleanDisplayTitle(item.title)}</div>
+          <div className="text-xs opacity-90 mt-1">{item.board ? `${item.board} · Sem ${item.semester}` : `Sem ${item.semester}`}</div>
+        </div>
+      )}
     </div>
   );
 }
@@ -116,7 +138,8 @@ const PAGE_SIZE = 50;
 
 export default function App() {
   const [products, setProducts] = useState(seedProducts);
-  const [bundles] = useState(seedBundles);
+  const [bundles, setBundles] = useState(seedBundles);
+  const [coupons, setCoupons] = useState([{ code: 'STUDY20', percent_off: 20, applies_to: 'bundles', active: true }]);
   const [resources, setResources] = useState([]);
   const [section, setSection] = useState(initialSection);
   const [query, setQuery] = useState(urlParams.get('q') || '');
@@ -147,6 +170,36 @@ export default function App() {
   const [myPurchases, setMyPurchases] = useState([]);
   const [adminPayments, setAdminPayments] = useState([]);
   const [reviewing, setReviewing] = useState(null);
+  const [adminTab, setAdminTab] = useState('overview');
+  const [adminLoading, setAdminLoading] = useState(false);
+  const [adminBusy, setAdminBusy] = useState('');
+  const [adminStats, setAdminStats] = useState(null);
+  const [adminOrders, setAdminOrders] = useState([]);
+  const [adminStudents, setAdminStudents] = useState([]);
+  const [adminProducts, setAdminProducts] = useState([]);
+  const [adminBundles, setAdminBundles] = useState([]);
+  const [adminBundleProducts, setAdminBundleProducts] = useState([]);
+  const [adminCoupons, setAdminCoupons] = useState([]);
+  const [adminMessages, setAdminMessages] = useState([]);
+  const [adminSyncRuns, setAdminSyncRuns] = useState([]);
+  const [adminResourceCounts, setAdminResourceCounts] = useState({});
+  const [adminNeedsMigration, setAdminNeedsMigration] = useState(false);
+  const [paymentSearch, setPaymentSearch] = useState('');
+  const [paymentStatus, setPaymentStatus] = useState('all');
+  const [productSearch, setProductSearch] = useState('');
+  const [studentSearch, setStudentSearch] = useState('');
+  const [messageSearch, setMessageSearch] = useState('');
+  const emptyProductForm = { id: '', slug: '', title: '', description: '', board: 'MSBTE', department: '', semester: 3, type: 'Notes', price: 49, original_price: '', rating: 4.9, sales: 0, emoji: '📚', gradient: 'from-pink-400 via-violet-500 to-blue-500', cover_path: '', file_path: '', published: true, featured: false };
+  const [productForm, setProductForm] = useState(emptyProductForm);
+  const [editingProductId, setEditingProductId] = useState(null);
+  const [coverFile, setCoverFile] = useState(null);
+  const [productFile, setProductFile] = useState(null);
+  const emptyBundleForm = { id: '', title: '', semester: 3, price: 199, original_price: '', emoji: '🎒', gradient: 'from-pink-400 via-violet-500 to-blue-500', published: true, product_ids: [] };
+  const [bundleForm, setBundleForm] = useState(emptyBundleForm);
+  const [editingBundleId, setEditingBundleId] = useState(null);
+  const emptyCouponForm = { code: '', percent_off: 20, applies_to: 'bundles', active: true };
+  const [couponForm, setCouponForm] = useState(emptyCouponForm);
+  const [editingCouponCode, setEditingCouponCode] = useState(null);
   const [profile, setProfile] = useState(null);
   const [profileForm, setProfileForm] = useState({ fullName: '', phone: '', course: '', university: '', avatarUrl: '' });
   const [profileExtraNeedsMigration, setProfileExtraNeedsMigration] = useState(false);
@@ -187,6 +240,12 @@ export default function App() {
     const { data: sub } = supabase.auth.onAuthStateChange((_e, s) => setUser(s?.user || null));
     supabase.from('products').select('*').eq('published', true).then(({ data }) => {
       if (data?.length) setProducts(data.map(p => ({ ...p, emoji: p.emoji || '📚', gradient: p.gradient || 'from-pink-400 via-violet-500 to-blue-500' })));
+    });
+    supabase.from('bundles').select('*').eq('published', true).then(({ data }) => {
+      if (data?.length) setBundles(data.map(b => ({ ...b, emoji: b.emoji || '🎒', gradient: b.gradient || 'from-pink-400 via-violet-500 to-blue-500' })));
+    });
+    supabase.from('coupons').select('*').eq('active', true).then(({ data }) => {
+      if (data?.length) setCoupons(data);
     });
     return () => sub.subscription.unsubscribe();
   }, []);
@@ -375,17 +434,97 @@ export default function App() {
     setPasswordForm({ next: '', confirm: '' }); setShowPasswordForm(false);
     setMsg('✅ Password changed successfully.');
   }
-  async function loadAdminPayments() {
-    if (!supabase || !isAdmin) { setAdminPayments([]); return; }
-    const { data, error } = await supabase.from('manual_payments')
-      .select('*, orders(email, amount_paise, status, coupon, order_items(item_id,item_kind,price))')
-      .order('created_at', { ascending: false }).limit(100);
-    if (error) { setMsg(friendlyError(error, 'Could not load payments.', true) + ' (Did you run migration 0003?)'); return; }
-    setAdminPayments(data || []);
+  async function loadAdminDashboard() {
+    if (!supabase || !isAdmin) return;
+    setAdminLoading(true);
+    const errors = [];
+    const take = (label, result, setter) => {
+      if (result.error) errors.push(`${label}: ${result.error.message}`);
+      else setter(result.data || []);
+      return result;
+    };
+    try {
+      const [
+        paymentsRes, ordersRes, productsRes, bundlesRes, bundleProductsRes,
+        couponsRes, messagesRes, syncRes, statsRes,
+      ] = await Promise.all([
+        supabase.from('manual_payments')
+          .select('*, orders(email, amount_paise, status, coupon, order_items(item_id,item_kind,price))')
+          .order('created_at', { ascending: false }).limit(500),
+        supabase.from('orders')
+          .select('*, order_items(item_id,item_kind,price), manual_payments(utr,status,amount,payer_name,payer_phone,created_at)')
+          .order('created_at', { ascending: false }).limit(500),
+        supabase.from('products').select('*').order('title'),
+        supabase.from('bundles').select('*').order('semester').order('title'),
+        supabase.from('bundle_products').select('*'),
+        supabase.from('coupons').select('*').order('code'),
+        supabase.from('messages').select('*').order('created_at', { ascending: false }).limit(200),
+        supabase.from('sync_runs').select('*').order('started_at', { ascending: false }).limit(20),
+        supabase.rpc('admin_dashboard_stats'),
+      ]);
+      take('Payments', paymentsRes, setAdminPayments);
+      take('Orders', ordersRes, setAdminOrders);
+      take('Products', productsRes, rows => {
+        setAdminProducts(rows);
+        const published = rows.filter(p => p.published);
+        if (published.length) setProducts(published.map(p => ({ ...p, emoji: p.emoji || '📚', gradient: p.gradient || 'from-pink-400 via-violet-500 to-blue-500' })));
+      });
+      take('Bundles', bundlesRes, rows => {
+        setAdminBundles(rows);
+        const published = rows.filter(b => b.published);
+        if (published.length) setBundles(published.map(b => ({ ...b, emoji: b.emoji || '🎒', gradient: b.gradient || 'from-pink-400 via-violet-500 to-blue-500' })));
+      });
+      take('Bundle products', bundleProductsRes, setAdminBundleProducts);
+      take('Coupons', couponsRes, rows => {
+        setAdminCoupons(rows);
+        const active = rows.filter(c => c.active);
+        if (active.length) setCoupons(active);
+      });
+      take('Messages', messagesRes, setAdminMessages);
+      take('Drive sync runs', syncRes, setAdminSyncRuns);
+      if (statsRes.error) {
+        setAdminStats(null);
+        if (/admin_dashboard_stats|function|schema cache/i.test(statsRes.error.message || '')) setAdminNeedsMigration(true);
+        else errors.push(`Stats: ${statsRes.error.message}`);
+      } else {
+        setAdminStats(statsRes.data || null);
+        setAdminNeedsMigration(false);
+        if (statsRes.data?.resourcesBySection) setAdminResourceCounts(statsRes.data.resourcesBySection);
+      }
+
+      // Students: full profile columns, with graceful fallback if an older
+      // database has not run 0005/0006 yet.
+      let studentsRes = await supabase.from('profiles')
+        .select('id,email,role,suspended,created_at,full_name,phone,course,university,avatar_url')
+        .order('created_at', { ascending: false }).limit(1000);
+      if (studentsRes.error) {
+        studentsRes = await supabase.from('profiles')
+          .select('id,email,role,suspended,created_at,full_name,phone')
+          .order('created_at', { ascending: false }).limit(1000);
+      }
+      if (studentsRes.error) {
+        studentsRes = await supabase.from('profiles')
+          .select('id,email,role,suspended,created_at')
+          .order('created_at', { ascending: false }).limit(1000);
+      }
+      take('Students', studentsRes, setAdminStudents);
+
+      // Exact resource counts by section (also works before 0007).
+      const countPairs = await Promise.all(resourceSections.map(async sec => {
+        const { count, error } = await supabase.from('resources')
+          .select('id', { count: 'exact', head: true }).eq('section', sec.key);
+        if (error) errors.push(`Resources ${sec.key}: ${error.message}`);
+        return [sec.key, count || 0];
+      }));
+      setAdminResourceCounts(Object.fromEntries(countPairs));
+
+      if (errors.length) setMsg(`Some admin data could not load. Admin detail: ${errors.join(' · ')}`);
+    } finally { setAdminLoading(false); }
   }
+  const loadAdminPayments = loadAdminDashboard;
   useEffect(() => { if (page === 'account' || page === 'downloads') loadAccountData(); }, [page, user]);
   useEffect(() => { if (user) loadProfile(); else { setProfile(null); setMyOrders([]); setMyPurchases([]); } }, [user?.id]);
-  useEffect(() => { if (page === 'admin') loadAdminPayments(); }, [page, user]);
+  useEffect(() => { if (page === 'admin' && isAdmin) loadAdminDashboard(); }, [page, user?.id]);
 
   const filtered = useMemo(() => {
     let list = products.filter(p =>
@@ -402,7 +541,10 @@ export default function App() {
   const cartItems = cart.map(id => [...products, ...bundles].find(p => p.id === id)).filter(Boolean);
   const subtotal = cartItems.reduce((s, p) => s + Number(p.price), 0);
   const bundleSubtotal = cartItems.filter(p => bundles.some(b => b.id === p.id)).reduce((s, p) => s + Number(p.price), 0);
-  const discount = coupon.trim().toUpperCase() === 'STUDY20' ? Math.round(bundleSubtotal * 0.2) : 0;
+  const appliedCoupon = coupons.find(c => c.active !== false && c.code?.toUpperCase() === coupon.trim().toUpperCase());
+  const discount = appliedCoupon
+    ? Math.round((appliedCoupon.applies_to === 'all' ? subtotal : bundleSubtotal) * Number(appliedCoupon.percent_off || 0) / 100)
+    : 0;
   const total = subtotal - discount;
 
   const addToCart = (id) => {
@@ -436,6 +578,7 @@ export default function App() {
     e.preventDefault();
     if (!supabase) { setMsg(isAdmin ? 'Demo mode: configure Supabase keys to take payments. Cart total ' + inr(total) : `Payments are temporarily unavailable. ${SUPPORT}`); return; }
     if (!user) { setPage('login'); setMsg('Please log in first so purchases bind to your account.'); return; }
+    if (profile?.suspended && !isAdmin) { setMsg('Your account is suspended. Please contact support on Telegram @StudyHubOwner.'); return; }
     const utr = payForm.utr.trim().toUpperCase();
     if (!/^[A-Z0-9]{6,30}$/.test(utr)) { setMsg('Enter a valid UTR / transaction ID from your UPI app (6–30 letters or numbers).'); return; }
     const payerName = cleanName(payForm.payerName);
@@ -494,6 +637,314 @@ export default function App() {
       .createSignedUrl(payment.screenshot_path, 300);
     if (error || !data?.signedUrl) { setMsg(friendlyError(error, 'Could not open screenshot.', true)); return; }
     window.open(data.signedUrl, '_blank', 'noopener,noreferrer');
+  }
+
+
+  // ---------------- Admin dashboard actions (admin-only; RLS/RPCs enforce) ----------------
+  const adminCatalog = [...adminProducts, ...adminBundles, ...products, ...bundles];
+  const adminItemTitle = (id) => adminCatalog.find(x => x.id === id)?.title || id;
+  const adminOrderItems = (order) => (order?.order_items || []).map(i => adminItemTitle(i.item_id)).join(', ') || '—';
+  const adminPaymentItems = (payment) => adminOrderItems(payment.orders);
+  const filteredAdminPayments = adminPayments.filter(payment => {
+    if (paymentStatus !== 'all' && payment.status !== paymentStatus) return false;
+    const hay = `${payment.orders?.email || ''} ${payment.payer_name || ''} ${payment.payer_phone || ''} ${payment.utr || ''} ${payment.amount || ''} ${adminPaymentItems(payment)}`.toLowerCase();
+    return hay.includes(paymentSearch.trim().toLowerCase());
+  });
+  const filteredAdminProducts = adminProducts.filter(product =>
+    `${product.title} ${product.slug || ''} ${product.board || ''} ${product.department || ''} sem ${product.semester || ''} ${product.type || ''} ${product.file_path || ''}`
+      .toLowerCase().includes(productSearch.trim().toLowerCase()));
+  const studentOrderStats = adminOrders.reduce((map, order) => {
+    const current = map[order.user_id] || { orders: 0, spent: 0 };
+    current.orders += 1;
+    if (order.status === 'paid') current.spent += Number(order.amount_paise || 0) / 100;
+    map[order.user_id] = current;
+    return map;
+  }, {});
+  const filteredAdminStudents = adminStudents.filter(student =>
+    `${student.full_name || ''} ${student.email || ''} ${student.phone || ''} ${student.course || ''} ${student.university || ''} ${student.role || ''} ${student.suspended ? 'suspended' : 'active'}`
+      .toLowerCase().includes(studentSearch.trim().toLowerCase()));
+  const filteredAdminMessages = adminMessages.filter(message =>
+    `${message.name || ''} ${message.email || ''} ${message.body || ''}`.toLowerCase().includes(messageSearch.trim().toLowerCase()));
+  const fallbackRevenue = adminPayments.filter(p => p.status === 'approved').reduce((sum, p) => sum + Number(p.amount || 0), 0)
+    + adminOrders.filter(o => o.status === 'paid' && !adminPayments.some(p => p.order_id === o.id && p.status === 'approved'))
+      .reduce((sum, o) => sum + Number(o.amount_paise || 0) / 100, 0);
+  const adminOverview = {
+    revenue: Number(adminStats?.revenueApproved ?? fallbackRevenue),
+    pending: Number(adminStats?.pendingPayments ?? adminPayments.filter(p => p.status === 'pending').length),
+    orders: Number(adminStats?.orders ?? adminOrders.length),
+    students: Number(adminStats?.students ?? adminStudents.filter(x => x.role !== 'admin').length),
+    products: Number(adminStats?.products ?? adminProducts.length),
+    publishedProducts: Number(adminStats?.publishedProducts ?? adminProducts.filter(x => x.published).length),
+    noFile: Number(adminStats?.productsWithoutFile ?? adminProducts.filter(x => x.published && !String(x.file_path || '').trim()).length),
+    bundles: Number(adminStats?.bundles ?? adminBundles.length),
+    coupons: Number(adminStats?.activeCoupons ?? adminCoupons.filter(x => x.active).length),
+    messages: Number(adminStats?.messages ?? adminMessages.length),
+    unread: Number(adminStats?.unreadMessages ?? adminMessages.filter(x => !x.is_read).length),
+    resources: Number(adminStats?.resourcesTotal ?? Object.values(adminResourceCounts).reduce((a, b) => a + Number(b || 0), 0)),
+  };
+  const productsWithoutFile = adminProducts.filter(x => x.published && !String(x.file_path || '').trim());
+  const bundlesWithoutProducts = adminBundles.filter(b => !adminBundleProducts.some(x => x.bundle_id === b.id));
+
+  function exportPaymentsCsv() {
+    downloadCsv(`studyhub-payments-${new Date().toISOString().slice(0, 10)}.csv`, [
+      ['Date', 'Status', 'Amount (INR)', 'Student email', 'Payer name', 'Payer phone', 'UTR', 'Items', 'Coupon', 'Screenshot path', 'Reviewed at'],
+      ...filteredAdminPayments.map(payment => [
+        payment.created_at, payment.status, payment.amount, payment.orders?.email || '',
+        payment.payer_name || '', payment.payer_phone || '', payment.utr || '',
+        adminPaymentItems(payment), payment.orders?.coupon || '', payment.screenshot_path || '', payment.reviewed_at || '',
+      ]),
+    ]);
+    setMsg(`⬇️ Exported ${filteredAdminPayments.length} payment(s) to CSV.`);
+  }
+
+  async function uploadAdminFile(bucket, folder, file) {
+    const ext = (file.name.split('.').pop() || 'bin').toLowerCase().replace(/[^a-z0-9]/g, '') || 'bin';
+    const path = `${folder}/${Date.now()}-${slugify(file.name.replace(/\.[^.]+$/, '')) || 'file'}.${ext}`;
+    const { error } = await supabase.storage.from(bucket).upload(path, file, {
+      contentType: file.type || undefined, upsert: false,
+    });
+    if (error) throw error;
+    return path;
+  }
+
+  function editProduct(product) {
+    setEditingProductId(product.id);
+    setProductForm({
+      ...emptyProductForm, ...product,
+      board: product.board || 'MSBTE', department: product.department || '', semester: product.semester ?? 3,
+      type: product.type || 'Notes', description: product.description || '', emoji: product.emoji || '📚',
+      gradient: product.gradient || emptyProductForm.gradient,
+      original_price: product.original_price ?? '', cover_path: product.cover_path || '', file_path: product.file_path || '',
+    });
+    setCoverFile(null); setProductFile(null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+  function resetProductForm() {
+    setEditingProductId(null); setProductForm(emptyProductForm); setCoverFile(null); setProductFile(null);
+  }
+  async function saveProduct(e) {
+    e.preventDefault();
+    if (!supabase || !isAdmin || adminBusy) return;
+    const title = cleanName(productForm.title);
+    const id = editingProductId || slugify(productForm.id || title).replace(/-/g, '_');
+    const slug = slugify(productForm.slug || title);
+    const price = Number(productForm.price);
+    if (!title || !id || !slug || !Number.isFinite(price) || price < 0) {
+      setMsg('Product title, ID/slug and a valid price (₹0 or more) are required. Confirm the price before publishing.');
+      return;
+    }
+    if (coverFile && !coverFile.type.startsWith('image/')) { setMsg('Cover must be an image file.'); return; }
+    if (productFile && productFile.size > 50 * 1024 * 1024) { setMsg('Product file is over 50 MB. Upload a smaller PDF/ZIP or use Supabase Storage directly.'); return; }
+    setAdminBusy('product-save');
+    try {
+      let coverPath = productForm.cover_path.trim() || null;
+      let filePath = productForm.file_path.trim() || null;
+      if (coverFile) coverPath = await uploadAdminFile('covers', `products/${id}`, coverFile);
+      if (productFile) filePath = await uploadAdminFile('product-files', id, productFile);
+      const row = {
+        id, slug, title,
+        description: productForm.description.trim(),
+        board: productForm.board || null,
+        department: cleanName(productForm.department),
+        semester: productForm.semester === '' ? null : Number(productForm.semester),
+        type: cleanName(productForm.type) || 'Notes',
+        price: Math.round(price),
+        original_price: productForm.original_price === '' ? null : Math.round(Number(productForm.original_price)),
+        rating: Math.min(5, Math.max(0, Number(productForm.rating) || 4.9)),
+        sales: Math.max(0, Math.round(Number(productForm.sales) || 0)),
+        emoji: productForm.emoji.trim() || '📚',
+        gradient: productForm.gradient.trim() || 'from-pink-400 via-violet-500 to-blue-500',
+        cover_path: coverPath, file_path: filePath,
+        published: Boolean(productForm.published), featured: Boolean(productForm.featured),
+      };
+      const result = editingProductId
+        ? await supabase.from('products').update(row).eq('id', editingProductId).select('*').single()
+        : await supabase.from('products').insert(row).select('*').single();
+      if (result.error) throw result.error;
+      setMsg(`✅ Product ${editingProductId ? 'updated' : 'added'}: ${title} (${inr(row.price)}${row.published ? ', published' : ', unpublished'}).`);
+      resetProductForm();
+      await loadAdminDashboard();
+    } catch (error) {
+      setMsg(friendlyError(error, 'Could not save product.', true));
+    } finally { setAdminBusy(''); }
+  }
+  async function quickProduct(product, patch, label) {
+    if (!supabase || !isAdmin || adminBusy) return;
+    setAdminBusy(`product-${product.id}`);
+    const { error } = await supabase.from('products').update(patch).eq('id', product.id);
+    setAdminBusy('');
+    if (error) { setMsg(friendlyError(error, `Could not ${label} product.`, true)); return; }
+    setMsg(`✅ ${product.title}: ${label}.`);
+    loadAdminDashboard();
+  }
+  async function deleteProduct(product) {
+    if (!window.confirm(`Delete product “${product.title}”? Existing buyers will lose this library item. This cannot be undone.`)) return;
+    setAdminBusy(`product-${product.id}`);
+    const { error } = await supabase.from('products').delete().eq('id', product.id);
+    setAdminBusy('');
+    if (error) { setMsg(friendlyError(error, 'Could not delete product.', true)); return; }
+    if (editingProductId === product.id) resetProductForm();
+    setMsg(`🗑️ Deleted product: ${product.title}`);
+    loadAdminDashboard();
+  }
+
+  function editBundle(bundle) {
+    setEditingBundleId(bundle.id);
+    setBundleForm({
+      ...emptyBundleForm, ...bundle, semester: bundle.semester ?? 3, emoji: bundle.emoji || '🎒',
+      gradient: bundle.gradient || emptyBundleForm.gradient, original_price: bundle.original_price ?? '',
+      product_ids: adminBundleProducts.filter(x => x.bundle_id === bundle.id).map(x => x.product_id),
+    });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+  function resetBundleForm() { setEditingBundleId(null); setBundleForm(emptyBundleForm); }
+  async function saveBundle(e) {
+    e.preventDefault();
+    if (!supabase || !isAdmin || adminBusy) return;
+    const title = cleanName(bundleForm.title);
+    const id = editingBundleId || slugify(bundleForm.id || title).replace(/-/g, '_');
+    const price = Number(bundleForm.price);
+    if (!title || !id || !Number.isFinite(price) || price < 0) { setMsg('Bundle title, ID and a valid price are required. Confirm the price before publishing.'); return; }
+    setAdminBusy('bundle-save');
+    try {
+      const row = {
+        id, title,
+        semester: bundleForm.semester === '' ? null : Number(bundleForm.semester),
+        price: Math.round(price),
+        original_price: bundleForm.original_price === '' ? null : Math.round(Number(bundleForm.original_price)),
+        emoji: bundleForm.emoji.trim() || '🎒',
+        gradient: bundleForm.gradient.trim() || 'from-pink-400 via-violet-500 to-blue-500',
+        published: Boolean(bundleForm.published),
+      };
+      const result = editingBundleId
+        ? await supabase.from('bundles').update(row).eq('id', editingBundleId)
+        : await supabase.from('bundles').insert(row);
+      if (result.error) throw result.error;
+      const del = await supabase.from('bundle_products').delete().eq('bundle_id', id);
+      if (del.error) throw del.error;
+      if (bundleForm.product_ids.length) {
+        const ins = await supabase.from('bundle_products')
+          .insert(bundleForm.product_ids.map(product_id => ({ bundle_id: id, product_id })));
+        if (ins.error) throw ins.error;
+      }
+      setMsg(`✅ Bundle ${editingBundleId ? 'updated' : 'added'}: ${title} (${inr(row.price)}, ${bundleForm.product_ids.length} product(s)).`);
+      resetBundleForm();
+      await loadAdminDashboard();
+    } catch (error) {
+      setMsg(friendlyError(error, 'Could not save bundle.', true));
+    } finally { setAdminBusy(''); }
+  }
+  async function deleteBundle(bundle) {
+    if (!window.confirm(`Delete bundle “${bundle.title}”? Products inside it will not be deleted.`)) return;
+    setAdminBusy(`bundle-${bundle.id}`);
+    const { error } = await supabase.from('bundles').delete().eq('id', bundle.id);
+    setAdminBusy('');
+    if (error) { setMsg(friendlyError(error, 'Could not delete bundle.', true)); return; }
+    if (editingBundleId === bundle.id) resetBundleForm();
+    setMsg(`🗑️ Deleted bundle: ${bundle.title}`);
+    loadAdminDashboard();
+  }
+
+  function editCoupon(couponRow) {
+    setEditingCouponCode(couponRow.code);
+    setCouponForm({ ...emptyCouponForm, ...couponRow });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+  function resetCouponForm() { setEditingCouponCode(null); setCouponForm(emptyCouponForm); }
+  async function saveCoupon(e) {
+    e.preventDefault();
+    if (!supabase || !isAdmin || adminBusy) return;
+    const code = couponForm.code.trim().toUpperCase().replace(/\s+/g, '');
+    const percent = Math.round(Number(couponForm.percent_off));
+    if (!/^[A-Z0-9_-]{3,30}$/.test(code) || percent < 1 || percent > 90) {
+      setMsg('Coupon code must be 3–30 letters/numbers and discount must be 1–90%.');
+      return;
+    }
+    setAdminBusy('coupon-save');
+    const row = { code, percent_off: percent, applies_to: couponForm.applies_to, active: Boolean(couponForm.active) };
+    const result = editingCouponCode && editingCouponCode !== code
+      ? await supabase.from('coupons').update(row).eq('code', editingCouponCode)
+      : await supabase.from('coupons').upsert(row, { onConflict: 'code' });
+    setAdminBusy('');
+    if (result.error) { setMsg(friendlyError(result.error, 'Could not save coupon.', true)); return; }
+    setMsg(`✅ Coupon ${code} saved: ${percent}% off ${row.applies_to}${row.active ? ' (active)' : ' (inactive)'}.`);
+    resetCouponForm();
+    loadAdminDashboard();
+  }
+  async function toggleCoupon(couponRow) {
+    setAdminBusy(`coupon-${couponRow.code}`);
+    const { error } = await supabase.from('coupons').update({ active: !couponRow.active }).eq('code', couponRow.code);
+    setAdminBusy('');
+    if (error) { setMsg(friendlyError(error, 'Could not update coupon.', true)); return; }
+    setMsg(`✅ Coupon ${couponRow.code} ${couponRow.active ? 'deactivated' : 'activated'}.`);
+    loadAdminDashboard();
+  }
+  async function deleteCoupon(couponRow) {
+    if (!window.confirm(`Delete coupon ${couponRow.code}?`)) return;
+    setAdminBusy(`coupon-${couponRow.code}`);
+    const { error } = await supabase.from('coupons').delete().eq('code', couponRow.code);
+    setAdminBusy('');
+    if (error) { setMsg(friendlyError(error, 'Could not delete coupon.', true)); return; }
+    if (editingCouponCode === couponRow.code) resetCouponForm();
+    setMsg(`🗑️ Deleted coupon: ${couponRow.code}`);
+    loadAdminDashboard();
+  }
+
+  async function setStudentSuspended(student, suspended) {
+    if (!supabase || !isAdmin || adminBusy) return;
+    if (!window.confirm(`${suspended ? 'Suspend' : 'Unsuspend'} ${student.full_name || student.email}?${suspended ? ' They will be blocked from new manual-payment submissions.' : ''}`)) return;
+    setAdminBusy(`student-${student.id}`);
+    let { error } = await supabase.rpc('admin_set_student_suspended', {
+      p_student_id: student.id, p_suspended: suspended,
+    });
+    if (error && /admin_set_student_suspended|function|schema cache/i.test(error.message || '')) {
+      setAdminNeedsMigration(true);
+      error = new Error('Run migration 0007_admin.sql in Supabase to enable suspend/unsuspend. ' + error.message);
+    }
+    setAdminBusy('');
+    if (error) { setMsg(friendlyError(error, 'Could not update student suspension.', true)); return; }
+    setMsg(`✅ ${student.full_name || student.email} ${suspended ? 'suspended' : 'unsuspended'}.`);
+    loadAdminDashboard();
+  }
+
+  async function runDriveSync() {
+    if (!supabase || !isAdmin || adminBusy) return;
+    if (!window.confirm('Run Drive sync now? It imports/updates PYQ, Notes and Micro Project metadata without duplicates.')) return;
+    setAdminBusy('drive-sync');
+    const { data, error } = await supabase.functions.invoke('drive-sync', { body: { source: 'all' } });
+    setAdminBusy('');
+    if (error || data?.error) {
+      setMsg(friendlyError(error || new Error(data.error), 'Drive sync failed. Check the drive-sync Edge Function and GOOGLE_DRIVE_API_KEY secret.', true));
+      loadAdminDashboard();
+      return;
+    }
+    const summary = (data?.results || []).map(r => r.error ? `${r.source}: ${r.error}` : `${r.source}: ${r.imported ?? r.added ?? 0} imported`).join(' · ');
+    setMsg(`✅ Drive sync finished.${summary ? ' ' + summary : ''}`);
+    loadAdminDashboard();
+  }
+
+  async function updateMessage(message, patch, label) {
+    if (!supabase || !isAdmin || adminBusy) return;
+    setAdminBusy(`message-${message.id}`);
+    const { error } = await supabase.from('messages')
+      .update({ ...patch, updated_at: new Date().toISOString() }).eq('id', message.id);
+    setAdminBusy('');
+    if (error) {
+      if (/is_read|replied_at|updated_at|column/i.test(error.message || '')) setAdminNeedsMigration(true);
+      setMsg(friendlyError(error, `Could not ${label} message. Run migration 0007 if read/reply tracking is missing.`, true));
+      return;
+    }
+    setMsg(`✅ Message ${label}.`);
+    loadAdminDashboard();
+  }
+  async function deleteMessage(message) {
+    if (!window.confirm('Delete this message?')) return;
+    setAdminBusy(`message-${message.id}`);
+    const { error } = await supabase.from('messages').delete().eq('id', message.id);
+    setAdminBusy('');
+    if (error) { setMsg(friendlyError(error, 'Could not delete message.', true)); return; }
+    setMsg('🗑️ Message deleted.');
+    loadAdminDashboard();
   }
 
   // Razorpay checkout kept dormant for later re-enable (no UI button).
@@ -555,7 +1006,7 @@ export default function App() {
           <button onClick={() => setPage('home')} className="text-[22px] sm:text-2xl font-black tracking-tight text-violet-950">Study<span className="text-violet-600">Hub</span></button>
           <nav className="ml-auto hidden lg:flex gap-1 font-bold text-sm text-slate-600">
             {[['home','Home'],['browse','Premium'],['library','Free Library'],['downloads','My Library'],['account','Profile'],['settings','Settings']].map(([key,label]) => <button key={key} onClick={() => key==='library' ? goLibrary(section) : setPage(key)} className={`px-3 py-2 rounded-full ${page===key?'bg-violet-100 text-violet-700':'hover:bg-violet-50'}`}>{label}</button>)}
-            {isAdmin && <button onClick={() => setPage('admin')} className="px-3 py-2 rounded-full hover:bg-violet-50">Admin</button>}
+            {isAdmin && <button onClick={() => setPage('admin')} className="px-3 py-2 rounded-full hover:bg-violet-50">Admin{adminOverview.pending ? ` (${adminOverview.pending})` : ''}</button>}
           </nav>
           <button aria-label="Notifications" onClick={() => setMsg(notifications ? '🔔 Notifications are on. New uploads and payment updates will appear here.' : '🔕 Notifications are off. Turn them on in Settings & Support.')} className="ml-auto lg:ml-2 w-10 h-10 rounded-full bg-violet-50 text-lg">🔔</button>
           <button onClick={() => setPage('cart')} className="bg-violet-600 text-white px-3 sm:px-4 py-2 rounded-full font-extrabold shadow-soft">🛒 {cart.length}</button>
@@ -741,7 +1192,7 @@ export default function App() {
             </div>
             <div className="bg-white rounded-3xl p-5 mt-4 shadow-soft space-y-1 font-semibold">
               <div className="flex justify-between"><span>Subtotal</span><span>{inr(subtotal)}</span></div>
-              {discount > 0 && <div className="flex justify-between text-emerald-600"><span>STUDY20 (20% off bundles)</span><span>−{inr(discount)}</span></div>}
+              {discount > 0 && appliedCoupon && <div className="flex justify-between text-emerald-600"><span>{appliedCoupon.code} ({appliedCoupon.percent_off}% off {appliedCoupon.applies_to === 'all' ? 'everything' : 'bundles'})</span><span>−{inr(discount)}</span></div>}
               <div className="flex justify-between text-xl font-extrabold"><span>Total</span><span>{inr(total)}</span></div>
               <p className="text-xs text-slate-500 text-center">Manual UPI payment · Admin approval · Paid files open view-only inside StudyHub.</p>
             </div>
@@ -1064,47 +1515,378 @@ export default function App() {
         )}
 
         {page === 'admin' && (
-          <section className="py-10 w-full max-w-none">
-            <h2 className="text-3xl font-extrabold">Admin Dashboard</h2>
-            {isAdmin ? (<>
-              <div className="flex flex-wrap items-center gap-3 mt-4">
-                <h3 className="text-xl font-extrabold">💸 Manual UPI Payments</h3>
-                <span className="px-3 py-1 rounded-full bg-amber-100 font-bold text-sm">{adminPayments.filter(p => p.status === 'pending').length} pending</span>
-                <button onClick={loadAdminPayments} className="ml-auto px-4 py-2 rounded-full bg-violet-100 font-bold">↻ Refresh</button>
+          <section className="py-6 sm:py-10 w-full max-w-none min-w-0 overflow-x-hidden">
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="min-w-0">
+                <h2 className="text-3xl sm:text-4xl font-black text-violet-950">👑 Admin Dashboard</h2>
+                <p className="text-sm text-slate-600 mt-1">Owner only · {ADMIN_EMAIL} · Manual UPI approval, catalogue, students, resources and support in one place.</p>
               </div>
-              <p className="text-sm text-slate-600 mt-1">Verify the UTR + amount in your PhonePe/UPI app first, then Approve to unlock the student library. Reject fake/wrong payments.</p>
-              <div className="mt-4 space-y-3">
-                {adminPayments.map(p => (
-                  <div key={p.id} className="bg-white rounded-3xl p-5 shadow-soft">
-                    <div className="flex flex-wrap gap-2 items-baseline">
-                      <b className="text-xl">{inr(p.amount)}</b>
-                      <span className={`px-3 py-1 rounded-full text-xs font-extrabold ${p.status === 'pending' ? 'bg-amber-100' : p.status === 'approved' ? 'bg-emerald-100' : 'bg-pink-100'}`}>{p.status.toUpperCase()}</span>
-                      <span className="text-xs text-slate-500 ml-auto">{new Date(p.created_at).toLocaleString('en-IN')}</span>
+              {isAdmin && <button disabled={adminLoading} onClick={loadAdminDashboard} className="ml-auto px-5 py-2.5 rounded-full bg-violet-700 text-white font-extrabold shadow-soft disabled:opacity-40">{adminLoading ? 'Refreshing…' : '↻ Refresh All'}</button>}
+            </div>
+
+            {!isAdmin ? (
+              <p className="mt-5 bg-white rounded-3xl p-6 shadow-soft font-semibold">Access denied. This area is for the admin only.</p>
+            ) : (<>
+              {adminNeedsMigration && (
+                <div className="mt-4 bg-amber-50 border border-amber-200 text-amber-900 rounded-3xl p-4 text-sm font-semibold">
+                  ⚠️ Admin: run <code>supabase/migrations/0007_admin.sql</code> in the Supabase SQL Editor to enable exact stats, student suspend/unsuspend, message read/reply tracking and dashboard-managed coupons at checkout. The rest of the dashboard still works with RLS.
+                </div>
+              )}
+
+              <div className="flex gap-2 overflow-x-auto no-scrollbar mt-5 pb-2 w-full max-w-none" role="tablist" aria-label="Admin sections">
+                {[
+                  ['overview', '📊 Overview'], ['payments', `💸 Payments${adminOverview.pending ? ` (${adminOverview.pending})` : ''}`],
+                  ['products', '📦 Products'], ['bundles', '🎒 Bundles'], ['coupons', '🏷️ Coupons'],
+                  ['students', '🎓 Students'], ['resources', '📚 Resources'], ['messages', `✉️ Messages${adminOverview.unread ? ` (${adminOverview.unread})` : ''}`],
+                ].map(([key, label]) => (
+                  <button key={key} role="tab" aria-selected={adminTab === key} onClick={() => setAdminTab(key)}
+                    className={`shrink-0 px-4 sm:px-5 py-2.5 rounded-full font-extrabold text-sm shadow-sm ${adminTab === key ? 'bg-gradient-to-r from-violet-800 to-fuchsia-600 text-white' : 'bg-white text-violet-900 border border-violet-100'}`}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              {adminLoading && <p className="mt-4 bg-white rounded-3xl p-5 shadow-soft font-bold text-violet-800">Loading admin data…</p>}
+
+              {adminTab === 'overview' && (<>
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mt-4">
+                  {[
+                    ['💰', 'Approved revenue', inr(Math.round(adminOverview.revenue)), 'Manual + other paid orders'],
+                    ['⏳', 'Pending payments', adminOverview.pending, 'Need UTR verification'],
+                    ['🧾', 'Orders', adminOverview.orders, `${adminOrders.filter(o => o.status === 'paid').length} paid in recent list`],
+                    ['🎓', 'Students', adminOverview.students, `${adminStudents.filter(x => x.suspended).length} suspended`],
+                    ['📦', 'Products', adminOverview.products, `${adminOverview.publishedProducts} published`],
+                    ['📚', 'Free resources', adminOverview.resources.toLocaleString('en-IN'), resourceSections.map(sec => `${sec.title} ${(adminResourceCounts[sec.key] || 0).toLocaleString('en-IN')}`).join(' · ')],
+                    ['🎒', 'Bundles', adminOverview.bundles, `${adminCoupons.filter(c => c.active).length} active coupon(s)`],
+                    ['✉️', 'Messages', adminOverview.messages, `${adminOverview.unread} unread`],
+                  ].map(([icon, label, value, sub]) => (
+                    <div key={label} className="bg-white rounded-3xl p-4 sm:p-5 shadow-soft border border-violet-50 min-w-0 overflow-hidden">
+                      <div className="text-2xl">{icon}</div>
+                      <div className="text-2xl sm:text-3xl font-black mt-1 break-words [overflow-wrap:anywhere]">{value}</div>
+                      <div className="font-extrabold text-sm">{label}</div>
+                      <div className="text-xs text-slate-500 mt-1 break-words [overflow-wrap:anywhere]">{sub}</div>
                     </div>
-                    <div className="text-sm mt-2 space-y-1 max-w-full min-w-0 break-words [overflow-wrap:anywhere]">
-                      <div><b>Student:</b> {p.orders?.email || p.user_id}</div>
-                      <div><b>Items:</b> {(p.orders?.order_items || []).map(i => [...products, ...bundles].find(x => x.id === i.item_id)?.title || i.item_id).join(', ') || '—'}</div>
-                      <div><b>UTR:</b> <span className="font-mono font-bold">{p.utr}</span></div>
-                      {(p.payer_name || p.payer_phone) && <div><b>Payer:</b> {p.payer_name} {p.payer_phone}</div>}
-                    </div>
-                    <div className="flex flex-wrap gap-2 mt-3">
-                      {p.screenshot_path && <button onClick={() => viewProof(p)} className="px-4 py-2 rounded-full bg-violet-100 font-bold">🖼️ View Screenshot</button>}
-                      {p.status === 'pending' && <>
-                        <button disabled={reviewing === p.id} onClick={() => reviewPayment(p, true)} className="px-5 py-2 rounded-full bg-emerald-600 text-white font-extrabold disabled:opacity-40">✅ Approve &amp; Unlock</button>
-                        <button disabled={reviewing === p.id} onClick={() => reviewPayment(p, false)} className="px-5 py-2 rounded-full bg-pink-600 text-white font-extrabold disabled:opacity-40">❌ Reject</button>
-                      </>}
+                  ))}
+                </div>
+
+                {(productsWithoutFile.length > 0 || bundlesWithoutProducts.length > 0 || adminOverview.pending > 0) && (
+                  <div className="mt-4 bg-amber-50 border border-amber-200 rounded-3xl p-5">
+                    <h3 className="font-black text-amber-900">⚠️ Needs attention</h3>
+                    <ul className="list-disc ml-5 mt-2 text-sm text-amber-900 space-y-1">
+                      {adminOverview.pending > 0 && <li><button className="font-extrabold underline" onClick={() => { setPaymentStatus('pending'); setAdminTab('payments'); }}>{adminOverview.pending} payment(s) waiting approval</button> — verify UTR + exact amount in PhonePe/UPI first.</li>}
+                      {productsWithoutFile.length > 0 && <li>{productsWithoutFile.length} published product(s) have no private file yet: {productsWithoutFile.map(p => p.title).join(', ')}. Add <b>file_path</b> or upload the PDF/ZIP in Products before selling.</li>}
+                      {bundlesWithoutProducts.length > 0 && <li>{bundlesWithoutProducts.length} bundle(s) contain no products: {bundlesWithoutProducts.map(b => b.title).join(', ')}. Buyers would unlock nothing.</li>}
+                    </ul>
+                  </div>
+                )}
+
+                <div className="grid lg:grid-cols-2 gap-4 mt-4">
+                  <div className="bg-white rounded-3xl p-5 shadow-soft min-w-0 overflow-hidden">
+                    <div className="flex items-center gap-2"><h3 className="text-xl font-black">Recent payments</h3><button onClick={() => setAdminTab('payments')} className="ml-auto text-violet-700 font-extrabold text-sm">View all →</button></div>
+                    <div className="space-y-3 mt-3">
+                      {adminPayments.slice(0, 5).map(payment => (
+                        <div key={payment.id} className="border border-violet-50 rounded-2xl p-3 min-w-0">
+                          <div className="flex flex-wrap gap-2 items-center"><b>{inr(payment.amount)}</b><span className={`px-2.5 py-1 rounded-full text-[11px] font-black ${payment.status === 'pending' ? 'bg-amber-100' : payment.status === 'approved' ? 'bg-emerald-100' : 'bg-pink-100'}`}>{payment.status.toUpperCase()}</span><span className="ml-auto text-xs text-slate-500">{fmtDateTime(payment.created_at)}</span></div>
+                          <div className="text-sm text-slate-600 mt-1 break-words [overflow-wrap:anywhere]">{payment.payer_name || payment.orders?.email || 'Student'} · UTR {payment.utr} · {adminPaymentItems(payment)}</div>
+                        </div>
+                      ))}
+                      {!adminPayments.length && <p className="text-slate-500">No manual payments yet.</p>}
                     </div>
                   </div>
-                ))}
-                {!adminPayments.length && <p className="bg-white rounded-3xl p-6 shadow-soft text-slate-500">No manual payments yet. New UPI submissions will appear here for approval.</p>}
-              </div>
-              <div className="grid md:grid-cols-3 gap-4 mt-8">
-                {[['📦 Products', 'Add/edit products, prices, covers and private files (Supabase Table Editor + Storage).'],
-                  ['🔄 Drive Sync', 'Run the drive-sync Edge Function / npm run drive:sync to import new PYQ, Notes and Micro Project files without duplicates.'],
-                  ['💳 Payments', 'Manual UPI QR is active. Razorpay code is dormant until KYC/keys are ready.']]
-                  .map(([t, d]) => <div key={t} className="bg-white rounded-3xl p-5 shadow-soft"><div className="font-extrabold text-lg">{t}</div><p className="text-slate-600 mt-1">{d}</p></div>)}
-              </div>
-            </>) : <p className="mt-4 bg-white rounded-3xl p-5 shadow-soft">Access denied. This area is for the admin only.</p>}
+                  <div className="bg-white rounded-3xl p-5 shadow-soft min-w-0 overflow-hidden">
+                    <div className="flex items-center gap-2"><h3 className="text-xl font-black">Recent orders</h3><button onClick={() => setAdminTab('students')} className="ml-auto text-violet-700 font-extrabold text-sm">Students →</button></div>
+                    <div className="space-y-3 mt-3">
+                      {adminOrders.slice(0, 5).map(order => (
+                        <div key={order.id} className="border border-violet-50 rounded-2xl p-3 min-w-0">
+                          <div className="flex flex-wrap gap-2 items-center"><b>{inr(Math.round(Number(order.amount_paise || 0) / 100))}</b><span className="px-2.5 py-1 rounded-full text-[11px] font-black bg-violet-100">{String(order.status || '').replace('_', ' ').toUpperCase()}</span><span className="ml-auto text-xs text-slate-500">{fmtDateTime(order.created_at)}</span></div>
+                          <div className="text-sm text-slate-600 mt-1 break-words [overflow-wrap:anywhere]">{order.email} · {adminOrderItems(order)}{order.coupon ? ` · ${order.coupon}` : ''}</div>
+                        </div>
+                      ))}
+                      {!adminOrders.length && <p className="text-slate-500">No orders yet.</p>}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 mt-4">
+                  {[['💸 Review payments', () => { setPaymentStatus('pending'); setAdminTab('payments'); }], ['📦 Add product', () => { resetProductForm(); setAdminTab('products'); }], ['🔄 Drive sync', () => setAdminTab('resources')], ['🎓 Manage students', () => setAdminTab('students')]].map(([label, action]) => (
+                    <button key={label} onClick={action} className="bg-gradient-to-r from-violet-800 to-violet-600 text-white rounded-3xl p-4 font-black shadow-soft text-left">{label} →</button>
+                  ))}
+                </div>
+              </>)}
+
+              {adminTab === 'payments' && (<>
+                <div className="flex flex-wrap items-center gap-3 mt-4">
+                  <h3 className="text-2xl font-black">💸 Manual UPI Payments</h3>
+                  <span className="px-3 py-1 rounded-full bg-amber-100 font-bold text-sm">{adminOverview.pending} pending</span>
+                  <button onClick={exportPaymentsCsv} className="ml-auto px-4 py-2.5 rounded-full bg-emerald-600 text-white font-extrabold">⬇️ Export CSV</button>
+                </div>
+                <p className="text-sm text-slate-600 mt-1">Verify the UTR + exact amount in your PhonePe/UPI app first, then Approve to unlock the student library. Reject fake/wrong payments.</p>
+                <div className="grid sm:grid-cols-[1fr_auto] gap-2 mt-4">
+                  <input value={paymentSearch} onChange={e => setPaymentSearch(e.target.value)} placeholder="🔍 Search student, email, phone, UTR, item or amount…" className="w-full border border-violet-100 rounded-full px-5 py-3 bg-white shadow-sm" />
+                  <select aria-label="Payment status" value={paymentStatus} onChange={e => setPaymentStatus(e.target.value)} className="border border-violet-100 rounded-full px-4 py-3 bg-white font-bold">
+                    <option value="all">All statuses</option><option value="pending">Pending</option><option value="approved">Approved</option><option value="rejected">Rejected</option>
+                  </select>
+                </div>
+                <p className="text-sm font-semibold text-slate-500 mt-3">Showing {filteredAdminPayments.length} of {adminPayments.length} payment(s)</p>
+                <div className="mt-3 space-y-3">
+                  {filteredAdminPayments.map(payment => (
+                    <div key={payment.id} className="bg-white rounded-3xl p-5 shadow-soft min-w-0 overflow-hidden">
+                      <div className="flex flex-wrap gap-2 items-baseline">
+                        <b className="text-2xl">{inr(payment.amount)}</b>
+                        <span className={`px-3 py-1 rounded-full text-xs font-extrabold ${payment.status === 'pending' ? 'bg-amber-100' : payment.status === 'approved' ? 'bg-emerald-100' : 'bg-pink-100'}`}>{payment.status.toUpperCase()}</span>
+                        <span className="text-xs text-slate-500 ml-auto">{fmtDateTime(payment.created_at)}</span>
+                      </div>
+                      <div className="text-sm mt-2 space-y-1 max-w-full min-w-0 break-words [overflow-wrap:anywhere]">
+                        <div><b>Student:</b> {payment.orders?.email || payment.user_id}</div>
+                        <div><b>Items:</b> {adminPaymentItems(payment)}</div>
+                        <div><b>UTR:</b> <span className="font-mono font-bold">{payment.utr}</span></div>
+                        {(payment.payer_name || payment.payer_phone) && <div><b>Payer:</b> {payment.payer_name} {payment.payer_phone}</div>}
+                        {payment.orders?.coupon && <div><b>Coupon:</b> {payment.orders.coupon}</div>}
+                        {payment.reviewed_at && <div><b>Reviewed:</b> {fmtDateTime(payment.reviewed_at)}</div>}
+                      </div>
+                      <div className="flex flex-wrap gap-2 mt-3">
+                        {payment.screenshot_path && <button onClick={() => viewProof(payment)} className="px-4 py-2 rounded-full bg-violet-100 font-bold">🖼️ View Screenshot</button>}
+                        {payment.payer_phone && <a className="px-4 py-2 rounded-full bg-emerald-100 text-emerald-800 font-bold" href={`https://wa.me/${String(payment.payer_phone).replace(/\D/g, '')}`} target="_blank" rel="noreferrer">💬 WhatsApp</a>}
+                        {payment.status === 'pending' && <>
+                          <button disabled={reviewing === payment.id} onClick={() => reviewPayment(payment, true)} className="px-5 py-2 rounded-full bg-emerald-600 text-white font-extrabold disabled:opacity-40">✅ Approve &amp; Unlock</button>
+                          <button disabled={reviewing === payment.id} onClick={() => reviewPayment(payment, false)} className="px-5 py-2 rounded-full bg-pink-600 text-white font-extrabold disabled:opacity-40">❌ Reject</button>
+                        </>}
+                      </div>
+                    </div>
+                  ))}
+                  {!filteredAdminPayments.length && <p className="bg-white rounded-3xl p-6 shadow-soft text-slate-500">No payments match. New UPI submissions will appear here for approval.</p>}
+                </div>
+              </>)}
+
+              {adminTab === 'products' && (<>
+                <form onSubmit={saveProduct} className="bg-white rounded-[2rem] p-5 shadow-soft mt-4">
+                  <div className="flex flex-wrap items-center gap-3"><h3 className="text-2xl font-black">{editingProductId ? '✏️ Edit Product' : '➕ Add Product'}</h3>{editingProductId && <button type="button" onClick={resetProductForm} className="ml-auto px-4 py-2 rounded-full bg-violet-100 font-bold">Cancel edit</button>}</div>
+                  <p className="text-sm text-slate-600 mt-1">Confirm the price before publishing. Paid files stay private in the <code>product-files</code> bucket and open view-only after approval.</p>
+                  <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3 mt-4">
+                    <label className="font-bold text-sm">Title *<input required value={productForm.title} onChange={e => setProductForm({ ...productForm, title: e.target.value })} className="w-full border rounded-2xl px-4 py-3 mt-1 font-normal" placeholder="e.g. DSA Notes" /></label>
+                    <label className="font-bold text-sm">Product ID {editingProductId ? '(locked)' : '(blank = auto)'}<input disabled={Boolean(editingProductId)} value={productForm.id} onChange={e => setProductForm({ ...productForm, id: e.target.value })} className="w-full border rounded-2xl px-4 py-3 mt-1 font-normal disabled:bg-violet-50" placeholder="dsa_notes" /></label>
+                    <label className="font-bold text-sm">Slug (blank = auto)<input value={productForm.slug} onChange={e => setProductForm({ ...productForm, slug: e.target.value })} className="w-full border rounded-2xl px-4 py-3 mt-1 font-normal" placeholder="dsa-notes" /></label>
+                    <label className="font-bold text-sm">Board<select value={productForm.board} onChange={e => setProductForm({ ...productForm, board: e.target.value })} className="w-full border rounded-2xl px-4 py-3 mt-1 font-normal"><option>MSBTE</option><option>DBATU</option></select></label>
+                    <label className="font-bold text-sm">Department<input value={productForm.department} onChange={e => setProductForm({ ...productForm, department: e.target.value })} className="w-full border rounded-2xl px-4 py-3 mt-1 font-normal" placeholder="Computer Engineering" /></label>
+                    <label className="font-bold text-sm">Semester<input type="number" min="1" max="8" value={productForm.semester} onChange={e => setProductForm({ ...productForm, semester: e.target.value })} className="w-full border rounded-2xl px-4 py-3 mt-1 font-normal" /></label>
+                    <label className="font-bold text-sm">Type<select value={productForm.type} onChange={e => setProductForm({ ...productForm, type: e.target.value })} className="w-full border rounded-2xl px-4 py-3 mt-1 font-normal"><option>Notes</option><option>IMP Questions</option><option>Mini Project</option><option>Micro Project</option><option>Project Report</option><option>Source Code</option><option>Practical File</option></select></label>
+                    <label className="font-bold text-sm">Price ₹ *<input required type="number" min="0" step="1" value={productForm.price} onChange={e => setProductForm({ ...productForm, price: e.target.value })} className="w-full border rounded-2xl px-4 py-3 mt-1 font-normal" /></label>
+                    <label className="font-bold text-sm">Original price ₹<input type="number" min="0" step="1" value={productForm.original_price} onChange={e => setProductForm({ ...productForm, original_price: e.target.value })} className="w-full border rounded-2xl px-4 py-3 mt-1 font-normal" /></label>
+                    <label className="font-bold text-sm">Emoji<input value={productForm.emoji} onChange={e => setProductForm({ ...productForm, emoji: e.target.value })} className="w-full border rounded-2xl px-4 py-3 mt-1 font-normal" /></label>
+                    <label className="font-bold text-sm">Rating<input type="number" min="0" max="5" step="0.1" value={productForm.rating} onChange={e => setProductForm({ ...productForm, rating: e.target.value })} className="w-full border rounded-2xl px-4 py-3 mt-1 font-normal" /></label>
+                    <label className="font-bold text-sm">Sales count<input type="number" min="0" step="1" value={productForm.sales} onChange={e => setProductForm({ ...productForm, sales: e.target.value })} className="w-full border rounded-2xl px-4 py-3 mt-1 font-normal" /></label>
+                  </div>
+                  <label className="block font-bold text-sm mt-3">Description<textarea rows={3} value={productForm.description} onChange={e => setProductForm({ ...productForm, description: e.target.value })} className="w-full border rounded-3xl px-4 py-3 mt-1 font-normal" placeholder="What students get, subjects/units, source code/report included or not…" /></label>
+                  <div className="grid sm:grid-cols-2 gap-3 mt-3">
+                    <label className="font-bold text-sm">Cover path / image URL<input value={productForm.cover_path} onChange={e => setProductForm({ ...productForm, cover_path: e.target.value })} className="w-full border rounded-2xl px-4 py-3 mt-1 font-normal" placeholder="products/dsa/cover.jpg or https://…" /></label>
+                    <label className="font-bold text-sm">Upload cover image<input type="file" accept="image/*" onChange={e => setCoverFile(e.target.files?.[0] || null)} className="w-full border rounded-2xl px-4 py-2.5 mt-1 font-normal bg-white" /></label>
+                    <label className="font-bold text-sm">Private file_path<input value={productForm.file_path} onChange={e => setProductForm({ ...productForm, file_path: e.target.value })} className="w-full border rounded-2xl px-4 py-3 mt-1 font-normal" placeholder="dsa/dsa-notes.pdf" /></label>
+                    <label className="font-bold text-sm">Upload private PDF/ZIP<input type="file" accept=".pdf,.zip,.doc,.docx,.ppt,.pptx,application/pdf,application/zip" onChange={e => setProductFile(e.target.files?.[0] || null)} className="w-full border rounded-2xl px-4 py-2.5 mt-1 font-normal bg-white" /></label>
+                  </div>
+                  <label className="block font-bold text-sm mt-3">Gradient classes<input value={productForm.gradient} onChange={e => setProductForm({ ...productForm, gradient: e.target.value })} className="w-full border rounded-2xl px-4 py-3 mt-1 font-normal" /></label>
+                  <div className="flex flex-wrap gap-5 mt-4 font-bold">
+                    <label className="flex items-center gap-2"><input type="checkbox" checked={productForm.published} onChange={e => setProductForm({ ...productForm, published: e.target.checked })} className="w-5 h-5 accent-violet-700" /> Published</label>
+                    <label className="flex items-center gap-2"><input type="checkbox" checked={productForm.featured} onChange={e => setProductForm({ ...productForm, featured: e.target.checked })} className="w-5 h-5 accent-violet-700" /> Featured</label>
+                  </div>
+                  <button disabled={adminBusy === 'product-save'} className="w-full sm:w-auto mt-5 bg-gradient-to-r from-violet-800 to-fuchsia-600 text-white px-8 py-3.5 rounded-full font-black disabled:opacity-40">{adminBusy === 'product-save' ? 'Saving…' : editingProductId ? 'Save Product' : 'Add Product'}</button>
+                </form>
+
+                <input value={productSearch} onChange={e => setProductSearch(e.target.value)} placeholder="🔍 Search products by title, board, semester, type or file…" className="w-full border border-violet-100 rounded-full px-5 py-3 bg-white shadow-sm mt-5" />
+                <p className="text-sm font-semibold text-slate-500 mt-3">Showing {filteredAdminProducts.length} of {adminProducts.length} product(s) · {productsWithoutFile.length} published without file</p>
+                <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4 mt-3">
+                  {filteredAdminProducts.map(product => (
+                    <div key={product.id} className="bg-white rounded-3xl p-4 shadow-soft min-w-0 overflow-hidden">
+                      <Cover item={product} />
+                      <div className="flex flex-wrap gap-2 mt-3">
+                        <span className={`px-2.5 py-1 rounded-full text-[11px] font-black ${product.published ? 'bg-emerald-100' : 'bg-slate-200'}`}>{product.published ? 'PUBLISHED' : 'UNPUBLISHED'}</span>
+                        {product.featured && <span className="px-2.5 py-1 rounded-full text-[11px] font-black bg-amber-100">⭐ FEATURED</span>}
+                        <span className={`px-2.5 py-1 rounded-full text-[11px] font-black ${product.file_path ? 'bg-violet-100' : 'bg-pink-100'}`}>{product.file_path ? '🔒 FILE READY' : '⚠️ NO FILE'}</span>
+                      </div>
+                      <div className="text-sm text-slate-600 mt-2 break-words [overflow-wrap:anywhere]">{product.board} · {product.department} · Sem {product.semester} · {product.type}<br /><b className="text-violet-950 text-lg">{inr(product.price)}</b>{product.original_price ? <s className="ml-2">{inr(product.original_price)}</s> : null} · ⭐ {product.rating || 4.9} · {product.sales || 0} sales<br />ID: <code>{product.id}</code>{product.file_path && <><br />File: <code className="break-all">{product.file_path}</code></>}</div>
+                      <div className="grid grid-cols-2 gap-2 mt-3">
+                        <button onClick={() => editProduct(product)} className="py-2.5 rounded-full bg-violet-700 text-white font-extrabold text-sm">✏️ Edit</button>
+                        <button disabled={adminBusy === `product-${product.id}`} onClick={() => quickProduct(product, { published: !product.published }, product.published ? 'unpublished' : 'published')} className="py-2.5 rounded-full bg-violet-100 font-extrabold text-sm disabled:opacity-40">{product.published ? 'Unpublish' : 'Publish'}</button>
+                        <button disabled={adminBusy === `product-${product.id}`} onClick={() => quickProduct(product, { featured: !product.featured }, product.featured ? 'removed from featured' : 'featured')} className="py-2.5 rounded-full bg-amber-100 font-extrabold text-sm disabled:opacity-40">{product.featured ? 'Unfeature' : '⭐ Feature'}</button>
+                        <button disabled={adminBusy === `product-${product.id}`} onClick={() => deleteProduct(product)} className="py-2.5 rounded-full bg-pink-100 text-pink-700 font-extrabold text-sm disabled:opacity-40">🗑️ Delete</button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                {!filteredAdminProducts.length && <p className="bg-white rounded-3xl p-6 shadow-soft text-slate-500 mt-3">No products match your search.</p>}
+              </>)}
+
+              {adminTab === 'bundles' && (<>
+                <form onSubmit={saveBundle} className="bg-white rounded-[2rem] p-5 shadow-soft mt-4">
+                  <div className="flex flex-wrap items-center gap-3"><h3 className="text-2xl font-black">{editingBundleId ? '✏️ Edit Bundle' : '➕ Add Bundle'}</h3>{editingBundleId && <button type="button" onClick={resetBundleForm} className="ml-auto px-4 py-2 rounded-full bg-violet-100 font-bold">Cancel edit</button>}</div>
+                  <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3 mt-4">
+                    <label className="font-bold text-sm">Title *<input required value={bundleForm.title} onChange={e => setBundleForm({ ...bundleForm, title: e.target.value })} className="w-full border rounded-2xl px-4 py-3 mt-1 font-normal" placeholder="Sem 3 Complete Bundle" /></label>
+                    <label className="font-bold text-sm">Bundle ID {editingBundleId ? '(locked)' : '(blank = auto)'}<input disabled={Boolean(editingBundleId)} value={bundleForm.id} onChange={e => setBundleForm({ ...bundleForm, id: e.target.value })} className="w-full border rounded-2xl px-4 py-3 mt-1 font-normal disabled:bg-violet-50" placeholder="b3" /></label>
+                    <label className="font-bold text-sm">Semester<input type="number" min="1" max="8" value={bundleForm.semester} onChange={e => setBundleForm({ ...bundleForm, semester: e.target.value })} className="w-full border rounded-2xl px-4 py-3 mt-1 font-normal" /></label>
+                    <label className="font-bold text-sm">Price ₹ *<input required type="number" min="0" step="1" value={bundleForm.price} onChange={e => setBundleForm({ ...bundleForm, price: e.target.value })} className="w-full border rounded-2xl px-4 py-3 mt-1 font-normal" /></label>
+                    <label className="font-bold text-sm">Original price ₹<input type="number" min="0" step="1" value={bundleForm.original_price} onChange={e => setBundleForm({ ...bundleForm, original_price: e.target.value })} className="w-full border rounded-2xl px-4 py-3 mt-1 font-normal" /></label>
+                    <label className="font-bold text-sm">Emoji<input value={bundleForm.emoji} onChange={e => setBundleForm({ ...bundleForm, emoji: e.target.value })} className="w-full border rounded-2xl px-4 py-3 mt-1 font-normal" /></label>
+                  </div>
+                  <label className="block font-bold text-sm mt-3">Gradient classes<input value={bundleForm.gradient} onChange={e => setBundleForm({ ...bundleForm, gradient: e.target.value })} className="w-full border rounded-2xl px-4 py-3 mt-1 font-normal" /></label>
+                  <div className="mt-4">
+                    <b>Included products ({bundleForm.product_ids.length})</b>
+                    <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2 mt-2 max-h-72 overflow-y-auto pr-1">
+                      {adminProducts.map(product => (
+                        <label key={product.id} className="flex items-start gap-2 bg-violet-50 rounded-2xl p-3 font-semibold text-sm min-w-0">
+                          <input type="checkbox" className="w-5 h-5 accent-violet-700 shrink-0" checked={bundleForm.product_ids.includes(product.id)}
+                            onChange={e => setBundleForm({ ...bundleForm, product_ids: e.target.checked ? [...bundleForm.product_ids, product.id] : bundleForm.product_ids.filter(id => id !== product.id) })} />
+                          <span className="min-w-0 break-words [overflow-wrap:anywhere]">{product.title}<span className="block text-xs text-slate-500">{inr(product.price)} · Sem {product.semester}{product.published ? '' : ' · unpublished'}</span></span>
+                        </label>
+                      ))}
+                    </div>
+                    {!adminProducts.length && <p className="text-sm text-slate-500 mt-2">Add products first, then include them in a bundle.</p>}
+                  </div>
+                  <label className="flex items-center gap-2 mt-4 font-bold"><input type="checkbox" checked={bundleForm.published} onChange={e => setBundleForm({ ...bundleForm, published: e.target.checked })} className="w-5 h-5 accent-violet-700" /> Published</label>
+                  <button disabled={adminBusy === 'bundle-save'} className="w-full sm:w-auto mt-5 bg-gradient-to-r from-violet-800 to-fuchsia-600 text-white px-8 py-3.5 rounded-full font-black disabled:opacity-40">{adminBusy === 'bundle-save' ? 'Saving…' : editingBundleId ? 'Save Bundle' : 'Add Bundle'}</button>
+                </form>
+                <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4 mt-5">
+                  {adminBundles.map(bundle => {
+                    const included = adminBundleProducts.filter(x => x.bundle_id === bundle.id);
+                    return (
+                      <div key={bundle.id} className="bg-white rounded-3xl p-4 shadow-soft min-w-0 overflow-hidden">
+                        <Cover item={bundle} />
+                        <div className="flex flex-wrap gap-2 mt-3"><span className={`px-2.5 py-1 rounded-full text-[11px] font-black ${bundle.published ? 'bg-emerald-100' : 'bg-slate-200'}`}>{bundle.published ? 'PUBLISHED' : 'UNPUBLISHED'}</span><span className="px-2.5 py-1 rounded-full text-[11px] font-black bg-violet-100">{included.length} PRODUCT(S)</span></div>
+                        <div className="text-sm text-slate-600 mt-2 break-words [overflow-wrap:anywhere]"><b className="text-violet-950 text-lg">{inr(bundle.price)}</b>{bundle.original_price ? <s className="ml-2">{inr(bundle.original_price)}</s> : null} · Sem {bundle.semester}<br />{included.map(x => adminItemTitle(x.product_id)).join(', ') || '⚠️ No products included'}</div>
+                        <div className="grid grid-cols-2 gap-2 mt-3">
+                          <button onClick={() => editBundle(bundle)} className="py-2.5 rounded-full bg-violet-700 text-white font-extrabold text-sm">✏️ Edit</button>
+                          <button disabled={adminBusy === `bundle-${bundle.id}`} onClick={() => deleteBundle(bundle)} className="py-2.5 rounded-full bg-pink-100 text-pink-700 font-extrabold text-sm disabled:opacity-40">🗑️ Delete</button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+                {!adminBundles.length && <p className="bg-white rounded-3xl p-6 shadow-soft text-slate-500 mt-4">No bundles yet.</p>}
+              </>)}
+
+              {adminTab === 'coupons' && (<>
+                <form onSubmit={saveCoupon} className="bg-white rounded-[2rem] p-5 shadow-soft mt-4">
+                  <div className="flex flex-wrap items-center gap-3"><h3 className="text-2xl font-black">{editingCouponCode ? '✏️ Edit Coupon' : '➕ Add Coupon'}</h3>{editingCouponCode && <button type="button" onClick={resetCouponForm} className="ml-auto px-4 py-2 rounded-full bg-violet-100 font-bold">Cancel edit</button>}</div>
+                  <p className="text-sm text-slate-600 mt-1">Active coupons apply at checkout and are re-checked server-side in the payment RPC after migration 0007.</p>
+                  <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 mt-4">
+                    <label className="font-bold text-sm">Code *<input required value={couponForm.code} onChange={e => setCouponForm({ ...couponForm, code: e.target.value.toUpperCase() })} className="w-full border rounded-2xl px-4 py-3 mt-1 font-normal uppercase" placeholder="STUDY20" /></label>
+                    <label className="font-bold text-sm">Percent off *<input required type="number" min="1" max="90" value={couponForm.percent_off} onChange={e => setCouponForm({ ...couponForm, percent_off: e.target.value })} className="w-full border rounded-2xl px-4 py-3 mt-1 font-normal" /></label>
+                    <label className="font-bold text-sm">Applies to<select value={couponForm.applies_to} onChange={e => setCouponForm({ ...couponForm, applies_to: e.target.value })} className="w-full border rounded-2xl px-4 py-3 mt-1 font-normal"><option value="bundles">Bundles only</option><option value="all">Everything</option></select></label>
+                    <label className="flex items-center gap-2 font-bold pt-7"><input type="checkbox" checked={couponForm.active} onChange={e => setCouponForm({ ...couponForm, active: e.target.checked })} className="w-5 h-5 accent-violet-700" /> Active</label>
+                  </div>
+                  <button disabled={adminBusy === 'coupon-save'} className="w-full sm:w-auto mt-5 bg-gradient-to-r from-violet-800 to-fuchsia-600 text-white px-8 py-3.5 rounded-full font-black disabled:opacity-40">{adminBusy === 'coupon-save' ? 'Saving…' : editingCouponCode ? 'Save Coupon' : 'Add Coupon'}</button>
+                </form>
+                <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4 mt-5">
+                  {adminCoupons.map(couponRow => (
+                    <div key={couponRow.code} className="bg-white rounded-3xl p-5 shadow-soft min-w-0 overflow-hidden">
+                      <div className="flex flex-wrap items-center gap-2"><b className="text-2xl tracking-wide break-all">{couponRow.code}</b><span className={`ml-auto px-2.5 py-1 rounded-full text-[11px] font-black ${couponRow.active ? 'bg-emerald-100' : 'bg-slate-200'}`}>{couponRow.active ? 'ACTIVE' : 'INACTIVE'}</span></div>
+                      <p className="text-slate-600 mt-2"><b>{couponRow.percent_off}% off</b> · {couponRow.applies_to === 'all' ? 'everything' : 'bundles only'}</p>
+                      <div className="grid grid-cols-3 gap-2 mt-4">
+                        <button onClick={() => editCoupon(couponRow)} className="py-2.5 rounded-full bg-violet-700 text-white font-extrabold text-sm">✏️ Edit</button>
+                        <button disabled={adminBusy === `coupon-${couponRow.code}`} onClick={() => toggleCoupon(couponRow)} className="py-2.5 rounded-full bg-violet-100 font-extrabold text-sm disabled:opacity-40">{couponRow.active ? 'Disable' : 'Enable'}</button>
+                        <button disabled={adminBusy === `coupon-${couponRow.code}`} onClick={() => deleteCoupon(couponRow)} className="py-2.5 rounded-full bg-pink-100 text-pink-700 font-extrabold text-sm disabled:opacity-40">🗑️ Delete</button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                {!adminCoupons.length && <p className="bg-white rounded-3xl p-6 shadow-soft text-slate-500 mt-4">No coupons yet.</p>}
+              </>)}
+
+              {adminTab === 'students' && (<>
+                <div className="flex flex-wrap items-center gap-3 mt-4"><h3 className="text-2xl font-black">🎓 Students</h3><span className="px-3 py-1 rounded-full bg-violet-100 font-bold text-sm">{adminStudents.filter(x => x.role !== 'admin').length} student(s)</span></div>
+                <input value={studentSearch} onChange={e => setStudentSearch(e.target.value)} placeholder="🔍 Search name, email, phone, course or university…" className="w-full border border-violet-100 rounded-full px-5 py-3 bg-white shadow-sm mt-4" />
+                <p className="text-sm font-semibold text-slate-500 mt-3">Showing {filteredAdminStudents.length} of {adminStudents.length} account(s). Suspension blocks new manual-payment submissions after migration 0007.</p>
+                <div className="space-y-3 mt-3">
+                  {filteredAdminStudents.map(student => {
+                    const stats = studentOrderStats[student.id] || { orders: 0, spent: 0 };
+                    const isOwner = student.role === 'admin' || student.email?.toLowerCase() === ADMIN_EMAIL;
+                    return (
+                      <div key={student.id} className="bg-white rounded-3xl p-5 shadow-soft min-w-0 overflow-hidden">
+                        <div className="flex flex-wrap items-start gap-3">
+                          <div className="w-12 h-12 rounded-full bg-gradient-to-br from-violet-500 to-indigo-700 text-white flex items-center justify-center font-black shrink-0">{initialsOf(student.full_name, student.email)}</div>
+                          <div className="flex-1 min-w-0">
+                            <div className="flex flex-wrap items-center gap-2"><b className="text-lg break-words [overflow-wrap:anywhere]">{student.full_name || student.email}</b><span className={`px-2.5 py-1 rounded-full text-[11px] font-black ${isOwner ? 'bg-amber-100' : student.suspended ? 'bg-pink-100 text-pink-700' : 'bg-emerald-100'}`}>{isOwner ? '👑 ADMIN' : student.suspended ? '⛔ SUSPENDED' : '✅ ACTIVE'}</span></div>
+                            <div className="text-sm text-slate-600 mt-1 break-words [overflow-wrap:anywhere]">
+                              {student.email}{student.phone ? ` · ${student.phone}` : ''}<br />
+                              {[student.course, student.university].filter(Boolean).join(' · ') || 'Course/university not added'} · Joined {fmtDate(student.created_at)}<br />
+                              <b>{stats.orders}</b> order(s) · <b>{inr(Math.round(stats.spent))}</b> spent (paid)
+                            </div>
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap gap-2 mt-3">
+                          <a className="px-4 py-2 rounded-full bg-violet-100 font-bold text-sm" href={`mailto:${student.email}`}>✉️ Email</a>
+                          {student.phone && <a className="px-4 py-2 rounded-full bg-emerald-100 text-emerald-800 font-bold text-sm" href={`https://wa.me/${String(student.phone).replace(/\D/g, '')}`} target="_blank" rel="noreferrer">💬 WhatsApp</a>}
+                          {!isOwner && (
+                            <button disabled={adminBusy === `student-${student.id}`} onClick={() => setStudentSuspended(student, !student.suspended)}
+                              className={`px-4 py-2 rounded-full font-extrabold text-sm disabled:opacity-40 ${student.suspended ? 'bg-emerald-600 text-white' : 'bg-pink-600 text-white'}`}>
+                              {student.suspended ? '✅ Unsuspend' : '⛔ Suspend'}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                  {!filteredAdminStudents.length && <p className="bg-white rounded-3xl p-6 shadow-soft text-slate-500">No students match your search.</p>}
+                </div>
+              </>)}
+
+              {adminTab === 'resources' && (<>
+                <div className="flex flex-wrap items-center gap-3 mt-4">
+                  <h3 className="text-2xl font-black">📚 Free Resources &amp; Drive Sync</h3>
+                  <button disabled={adminBusy === 'drive-sync'} onClick={runDriveSync} className="ml-auto px-5 py-2.5 rounded-full bg-gradient-to-r from-violet-800 to-fuchsia-600 text-white font-extrabold disabled:opacity-40">{adminBusy === 'drive-sync' ? 'Syncing…' : '🔄 Run Drive Sync'}</button>
+                </div>
+                <p className="text-sm text-slate-600 mt-1">Sync imports/updates metadata from your four Drive folders without duplicates. Folders must stay shared as “Anyone with the link can view”.</p>
+                <div className="grid sm:grid-cols-3 gap-4 mt-4">
+                  {resourceSections.map(sec => (
+                    <button key={sec.key} onClick={() => goLibrary(sec.key)} className="text-left bg-white rounded-3xl p-5 shadow-soft min-w-0">
+                      <div className="text-4xl">{sec.emoji}</div>
+                      <div className="text-3xl font-black mt-2">{(adminResourceCounts[sec.key] || 0).toLocaleString('en-IN')}</div>
+                      <div className="font-extrabold">{sec.title}</div>
+                      <div className="text-sm text-slate-500 mt-1">{sec.blurb}</div>
+                      <div className="text-violet-700 font-extrabold text-sm mt-3">Open section →</div>
+                    </button>
+                  ))}
+                </div>
+                <div className="bg-white rounded-3xl p-5 shadow-soft mt-4">
+                  <h4 className="text-xl font-black">Last sync runs</h4>
+                  <div className="space-y-3 mt-3">
+                    {adminSyncRuns.map(run => (
+                      <div key={run.id} className="border border-violet-50 rounded-2xl p-3 min-w-0">
+                        <div className="flex flex-wrap gap-2 items-center"><b>{run.source}</b><span className={`px-2.5 py-1 rounded-full text-[11px] font-black ${run.error ? 'bg-pink-100 text-pink-700' : 'bg-emerald-100'}`}>{run.error ? 'ERROR' : 'OK'}</span><span className="ml-auto text-xs text-slate-500">{fmtDateTime(run.started_at)}</span></div>
+                        <div className="text-sm text-slate-600 mt-1 break-words [overflow-wrap:anywhere]">Found {run.found ?? 0} · Added/imported {run.added ?? 0} · Updated {run.updated ?? 0} · Skipped {run.skipped ?? 0}{run.finished_at ? ` · Finished ${fmtDateTime(run.finished_at)}` : ''}{run.error ? <><br /><span className="text-pink-700 font-semibold">{run.error}</span></> : null}</div>
+                      </div>
+                    ))}
+                    {!adminSyncRuns.length && <p className="text-slate-500">No sync runs recorded yet. Run Drive Sync to import resources.</p>}
+                  </div>
+                </div>
+              </>)}
+
+              {adminTab === 'messages' && (<>
+                <div className="flex flex-wrap items-center gap-3 mt-4"><h3 className="text-2xl font-black">✉️ Messages</h3><span className="px-3 py-1 rounded-full bg-amber-100 font-bold text-sm">{adminOverview.unread} unread</span></div>
+                <input value={messageSearch} onChange={e => setMessageSearch(e.target.value)} placeholder="🔍 Search name, email or message…" className="w-full border border-violet-100 rounded-full px-5 py-3 bg-white shadow-sm mt-4" />
+                <p className="text-sm font-semibold text-slate-500 mt-3">Showing {filteredAdminMessages.length} of {adminMessages.length} message(s)</p>
+                <div className="space-y-3 mt-3">
+                  {filteredAdminMessages.map(message => (
+                    <div key={message.id} className={`bg-white rounded-3xl p-5 shadow-soft min-w-0 overflow-hidden ${message.is_read ? '' : 'ring-2 ring-violet-200'}`}>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <b className="break-words [overflow-wrap:anywhere]">{message.name || 'Student'}</b>
+                        {!message.is_read && <span className="px-2.5 py-1 rounded-full text-[11px] font-black bg-violet-700 text-white">UNREAD</span>}
+                        {message.replied_at && <span className="px-2.5 py-1 rounded-full text-[11px] font-black bg-emerald-100">REPLIED {fmtDate(message.replied_at)}</span>}
+                        <span className="ml-auto text-xs text-slate-500">{fmtDateTime(message.created_at)}</span>
+                      </div>
+                      {message.email && <div className="text-sm text-slate-500 mt-1 break-all">{message.email}</div>}
+                      <p className="mt-3 whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-slate-700">{message.body}</p>
+                      <div className="flex flex-wrap gap-2 mt-4">
+                        {message.email && <a className="px-4 py-2 rounded-full bg-violet-700 text-white font-extrabold text-sm" href={`mailto:${message.email}?subject=${encodeURIComponent('Re: StudyHub support')}&body=${encodeURIComponent(`Hi ${message.name || 'Student'},\n\nThank you for contacting StudyHub.\n\n`)}`}>✉️ Reply by Email</a>}
+                        <a className="px-4 py-2 rounded-full bg-sky-500 text-white font-extrabold text-sm" href={TELEGRAM} target="_blank" rel="noreferrer">✈️ Telegram</a>
+                        {!message.is_read && <button disabled={adminBusy === `message-${message.id}`} onClick={() => updateMessage(message, { is_read: true }, 'marked read')} className="px-4 py-2 rounded-full bg-violet-100 font-extrabold text-sm disabled:opacity-40">Mark Read</button>}
+                        {!message.replied_at && <button disabled={adminBusy === `message-${message.id}`} onClick={() => updateMessage(message, { is_read: true, replied_at: new Date().toISOString() }, 'marked replied')} className="px-4 py-2 rounded-full bg-emerald-100 text-emerald-800 font-extrabold text-sm disabled:opacity-40">Mark Replied</button>}
+                        <button disabled={adminBusy === `message-${message.id}`} onClick={() => deleteMessage(message)} className="px-4 py-2 rounded-full bg-pink-100 text-pink-700 font-extrabold text-sm disabled:opacity-40">🗑️ Delete</button>
+                      </div>
+                    </div>
+                  ))}
+                  {!filteredAdminMessages.length && <p className="bg-white rounded-3xl p-6 shadow-soft text-slate-500">No messages match. Student contact messages will appear here.</p>}
+                </div>
+              </>)}
+            </>)}
           </section>
         )}
       </main>
