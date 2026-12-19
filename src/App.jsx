@@ -95,10 +95,23 @@ export default function App() {
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileNeedsMigration, setProfileNeedsMigration] = useState(false);
   const [accountLoading, setAccountLoading] = useState(false);
+  const [darkMode, setDarkMode] = useState(() => localStorage.getItem('sh_dark') === '1');
+  const [notifications, setNotifications] = useState(() => localStorage.getItem('sh_notifications') !== '0');
+  const [resourceDetail, setResourceDetail] = useState(null);
+  const [notesMode, setNotesMode] = useState('subject');
+  const [microBranch, setMicroBranch] = useState('All');
+  const [savedResources, setSavedResources] = useState(() => JSON.parse(localStorage.getItem('sh_saved_resources') || '[]'));
+  const [downloadQuery, setDownloadQuery] = useState('');
 
   const isAdmin = user?.email?.toLowerCase() === ADMIN_EMAIL;
 
   useEffect(() => { localStorage.setItem('sh_cart', JSON.stringify(cart)); }, [cart]);
+  useEffect(() => { localStorage.setItem('sh_dark', darkMode ? '1' : '0'); document.documentElement.dataset.theme = darkMode ? 'dark' : 'light'; }, [darkMode]);
+  useEffect(() => { localStorage.setItem('sh_notifications', notifications ? '1' : '0'); }, [notifications]);
+  useEffect(() => { localStorage.setItem('sh_saved_resources', JSON.stringify(savedResources)); }, [savedResources]);
+  const toggleSavedResource = (r) => setSavedResources(prev => prev.some(x => x.id === r.id) ? prev.filter(x => x.id !== r.id) : [r, ...prev]);
+  const goLibrary = (sec) => { setSection(sec); setPage('library'); window.scrollTo({top:0}); };
+  const displayName = profile?.full_name?.split(' ')[0] || user?.email?.split('@')[0] || 'Student';
 
   useEffect(() => {
     if (!supabase) return;
@@ -274,7 +287,7 @@ export default function App() {
     if (error) { setMsg(friendlyError(error, 'Could not load payments.', true) + ' (Did you run migration 0003?)'); return; }
     setAdminPayments(data || []);
   }
-  useEffect(() => { if (page === 'account') loadAccountData(); }, [page, user]);
+  useEffect(() => { if (page === 'account' || page === 'downloads') loadAccountData(); }, [page, user]);
   useEffect(() => { if (user) loadProfile(); else { setProfile(null); setMyOrders([]); setMyPurchases([]); } }, [user?.id]);
   useEffect(() => { if (page === 'admin') loadAdminPayments(); }, [page, user]);
 
@@ -306,6 +319,12 @@ export default function App() {
     if (!supabase) { setMsg(isAdmin ? 'Demo mode: add Supabase keys in .env to enable login.' : `Login is temporarily unavailable. ${SUPPORT}`); return; }
     const { error } = await supabase.auth.signInWithPassword(auth);
     setMsg(error ? friendlyError(error, 'Could not log in.', isAdmin) : 'Welcome back!');
+  }
+  async function forgotPassword() {
+    if (!auth.email) { setMsg('Enter your email first, then tap Forgot Password.'); return; }
+    if (!supabase) { setMsg(`Password help is temporarily unavailable. ${SUPPORT}`); return; }
+    const { error } = await supabase.auth.resetPasswordForEmail(auth.email, { redirectTo: window.location.origin });
+    setMsg(error ? friendlyError(error, 'Could not send password reset email.', isAdmin) : 'Password reset email sent — please check your inbox.');
   }
   async function signUp() {
     if (!supabase) { setMsg(isAdmin ? 'Demo mode: add Supabase keys in .env to enable sign-up.' : `Sign-up is temporarily unavailable. ${SUPPORT}`); return; }
@@ -421,35 +440,59 @@ export default function App() {
     .reduce((sum, o) => sum + Number(o.amount_paise || 0) / 100, 0);
 
   return (
-    <div className="min-h-screen">
-      <div className="bg-gradient-to-r from-pink-500 via-violet-600 to-blue-600 text-white text-center text-sm py-2 px-3">
-        🎉 Bundle &amp; save up to 30% · Extra 20% off bundles with <b>STUDY20</b>
-      </div>
-      <header className="sticky top-0 z-40 bg-white/85 backdrop-blur border-b">
-        <div className="max-w-6xl mx-auto px-4 py-3 flex items-center gap-3">
-          <img src="/icon.svg" alt="StudyHub" className="w-10 h-10 rounded-xl" />
-          <button onClick={() => setPage('home')} className="text-2xl font-extrabold bg-gradient-to-r from-pink-500 via-violet-600 to-blue-600 bg-clip-text text-transparent">StudyHub</button>
-          <nav className="ml-auto hidden md:flex gap-4 font-semibold text-sm">
-            <button onClick={() => setPage('home')}>Home</button>
-            <button onClick={() => setPage('browse')}>Browse</button>
-            <button onClick={() => setPage('library')}>PYQ · Notes · Projects</button>
-            {isAdmin && <button onClick={() => setPage('admin')}>Admin</button>}
+    <div className="min-h-screen app-shell">
+      <header className="sticky top-0 z-40 bg-white/90 backdrop-blur-xl border-b border-violet-100 shadow-[0_8px_30px_rgba(76,29,149,.06)]">
+        <div className="max-w-6xl mx-auto px-4 py-3 flex items-center gap-2 sm:gap-3">
+          <img src="/icon.svg" alt="StudyHub" className="w-10 h-10 rounded-2xl shadow-soft" />
+          <button onClick={() => setPage('home')} className="text-[22px] sm:text-2xl font-black tracking-tight text-violet-950">Study<span className="text-violet-600">Hub</span></button>
+          <nav className="ml-auto hidden lg:flex gap-1 font-bold text-sm text-slate-600">
+            {[['home','Home'],['browse','Premium'],['library','Free Library'],['downloads','My Library'],['account','Profile'],['settings','Settings']].map(([key,label]) => <button key={key} onClick={() => key==='library' ? goLibrary(section) : setPage(key)} className={`px-3 py-2 rounded-full ${page===key?'bg-violet-100 text-violet-700':'hover:bg-violet-50'}`}>{label}</button>)}
+            {isAdmin && <button onClick={() => setPage('admin')} className="px-3 py-2 rounded-full hover:bg-violet-50">Admin</button>}
           </nav>
-          <button onClick={() => setPage('cart')} className="ml-auto md:ml-4 bg-violet-600 text-white px-4 py-2 rounded-full font-bold">🛒 {cart.length}</button>
-          <button onClick={() => setPage(user ? 'account' : 'login')} className="border border-violet-300 px-4 py-2 rounded-full font-bold">{user ? '👤 Profile' : 'Login'}</button>
+          <button aria-label="Notifications" onClick={() => setMsg(notifications ? '🔔 Notifications are on. New uploads and payment updates will appear here.' : '🔕 Notifications are off. Turn them on in Settings & Support.')} className="ml-auto lg:ml-2 w-10 h-10 rounded-full bg-violet-50 text-lg">🔔</button>
+          <button onClick={() => setPage('cart')} className="bg-violet-600 text-white px-3 sm:px-4 py-2 rounded-full font-extrabold shadow-soft">🛒 {cart.length}</button>
+          <button onClick={() => setPage(user ? 'account' : 'login')} className="hidden sm:block border border-violet-200 bg-white px-4 py-2 rounded-full font-extrabold text-violet-800">{user ? '👤 Profile' : 'Login'}</button>
         </div>
       </header>
 
       {msg && <div className="max-w-6xl mx-auto px-4 mt-4"><div className="bg-violet-50 border border-violet-200 rounded-2xl px-4 py-3 font-semibold">{msg}<button className="float-right" onClick={() => setMsg('')}>✕</button></div></div>}
       {isAdmin && !isConfigured && <div className="max-w-6xl mx-auto px-4 mt-3 text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-2xl px-4 py-2">Demo mode — seed catalog shown. Add Supabase keys (see README) for live data, login and payments.</div>}
 
-      <main className="max-w-6xl mx-auto px-4 pb-24">
+      <main className="max-w-6xl mx-auto px-4 pb-28 md:pb-16">
         {page === 'home' && (<>
-          <section className="text-center py-12">
-            <h1 className="text-4xl md:text-6xl font-extrabold">Ace Your Exams with <span className="bg-gradient-to-r from-pink-500 via-violet-600 to-blue-600 bg-clip-text text-transparent">Premium Study Materials</span></h1>
-            <p className="mt-4 text-lg text-slate-600">Notes, IMP Questions &amp; Projects for MSBTE Diploma and DBATU BTech. Curated by toppers, trusted by thousands.</p>
-            <div className="mt-6 flex justify-center gap-6 font-bold"><span>12,480+ students</span><span>5,827 free files</span><span>4.9★ rating</span></div>
-            <button onClick={() => setPage('browse')} className="mt-8 bg-gradient-to-r from-pink-500 to-violet-600 text-white px-8 py-3 rounded-full font-extrabold shadow-soft">Browse Materials →</button>
+          <section className="relative overflow-hidden rounded-[2rem] mt-4 px-5 py-10 sm:p-12 text-center text-white bg-[radial-gradient(circle_at_20%_10%,#a855f7_0,transparent_32%),radial-gradient(circle_at_85%_85%,#6d28d9_0,transparent_35%),linear-gradient(145deg,#1e1b4b,#4c1d95_55%,#7c3aed)] shadow-[0_25px_60px_rgba(76,29,149,.35)]">
+            <div className="absolute -left-10 -bottom-16 w-56 h-56 rounded-full bg-fuchsia-500/20 blur-2xl" /><div className="absolute -right-8 -top-16 w-56 h-56 rounded-full bg-indigo-300/20 blur-2xl" />
+            <div className="relative">
+              <div className="mx-auto w-24 h-24 sm:w-28 sm:h-28 rounded-[2rem] bg-white/10 border border-white/20 backdrop-blur flex items-center justify-center text-6xl sm:text-7xl shadow-2xl">🎓</div>
+              <h1 className="mt-5 text-5xl sm:text-7xl font-black tracking-tight">StudyHub</h1>
+              <p className="mt-2 text-lg sm:text-2xl font-bold text-violet-100">Notes • PYQs • Projects</p>
+              <p className="mt-3 max-w-xl mx-auto text-violet-100/90">Your all-in-one study resource platform for MSBTE &amp; DBATU college students.</p>
+              <button onClick={() => goLibrary('pyq')} className="mt-7 bg-white text-violet-800 px-8 py-3.5 rounded-full font-black shadow-xl">Get Started →</button>
+              <div className="mt-6 flex justify-center gap-2"><span className="w-2.5 h-2.5 rounded-full bg-white"/><span className="w-2.5 h-2.5 rounded-full bg-white/40"/><span className="w-2.5 h-2.5 rounded-full bg-white/40"/></div>
+            </div>
+          </section>
+
+          <section className="mt-7">
+            <div className="flex items-center gap-3">
+              <div className="w-12 h-12 rounded-full bg-gradient-to-br from-violet-500 to-indigo-700 text-white flex items-center justify-center font-black">{initialsOf(profile?.full_name, user?.email || 'Student')}</div>
+              <div><h2 className="text-xl sm:text-2xl font-black">Hi, {displayName}! 👋</h2><p className="text-sm text-slate-500">Keep learning, keep growing!</p></div>
+              <button onClick={() => setPage('settings')} aria-label="Settings" className="ml-auto w-11 h-11 rounded-full bg-white shadow-sm text-xl">⚙️</button>
+            </div>
+            <div className="relative mt-4"><span className="absolute left-5 top-1/2 -translate-y-1/2">🔍</span><input value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>{if(e.key==='Enter') goLibrary(section);}} placeholder="Search for notes, PYQs, projects…" className="w-full bg-white border border-violet-100 rounded-full pl-12 pr-5 py-4 shadow-sm outline-none focus:ring-4 focus:ring-violet-100" /></div>
+            <button onClick={() => setPage('browse')} className="w-full mt-4 text-left rounded-3xl p-5 text-white bg-gradient-to-r from-violet-800 via-violet-600 to-fuchsia-600 shadow-soft flex items-center gap-4">
+              <span className="text-3xl">👑</span><span className="flex-1"><b className="text-lg block">StudyHub Premium</b><span className="text-sm text-violet-100">Premium notes &amp; projects · Extra 20% off bundles with STUDY20</span></span><span className="text-2xl">›</span>
+            </button>
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mt-4">
+              {[['📝','PYQs','Previous year question papers',()=>goLibrary('pyq')],['📚','Notes','Subject & unit-wise study notes',()=>goLibrary('notes')],['💻','Micro Projects','Mini & academic project ideas',()=>goLibrary('micro')],['🔖','My Library','Purchased & saved resources',()=>setPage(user?'downloads':'login')]].map(([icon,title,desc,action])=>(
+                <button key={title} onClick={action} className="text-left bg-white rounded-3xl p-4 sm:p-5 shadow-sm border border-violet-50 hover:-translate-y-0.5 transition"><span className="w-11 h-11 rounded-2xl bg-violet-100 flex items-center justify-center text-2xl">{icon}</span><b className="block mt-3">{title}</b><span className="text-xs sm:text-sm text-slate-500">{desc}</span></button>
+              ))}
+            </div>
+            <div className="flex items-center mt-7 mb-3"><h2 className="text-xl font-black">Recent Uploads</h2><button onClick={()=>goLibrary(section)} className="ml-auto text-violet-700 font-extrabold text-sm">View All →</button></div>
+            <div className="space-y-2">
+              {(resources.length ? resources.slice(0,3) : products.slice(0,3).map(p=>({id:p.id,title:p.title,subject:p.type,board:p.board,semester:p.semester,product:p}))).map(r=>(
+                <div key={r.id} className="bg-white rounded-3xl p-4 shadow-sm flex items-center gap-3"><span className="w-11 h-11 rounded-2xl bg-red-50 flex items-center justify-center font-black text-red-600 text-xs">PDF</span><div className="flex-1 min-w-0"><b className="block truncate">{r.title}</b><span className="text-xs text-slate-500">{[r.subject,r.board,r.semester?`Sem ${r.semester}`:''].filter(Boolean).join(' · ')}</span></div>{r.drive_file_id ? <a aria-label="Download" className="w-10 h-10 rounded-full bg-violet-100 flex items-center justify-center font-black text-violet-700" href={`https://drive.google.com/uc?export=download&id=${r.drive_file_id}`}>↓</a> : <button aria-label="View" onClick={()=>openViewer(r.product)} className="w-10 h-10 rounded-full bg-violet-100 font-black text-violet-700">›</button>}</div>
+              ))}
+            </div>
           </section>
 
           <h2 className="text-2xl font-extrabold mb-4">🔥 Trending Right Now</h2>
@@ -505,8 +548,9 @@ export default function App() {
         </>)}
 
         {page === 'library' && (<>
-          <div className="flex flex-wrap items-center gap-3 pt-8">
-            <h2 className="text-3xl font-extrabold">Free Library</h2>
+          <div className="flex flex-wrap items-center gap-3 pt-6">
+            <button onClick={()=>setPage('home')} aria-label="Back" className="w-10 h-10 rounded-full bg-white shadow-sm font-black">←</button>
+            <h2 className="text-2xl sm:text-3xl font-black">{section==='pyq'?'PYQ Explorer':section==='notes'?'Notes Library':'Micro Projects'}</h2>
             <span className="text-sm font-bold text-emerald-600 bg-emerald-50 px-3 py-1 rounded-full">Free · No login needed</span>
             <button onClick={() => shareResources()} className="ml-auto px-5 py-2.5 rounded-full bg-gradient-to-r from-pink-500 to-violet-600 text-white font-extrabold">🔗 Share</button>
           </div>
@@ -516,7 +560,11 @@ export default function App() {
               <button key={s.key} onClick={() => setSection(s.key)} className={`px-4 sm:px-5 py-2.5 rounded-full font-bold ${section === s.key ? 'bg-violet-600 text-white' : 'bg-white border'}`}>{s.emoji} {s.title} ({(resCounts[s.key] ?? s.count).toLocaleString('en-IN')})</button>
             ))}
           </div>
-          <input value={query} onChange={e => setQuery(e.target.value)} placeholder="🔍 Search subject, paper, year… e.g. DSA, Summer 2024" className="w-full border rounded-full px-5 py-3 bg-white mt-4" />
+          {section==='pyq' && <div className="grid grid-cols-3 gap-1 bg-violet-100 p-1 rounded-full mt-4 max-w-md">{['DBATU','MSBTE','All'].map(b=><button key={b} onClick={()=>setResBoard(b)} className={`py-2.5 rounded-full font-extrabold text-sm ${resBoard===b?'bg-violet-700 text-white shadow':'text-violet-800'}`}>{b}</button>)}</div>}
+          {section==='notes' && <div className="grid grid-cols-2 gap-1 bg-violet-100 p-1 rounded-full mt-4 max-w-md">{[['subject','Subject-wise'],['unit','Unit-wise']].map(([k,label])=><button key={k} onClick={()=>{setNotesMode(k); if(k==='unit') setResSort('sem');}} className={`py-2.5 rounded-full font-extrabold text-sm ${notesMode===k?'bg-violet-700 text-white shadow':'text-violet-800'}`}>{label}</button>)}</div>}
+          {section==='notes' && notesMode==='unit' && <div className="flex gap-2 overflow-x-auto no-scrollbar mt-3 pb-1">{['All Units','Unit 1','Unit 2','Unit 3','Unit 4','Unit 5','Unit 6'].map(u=><button key={u} onClick={()=>setQuery(u==='All Units'?'':u)} className={`shrink-0 px-4 py-2 rounded-full font-bold text-sm ${query===u?'bg-violet-700 text-white':'bg-white border border-violet-100'}`}>{u}</button>)}</div>}
+          {section==='micro' && <div className="flex gap-2 overflow-x-auto no-scrollbar mt-4 pb-1">{['All','CSE','IT','AIML','EXTC'].map(b=><button key={b} onClick={()=>{setMicroBranch(b); setQuery(b==='All'?'':b==='CSE'?'Computer':b==='IT'?'Information Technology':b);}} className={`shrink-0 px-5 py-2.5 rounded-full font-extrabold text-sm ${microBranch===b?'bg-violet-700 text-white':'bg-white border border-violet-100'}`}>{b}</button>)}</div>}
+          <input value={query} onChange={e => setQuery(e.target.value)} placeholder={section==='notes'?'🔍 Search subjects or notes…':section==='micro'?'🔍 Search projects…':'🔍 Search subject, paper, year… e.g. DSA, Summer 2024'} className="w-full border border-violet-100 rounded-full px-5 py-3.5 bg-white mt-4 shadow-sm outline-none focus:ring-4 focus:ring-violet-100" />
           <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2 mt-3">
             {[['Board', resBoard, setResBoard, resOptions.board], ['Semester', resSem, setResSem, resOptions.sem],
               ['Session', resSession, setResSession, resOptions.session], ['Year', resYear, setResYear, resOptions.year]]
@@ -540,15 +588,17 @@ export default function App() {
           </p>
           <div className="mt-3 space-y-2">
             {resources.map(r => (
-              <div key={r.id} className="bg-white rounded-2xl p-4 shadow-sm">
-                <div className="font-bold leading-snug">{r.title}</div>
-                <div className="text-sm text-slate-500 mt-1">
-                  {[r.subject, r.board, r.semester ? `Sem ${r.semester}` : '', r.session, r.academic_year, r.unit, r.department].filter(Boolean).join(' · ')}
-                </div>
-                <div className="flex flex-wrap gap-2 mt-3">
-                  <a className="px-4 py-2 rounded-full bg-violet-100 font-bold text-sm" href={`https://drive.google.com/file/d/${r.drive_file_id}/view`} target="_blank" rel="noreferrer">👀 Preview</a>
-                  <a className="px-4 py-2 rounded-full bg-violet-600 text-white font-bold text-sm" href={`https://drive.google.com/uc?export=download&id=${r.drive_file_id}`}>⬇️ Download</a>
-                  <button onClick={() => shareResources(r.title)} className="px-4 py-2 rounded-full bg-pink-100 font-bold text-sm">🔗 Share</button>
+              <div key={r.id} className="bg-white rounded-3xl p-4 shadow-sm border border-violet-50 flex gap-3">
+                <button onClick={()=>setResourceDetail(r)} className="w-12 h-14 shrink-0 rounded-2xl bg-red-50 text-red-600 font-black text-xs flex items-center justify-center">PDF</button>
+                <div className="flex-1 min-w-0">
+                  <button onClick={()=>setResourceDetail(r)} className="font-extrabold leading-snug text-left">{r.title}</button>
+                  <div className="text-sm text-slate-500 mt-1">{[r.subject, r.board, r.semester ? `Sem ${r.semester}` : '', r.session, r.academic_year, r.unit, r.department, r.size_bytes ? `${(r.size_bytes/1048576).toFixed(1)} MB` : ''].filter(Boolean).join(' · ')}</div>
+                  <div className="flex flex-wrap gap-2 mt-3">
+                    <a className="px-4 py-2 rounded-full bg-violet-100 text-violet-800 font-bold text-sm" href={`https://drive.google.com/file/d/${r.drive_file_id}/view`} target="_blank" rel="noreferrer">👀 Preview</a>
+                    <a className="px-4 py-2 rounded-full bg-violet-700 text-white font-bold text-sm" href={`https://drive.google.com/uc?export=download&id=${r.drive_file_id}`}>⬇️ Download</a>
+                    <button onClick={()=>toggleSavedResource(r)} className="px-4 py-2 rounded-full bg-violet-50 font-bold text-sm">{savedResources.some(x=>x.id===r.id)?'🔖 Saved':'🔖 Save'}</button>
+                    <button onClick={() => shareResources(r.title)} className="px-4 py-2 rounded-full bg-pink-100 font-bold text-sm">🔗 Share</button>
+                  </div>
                 </div>
               </div>
             ))}
@@ -628,12 +678,17 @@ export default function App() {
         )}
 
         {page === 'login' && (
-          <form onSubmit={signIn} className="py-10 max-w-md mx-auto bg-white rounded-3xl p-6 shadow-soft mt-8">
-            <h2 className="text-2xl font-extrabold mb-4">Student Login</h2>
-            <input required type="email" placeholder="Email" value={auth.email} onChange={e => setAuth({ ...auth, email: e.target.value })} className="w-full border rounded-full px-4 py-3 mb-3" />
-            <input required type="password" placeholder="Password" value={auth.password} onChange={e => setAuth({ ...auth, password: e.target.value })} className="w-full border rounded-full px-4 py-3 mb-4" />
-            <button className="w-full bg-violet-600 text-white py-3 rounded-full font-extrabold">Login</button>
-            <button type="button" onClick={signUp} className="w-full mt-2 border border-violet-300 py-3 rounded-full font-bold">Create Account</button>
+          <form onSubmit={signIn} className="max-w-md mx-auto bg-white rounded-[2rem] p-6 sm:p-8 shadow-soft mt-6 relative overflow-hidden">
+            <div className="absolute -top-16 -right-16 w-44 h-44 bg-violet-200/60 rounded-full blur-2xl" />
+            <div className="relative text-center"><div className="text-6xl">🎓</div><div className="text-3xl font-black mt-1">Study<span className="text-violet-600">Hub</span></div>
+            <h2 className="text-2xl font-black mt-5">Welcome Back 👋</h2><p className="text-slate-500 text-sm mt-1">Login to continue your learning</p></div>
+            <label className="block font-bold text-sm mt-6 mb-1">Email Address</label>
+            <input required type="email" placeholder="✉️  you@example.com" autoComplete="email" value={auth.email} onChange={e => setAuth({ ...auth, email: e.target.value })} className="w-full border border-violet-100 rounded-2xl px-4 py-3.5 bg-violet-50/50 outline-none focus:ring-4 focus:ring-violet-100" />
+            <label className="block font-bold text-sm mt-4 mb-1">Password</label>
+            <input required type="password" placeholder="🔒  Your password" autoComplete="current-password" value={auth.password} onChange={e => setAuth({ ...auth, password: e.target.value })} className="w-full border border-violet-100 rounded-2xl px-4 py-3.5 bg-violet-50/50 outline-none focus:ring-4 focus:ring-violet-100" />
+            <button type="button" onClick={forgotPassword} className="block ml-auto mt-2 text-sm font-bold text-violet-700">Forgot Password?</button>
+            <button className="w-full mt-4 bg-gradient-to-r from-violet-800 to-violet-600 text-white py-3.5 rounded-full font-black shadow-soft">Login →</button>
+            <p className="text-center text-sm text-slate-500 mt-5">New to StudyHub? <button type="button" onClick={signUp} className="font-black text-violet-700">Sign Up</button></p>
           </form>
         )}
 
@@ -651,7 +706,7 @@ export default function App() {
             <h2 className="text-3xl font-extrabold">My Profile</h2>
 
             {/* Profile header */}
-            <div className="mt-4 rounded-3xl p-5 sm:p-6 text-white bg-gradient-to-r from-pink-500 via-violet-600 to-blue-600 shadow-soft">
+            <div className="mt-4 rounded-3xl p-5 sm:p-6 text-white bg-[linear-gradient(145deg,#2e1065,#6d28d9_60%,#9333ea)] shadow-soft">
               <div className="flex flex-wrap items-center gap-4">
                 <div className="w-16 h-16 sm:w-20 sm:h-20 shrink-0 rounded-full bg-white/25 border-2 border-white/60 flex items-center justify-center text-2xl sm:text-3xl font-extrabold">
                   {initialsOf(profile?.full_name, user.email)}
@@ -768,12 +823,50 @@ export default function App() {
               </div>
             )}
 
-            <div className="flex flex-wrap gap-2 mt-5">
-              <button onClick={loadAccountData} className="px-5 py-2.5 rounded-full bg-violet-100 font-bold">↻ Refresh</button>
+            <div className="grid sm:grid-cols-3 gap-2 mt-5">
+              <button onClick={()=>setPage('downloads')} className="px-5 py-3 rounded-2xl bg-white shadow-sm font-extrabold text-left">⬇️ My Downloads <span className="float-right">›</span></button>
+              <button onClick={()=>setPage('settings')} className="px-5 py-3 rounded-2xl bg-white shadow-sm font-extrabold text-left">⚙️ Settings &amp; Support <span className="float-right">›</span></button>
+              <button onClick={loadAccountData} className="px-5 py-3 rounded-2xl bg-violet-100 font-extrabold">↻ Refresh</button>
+            </div>
+            <div className="flex flex-wrap gap-2 mt-3">
               <button onClick={async () => { await supabase?.auth.signOut(); setUser(null); setProfile(null); setPage('home'); setMsg('Logged out. See you soon!'); }} className="px-5 py-2.5 rounded-full bg-pink-100 text-pink-700 font-extrabold">Logout</button>
             </div>
           </section>
         ))}
+
+        {page === 'downloads' && (
+          <section className="py-6 max-w-3xl mx-auto">
+            <div className="flex items-center gap-3"><button onClick={()=>setPage('home')} className="w-10 h-10 rounded-full bg-white shadow-sm font-black">←</button><h2 className="text-2xl sm:text-3xl font-black">My Downloads</h2></div>
+            <div className="grid grid-cols-2 gap-1 bg-violet-100 p-1 rounded-full mt-5"><span className="py-2.5 rounded-full bg-violet-700 text-white text-center font-extrabold text-sm">Downloaded / Purchased</span><span className="py-2.5 rounded-full text-center font-extrabold text-sm text-violet-800">Saved / Bookmarks ({savedResources.length})</span></div>
+            <input value={downloadQuery} onChange={e=>setDownloadQuery(e.target.value)} placeholder="🔍 Search in downloads…" className="w-full border border-violet-100 rounded-full px-5 py-3.5 bg-white mt-4 shadow-sm" />
+            {!user ? <div className="bg-white rounded-3xl p-6 mt-4 text-center shadow-sm"><p className="font-bold">Log in to see purchased notes &amp; projects.</p><button onClick={()=>setPage('login')} className="mt-4 bg-violet-700 text-white px-7 py-3 rounded-full font-black">Login</button></div> : <>
+              <h3 className="font-black mt-6 mb-2">Purchased Notes &amp; Projects</h3>
+              {myPurchases.filter(pr=>{const item=products.find(x=>x.id===pr.product_id); return (item?.title||pr.product_id).toLowerCase().includes(downloadQuery.toLowerCase());}).map(pr=>{const item=products.find(x=>x.id===pr.product_id); return <div key={pr.product_id} className="bg-white rounded-3xl p-4 mb-2 shadow-sm flex items-center gap-3"><span className="w-11 h-14 rounded-2xl bg-red-50 text-red-600 font-black text-xs flex items-center justify-center">PDF</span><div className="flex-1 min-w-0"><b className="block truncate">{item?.title||pr.product_id}</b><span className="text-xs text-slate-500">Purchased {fmtDate(pr.created_at)} · View-only</span></div><button onClick={()=>item&&openViewer(item)} className="px-4 py-2 rounded-full bg-violet-700 text-white font-bold text-sm">View</button></div>;})}
+              {!myPurchases.length && <p className="bg-white rounded-3xl p-5 shadow-sm text-slate-500">No purchases yet. Approved payments will appear here.</p>}
+            </>}
+            <h3 className="font-black mt-7 mb-2">Saved Free Resources</h3>
+            {savedResources.filter(r=>r.title.toLowerCase().includes(downloadQuery.toLowerCase())).map(r=><div key={r.id} className="bg-white rounded-3xl p-4 mb-2 shadow-sm flex items-center gap-3"><span className="w-11 h-14 rounded-2xl bg-red-50 text-red-600 font-black text-xs flex items-center justify-center">PDF</span><div className="flex-1 min-w-0"><b className="block truncate">{r.title}</b><span className="text-xs text-slate-500">{[r.subject,r.board,r.academic_year].filter(Boolean).join(' · ')}</span></div><a className="px-4 py-2 rounded-full bg-violet-100 font-bold text-sm" href={`https://drive.google.com/file/d/${r.drive_file_id}/view`} target="_blank" rel="noreferrer">Preview</a><a aria-label="Download" className="w-10 h-10 rounded-full bg-violet-700 text-white flex items-center justify-center font-black" href={`https://drive.google.com/uc?export=download&id=${r.drive_file_id}`}>↓</a><button aria-label="Remove saved" onClick={()=>toggleSavedResource(r)} className="font-black text-slate-400">•••</button></div>)}
+            {!savedResources.length && <p className="bg-white rounded-3xl p-5 shadow-sm text-slate-500">Tap 🔖 Save on any free PYQ, note or project and it will appear here.</p>}
+          </section>
+        )}
+
+        {page === 'settings' && (
+          <section className="py-6 max-w-2xl mx-auto">
+            <div className="flex items-center gap-3"><button onClick={()=>setPage(user?'account':'home')} className="w-10 h-10 rounded-full bg-white shadow-sm font-black">←</button><h2 className="text-2xl sm:text-3xl font-black">Settings &amp; Support</h2></div>
+            <div className="bg-white rounded-[2rem] shadow-sm mt-5 overflow-hidden divide-y divide-violet-50">
+              <button onClick={()=>setPage(user?'account':'login')} className="w-full flex items-center gap-4 p-5 text-left"><span>👤</span><span className="flex-1"><b className="block">Account Settings</b><span className="text-sm text-slate-500">Update your student details</span></span><span>›</span></button>
+              <button onClick={()=>{ if(user){setAuth(a=>({...a,email:user.email})); setMsg('Use Forgot Password on the login screen to receive a secure reset email.');} setPage('login'); }} className="w-full flex items-center gap-4 p-5 text-left"><span>🔒</span><span className="flex-1"><b className="block">Change Password</b><span className="text-sm text-slate-500">Keep your account secure</span></span><span>›</span></button>
+              <div className="flex items-center gap-4 p-5"><span>🔔</span><span className="flex-1"><b className="block">Notifications</b><span className="text-sm text-slate-500">Uploads &amp; payment updates on this device</span></span><button role="switch" aria-checked={notifications} onClick={()=>setNotifications(!notifications)} className={`w-14 h-8 rounded-full p-1 transition ${notifications?'bg-violet-700':'bg-slate-300'}`}><span className={`block w-6 h-6 rounded-full bg-white transition ${notifications?'translate-x-6':''}`}/></button></div>
+              <div className="flex items-center gap-4 p-5"><span>🌙</span><span className="flex-1"><b className="block">Dark Mode</b><span className="text-sm text-slate-500">Deep purple night theme</span></span><button role="switch" aria-checked={darkMode} onClick={()=>setDarkMode(!darkMode)} className={`w-14 h-8 rounded-full p-1 transition ${darkMode?'bg-violet-700':'bg-slate-300'}`}><span className={`block w-6 h-6 rounded-full bg-white transition ${darkMode?'translate-x-6':''}`}/></button></div>
+              <div className="flex items-center gap-4 p-5"><span>🌐</span><span className="flex-1"><b className="block">App Language</b><span className="text-sm text-slate-500">English</span></span><span>›</span></div>
+              <a href={TELEGRAM} target="_blank" rel="noreferrer" className="flex items-center gap-4 p-5"><span>❓</span><span className="flex-1"><b className="block">Help &amp; Support</b><span className="text-sm text-slate-500">Telegram @StudyHubOwner</span></span><span>›</span></a>
+              <a href="mailto:studyhubowner@gmail.com" className="flex items-center gap-4 p-5"><span>✉️</span><span className="flex-1"><b className="block">Send Feedback</b><span className="text-sm text-slate-500">studyhubowner@gmail.com</span></span><span>›</span></a>
+              <div className="flex items-center gap-4 p-5"><span>ℹ️</span><span className="flex-1"><b className="block">About StudyHub</b><span className="text-sm text-slate-500">Notes • PYQs • Projects · Version 1.0.0</span></span></div>
+              {user && <button onClick={async()=>{await supabase?.auth.signOut(); setUser(null); setProfile(null); setPage('home'); setMsg('Logged out. See you soon!');}} className="w-full flex items-center gap-4 p-5 text-left text-red-600"><span>↩️</span><b>Logout</b></button>}
+            </div>
+            <div className="text-center mt-8"><div className="text-5xl">🎓</div><div className="text-2xl font-black">Study<span className="text-violet-600">Hub</span></div><p className="text-sm text-slate-500">Your Study Companion</p></div>
+          </section>
+        )}
 
         {page === 'admin' && (
           <section className="py-10">
@@ -833,7 +926,27 @@ export default function App() {
         <div className="text-center text-xs text-slate-400 pb-5">© {new Date().getFullYear()} StudyHub · Privacy · Terms · Refund</div>
       </footer>
 
-      <a href={TELEGRAM} target="_blank" rel="noreferrer" aria-label="Telegram support" className="fixed bottom-5 right-5 w-14 h-14 rounded-full bg-sky-500 text-white text-2xl flex items-center justify-center shadow-soft z-50">✈️</a>
+      <a href={TELEGRAM} target="_blank" rel="noreferrer" aria-label="Telegram support" className="fixed bottom-24 md:bottom-5 right-4 md:right-5 w-12 h-12 md:w-14 md:h-14 rounded-full bg-sky-500 text-white text-xl md:text-2xl flex items-center justify-center shadow-soft z-50">✈️</a>
+      <nav aria-label="Main" className="md:hidden fixed bottom-0 inset-x-0 z-50 bg-white/95 backdrop-blur-xl border-t border-violet-100 px-2 pt-2 pb-[max(.5rem,env(safe-area-inset-bottom))] grid grid-cols-5 shadow-[0_-10px_35px_rgba(76,29,149,.12)]">
+        {[['home','🏠','Home',()=>setPage('home')],['pyq','📝','PYQs',()=>goLibrary('pyq')],['notes','📚','Notes',()=>goLibrary('notes')],['micro','💻','Projects',()=>goLibrary('micro')],['account','👤','Profile',()=>setPage(user?'account':'login')]].map(([key,icon,label,action])=>{const active=(key==='home'&&page==='home')||(page==='library'&&section===key)||(key==='account'&&(page==='account'||page==='login'||page==='settings'||page==='downloads')); return <button key={key} onClick={action} className={`py-1.5 rounded-2xl text-[11px] font-extrabold ${active?'text-violet-700 bg-violet-100':'text-slate-500'}`}><span className="block text-xl leading-6">{icon}</span>{label}</button>;})}
+      </nav>
+      {resourceDetail && (
+        <div className="fixed inset-0 z-[60] bg-violet-950/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={()=>setResourceDetail(null)}>
+          <div className="bg-white w-full max-w-lg max-h-[92vh] overflow-auto rounded-t-[2rem] sm:rounded-[2rem] p-5" onClick={e=>e.stopPropagation()}>
+            <div className="flex items-center gap-3"><button onClick={()=>setResourceDetail(null)} className="w-10 h-10 rounded-full bg-violet-50 font-black">←</button><h3 className="text-xl font-black">PDF Details</h3><button onClick={()=>shareResources(resourceDetail.title)} className="ml-auto w-10 h-10 rounded-full bg-violet-50">🔗</button></div>
+            <div className="mt-5 mx-auto max-w-[240px] aspect-[3/4] rounded-3xl bg-[linear-gradient(160deg,#fff,#ede9fe_55%,#c4b5fd)] border border-violet-100 shadow-soft p-5 flex flex-col"><span className="w-12 h-14 rounded-2xl bg-red-50 text-red-600 font-black text-xs flex items-center justify-center">PDF</span><b className="mt-5 text-lg leading-snug">{resourceDetail.title}</b><span className="text-sm text-slate-500 mt-2">{resourceDetail.subject}</span><span className="mt-auto text-xs font-bold text-violet-700">StudyHub · Free Resource</span></div>
+            <h4 className="font-black text-lg mt-5">{resourceDetail.title}</h4>
+            <div className="mt-3 space-y-2 text-sm text-slate-600">
+              {[['🏫 Board',resourceDetail.board],['🎓 Department',resourceDetail.department],['📅 Semester',resourceDetail.semester?`Semester ${resourceDetail.semester}`:''],['📝 Session / Year',[resourceDetail.session,resourceDetail.academic_year].filter(Boolean).join(' ')],['📖 Unit',resourceDetail.unit],['💾 Size',resourceDetail.size_bytes?`${(resourceDetail.size_bytes/1048576).toFixed(1)} MB`:''],['🗓️ Added',resourceDetail.synced_at?fmtDate(resourceDetail.synced_at):'']].filter(([,v])=>v).map(([k,v])=><div key={k} className="flex gap-3"><span className="w-36 font-bold text-slate-500">{k}</span><span>{v}</span></div>)}
+            </div>
+            <div className="grid grid-cols-[1fr_auto_auto] gap-2 mt-6">
+              <a className="text-center bg-violet-700 text-white py-3.5 rounded-full font-black" href={`https://drive.google.com/uc?export=download&id=${resourceDetail.drive_file_id}`}>⬇️ Download PDF</a>
+              <button aria-label="Save" onClick={()=>toggleSavedResource(resourceDetail)} className="w-12 rounded-full bg-violet-100">{savedResources.some(x=>x.id===resourceDetail.id)?'🔖':'☆'}</button>
+              <a aria-label="Preview" className="w-12 rounded-full bg-violet-100 flex items-center justify-center" href={`https://drive.google.com/file/d/${resourceDetail.drive_file_id}/view`} target="_blank" rel="noreferrer">👀</a>
+            </div>
+          </div>
+        </div>
+      )}
 
       {viewer && (
         <div className="fixed inset-0 z-[60] bg-black/70 flex items-center justify-center p-3" onContextMenu={e => e.preventDefault()}>
