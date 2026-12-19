@@ -53,12 +53,25 @@ function Cover({ item, large }) {
   );
 }
 
+const urlParams = new URLSearchParams(window.location.search);
+const initialSection = ['pyq', 'notes', 'micro'].includes(urlParams.get('section')) ? urlParams.get('section') : 'pyq';
+const PAGE_SIZE = 50;
+
 export default function App() {
   const [products, setProducts] = useState(seedProducts);
   const [bundles] = useState(seedBundles);
   const [resources, setResources] = useState([]);
-  const [section, setSection] = useState('pyq');
-  const [query, setQuery] = useState('');
+  const [section, setSection] = useState(initialSection);
+  const [query, setQuery] = useState(urlParams.get('q') || '');
+  const [resBoard, setResBoard] = useState(urlParams.get('board') || 'All');
+  const [resSem, setResSem] = useState(urlParams.get('sem') || 'All');
+  const [resSession, setResSession] = useState(urlParams.get('session') || 'All');
+  const [resYear, setResYear] = useState(urlParams.get('year') || 'All');
+  const [resSort, setResSort] = useState('newest');
+  const [resTotal, setResTotal] = useState(0);
+  const [resLoading, setResLoading] = useState(false);
+  const [resCounts, setResCounts] = useState(() => Object.fromEntries(resourceSections.map(x => [x.key, x.count])));
+  const [resOptions, setResOptions] = useState({ board: [], sem: [], session: [], year: [] });
   const [board, setBoard] = useState('All');
   const [type, setType] = useState('All');
   const [sem, setSem] = useState('All');
@@ -69,7 +82,7 @@ export default function App() {
   const [auth, setAuth] = useState({ email: '', password: '' });
   const [msg, setMsg] = useState('');
   const [viewer, setViewer] = useState(null);
-  const [page, setPage] = useState('home');
+  const [page, setPage] = useState(urlParams.get('section') ? 'library' : 'home');
   const [payForm, setPayForm] = useState({ utr: '', payerName: '', payerPhone: '' });
   const [proofFile, setProofFile] = useState(null);
   const [submitting, setSubmitting] = useState(false);
@@ -97,12 +110,99 @@ export default function App() {
     return () => sub.subscription.unsubscribe();
   }, []);
 
+  // Live tab counts (head-only count queries, no rows downloaded).
   useEffect(() => {
-    if (!supabase) { setResources([]); return; }
-    supabase.from('resources').select('*').eq('section', section).eq('published', true)
-      .order('semester').order('subject').limit(200)
-      .then(({ data }) => setResources(data || []));
-  }, [section]);
+    if (!supabase) return;
+    Promise.all(resourceSections.map(async (sec) => {
+      const { count, error } = await supabase.from('resources')
+        .select('id', { count: 'exact', head: true })
+        .eq('section', sec.key).eq('published', true);
+      return [sec.key, error ? null : count];
+    })).then(pairs => {
+      setResCounts(prev => {
+        const next = { ...prev };
+        pairs.forEach(([k, c]) => { if (c != null && c > 0) next[k] = c; });
+        return next;
+      });
+    });
+  }, []);
+
+  // Server-side search/filter/sort with 50-per-page pagination — students
+  // never download all 5,827 rows; Supabase does the filtering.
+  async function loadResources(offset = 0) {
+    if (!supabase) { setResources([]); setResTotal(0); return; }
+    setResLoading(true);
+    let q = supabase.from('resources').select('*', { count: 'exact' })
+      .eq('section', section).eq('published', true);
+    if (resBoard !== 'All') q = q.eq('board', resBoard);
+    if (resSem !== 'All') q = q.eq('semester', Number(resSem));
+    if (resSession !== 'All') q = q.eq('session', resSession);
+    if (resYear !== 'All') q = q.eq('academic_year', resYear);
+    const term = query.trim().replace(/[,()]/g, ' ').replace(/\s+/g, ' ');
+    // Each word must match somewhere, so "Summer 2024" and "DSA Sem 3" work.
+    term.split(' ').filter(Boolean).slice(0, 6).forEach(word => {
+      const like = `%${word}%`;
+      q = q.or(`title.ilike.${like},subject.ilike.${like},session.ilike.${like},academic_year.ilike.${like},department.ilike.${like},board.ilike.${like},unit.ilike.${like},semester.eq.${/^\d+$/.test(word) ? word : -1}`);
+    });
+    if (resSort === 'title') q = q.order('title', { ascending: true });
+    else if (resSort === 'year') q = q.order('academic_year', { ascending: false }).order('title');
+    else if (resSort === 'sem') q = q.order('semester', { ascending: true, nullsFirst: false }).order('subject').order('title');
+    else q = q.order('synced_at', { ascending: false }).order('title');
+    const { data, count, error } = await q.range(offset, offset + PAGE_SIZE - 1);
+    setResLoading(false);
+    if (error) {
+      if (isAdmin) setMsg(friendlyError(error, 'Could not load resources.', true));
+      if (!offset) { setResources([]); setResTotal(0); }
+      return;
+    }
+    const rows = data || [];
+    setResTotal(count ?? rows.length);
+    setResources(prev => offset ? [...prev, ...rows] : rows);
+    // Filter options grow from the data actually loaded.
+    setResOptions(prev => ({
+      board: [...new Set([...prev.board, ...rows.map(r => r.board).filter(Boolean)])].sort(),
+      sem: [...new Set([...prev.sem, ...rows.map(r => r.semester).filter(v => v != null).map(String)])].sort((a, b) => a - b),
+      session: [...new Set([...prev.session, ...rows.map(r => r.session).filter(Boolean)])].sort(),
+      year: [...new Set([...prev.year, ...rows.map(r => r.academic_year).filter(Boolean)])].sort().reverse(),
+    }));
+  }
+  useEffect(() => {
+    const t = setTimeout(() => loadResources(0), 350); // debounce typing
+    return () => clearTimeout(t);
+  }, [section, query, resBoard, resSem, resSession, resYear, resSort]);
+
+  // Keep the address bar shareable while browsing the free library.
+  useEffect(() => {
+    if (page !== 'library') return;
+    const params = new URLSearchParams({ section });
+    if (query.trim()) params.set('q', query.trim());
+    if (resBoard !== 'All') params.set('board', resBoard);
+    if (resSem !== 'All') params.set('sem', resSem);
+    if (resSession !== 'All') params.set('session', resSession);
+    if (resYear !== 'All') params.set('year', resYear);
+    window.history.replaceState(null, '', `${window.location.pathname}?${params}`);
+  }, [page, section, query, resBoard, resSem, resSession, resYear]);
+
+  async function shareResources(title) {
+    const params = new URLSearchParams({ section });
+    const q = title || query.trim();
+    if (q) params.set('q', q);
+    if (!title) {
+      if (resBoard !== 'All') params.set('board', resBoard);
+      if (resSem !== 'All') params.set('sem', resSem);
+      if (resSession !== 'All') params.set('session', resSession);
+      if (resYear !== 'All') params.set('year', resYear);
+    }
+    const link = `${window.location.origin}${window.location.pathname}?${params}`;
+    try {
+      if (navigator.share) { await navigator.share({ title: 'StudyHub free resources', url: link }); return; }
+      throw new Error('no-share');
+    } catch {
+      try { await navigator.clipboard.writeText(link); setMsg('🔗 Link copied — share it with students: ' + link); }
+      catch { setMsg('Copy this link to share: ' + link); }
+    }
+  }
+  const clearResFilters = () => { setQuery(''); setResBoard('All'); setResSem('All'); setResSession('All'); setResYear('All'); };
 
   async function loadProfile() {
     if (!supabase || !user) { setProfile(null); return null; }
@@ -374,7 +474,7 @@ export default function App() {
               <button key={s.key} onClick={() => { setSection(s.key); setPage('library'); }} className="text-left bg-white rounded-3xl p-6 shadow-soft">
                 <div className="text-4xl">{s.emoji}</div>
                 <div className="text-xl font-extrabold mt-2">{s.title}</div>
-                <div className="text-violet-600 font-bold">{s.count.toLocaleString('en-IN')} free files</div>
+                <div className="text-violet-600 font-bold">{(resCounts[s.key] ?? s.count).toLocaleString('en-IN')} free files</div>
                 <p className="text-slate-600 mt-1">{s.blurb}</p>
               </button>
             ))}
@@ -405,24 +505,67 @@ export default function App() {
         </>)}
 
         {page === 'library' && (<>
-          <h2 className="text-3xl font-extrabold py-8">Free Library</h2>
-          <div className="flex gap-2 flex-wrap">
+          <div className="flex flex-wrap items-center gap-3 pt-8">
+            <h2 className="text-3xl font-extrabold">Free Library</h2>
+            <span className="text-sm font-bold text-emerald-600 bg-emerald-50 px-3 py-1 rounded-full">Free · No login needed</span>
+            <button onClick={() => shareResources()} className="ml-auto px-5 py-2.5 rounded-full bg-gradient-to-r from-pink-500 to-violet-600 text-white font-extrabold">🔗 Share</button>
+          </div>
+          <p className="text-slate-600 mt-2">Preview or download PYQ papers, notes and micro projects — free for every student.</p>
+          <div className="flex gap-2 flex-wrap mt-5">
             {resourceSections.map(s => (
-              <button key={s.key} onClick={() => setSection(s.key)} className={`px-5 py-2.5 rounded-full font-bold ${section === s.key ? 'bg-violet-600 text-white' : 'bg-white border'}`}>{s.emoji} {s.title} ({s.count.toLocaleString('en-IN')})</button>
+              <button key={s.key} onClick={() => setSection(s.key)} className={`px-4 sm:px-5 py-2.5 rounded-full font-bold ${section === s.key ? 'bg-violet-600 text-white' : 'bg-white border'}`}>{s.emoji} {s.title} ({(resCounts[s.key] ?? s.count).toLocaleString('en-IN')})</button>
             ))}
           </div>
-          <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search e.g. Summer 2024, DSA, Sem 3…" className="w-full border rounded-full px-5 py-3 bg-white mt-4" />
-          <div className="mt-4 space-y-2">
-            {resources.filter(r => `${r.title} ${r.subject} ${r.session} ${r.academic_year}`.toLowerCase().includes(query.toLowerCase())).map(r => (
-              <div key={r.id} className="bg-white rounded-2xl p-4 shadow-sm flex flex-wrap gap-3 items-center">
-                <div className="flex-1 min-w-[220px]"><div className="font-bold">{r.title}</div>
-                  <div className="text-sm text-slate-500">{r.department} → {r.board} → {r.academic_year || ''} → Sem {r.semester} → {r.subject} {r.session ? `· ${r.session}` : ''}</div></div>
-                <a className="px-4 py-2 rounded-full bg-violet-100 font-bold" href={`https://drive.google.com/file/d/${r.drive_file_id}/view`} target="_blank" rel="noreferrer">Preview</a>
-                <a className="px-4 py-2 rounded-full bg-violet-600 text-white font-bold" href={`https://drive.google.com/uc?export=download&id=${r.drive_file_id}`}>Download</a>
+          <input value={query} onChange={e => setQuery(e.target.value)} placeholder="🔍 Search subject, paper, year… e.g. DSA, Summer 2024" className="w-full border rounded-full px-5 py-3 bg-white mt-4" />
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2 mt-3">
+            {[['Board', resBoard, setResBoard, resOptions.board], ['Semester', resSem, setResSem, resOptions.sem],
+              ['Session', resSession, setResSession, resOptions.session], ['Year', resYear, setResYear, resOptions.year]]
+              .map(([label, val, setter, opts]) => (
+              <select key={label} aria-label={label} value={val} onChange={e => setter(e.target.value)} className="border rounded-full px-4 py-2 bg-white font-semibold w-full sm:w-auto">
+                <option value="All">{label}: All</option>
+                {[...new Set([val, ...opts].filter(v => v && v !== 'All'))].map(o => <option key={o} value={o}>{label}: {o}</option>)}
+              </select>
+            ))}
+            <select aria-label="Sort" value={resSort} onChange={e => setResSort(e.target.value)} className="border rounded-full px-4 py-2 bg-white font-semibold w-full sm:w-auto">
+              <option value="newest">Sort: Newest</option>
+              <option value="title">Sort: Title A–Z</option>
+              <option value="year">Sort: Year (new first)</option>
+              <option value="sem">Sort: Semester</option>
+            </select>
+            <button onClick={clearResFilters} className="px-4 py-2 rounded-full bg-pink-100 font-bold w-full sm:w-auto">Clear All</button>
+          </div>
+          <p className="text-sm font-semibold text-slate-500 mt-4">
+            {resLoading && !resources.length ? 'Loading free resources…'
+              : `Showing ${resources.length.toLocaleString('en-IN')} of ${resTotal.toLocaleString('en-IN')} free files`}
+          </p>
+          <div className="mt-3 space-y-2">
+            {resources.map(r => (
+              <div key={r.id} className="bg-white rounded-2xl p-4 shadow-sm">
+                <div className="font-bold leading-snug">{r.title}</div>
+                <div className="text-sm text-slate-500 mt-1">
+                  {[r.subject, r.board, r.semester ? `Sem ${r.semester}` : '', r.session, r.academic_year, r.unit, r.department].filter(Boolean).join(' · ')}
+                </div>
+                <div className="flex flex-wrap gap-2 mt-3">
+                  <a className="px-4 py-2 rounded-full bg-violet-100 font-bold text-sm" href={`https://drive.google.com/file/d/${r.drive_file_id}/view`} target="_blank" rel="noreferrer">👀 Preview</a>
+                  <a className="px-4 py-2 rounded-full bg-violet-600 text-white font-bold text-sm" href={`https://drive.google.com/uc?export=download&id=${r.drive_file_id}`}>⬇️ Download</a>
+                  <button onClick={() => shareResources(r.title)} className="px-4 py-2 rounded-full bg-pink-100 font-bold text-sm">🔗 Share</button>
+                </div>
               </div>
             ))}
-            {!resources.length && <div className="bg-white rounded-3xl p-8 text-center text-slate-500">{isAdmin ? <>Resources load from Supabase after the Drive sync runs (Admin → Drive Sync, or <code>npm run drive:sync</code>). 5,827 files are ready to import from your four Drive folders.</> : 'Resources are being added. Please check back shortly.'}</div>}
+            {!resources.length && !resLoading && (
+              <div className="bg-white rounded-3xl p-8 text-center text-slate-500">
+                {resTotal === 0 && !query && resBoard === 'All' && resSem === 'All' && resSession === 'All' && resYear === 'All'
+                  ? (isAdmin ? <>Resources load from Supabase after the Drive sync runs (Admin → Drive Sync, or <code>npm run drive:sync</code>). 5,827 files are ready to import from your four Drive folders.</> : 'Resources are being added. Please check back shortly.')
+                  : <>No free files match your search. <button onClick={clearResFilters} className="text-violet-600 font-bold">Clear search &amp; filters</button></>}
+              </div>
+            )}
           </div>
+          {resources.length < resTotal && (
+            <button disabled={resLoading} onClick={() => loadResources(resources.length)}
+              className="w-full sm:w-auto mx-auto block mt-6 px-8 py-3 rounded-full bg-gradient-to-r from-pink-500 to-violet-600 text-white font-extrabold disabled:opacity-40">
+              {resLoading ? 'Loading…' : `Load More (${(resTotal - resources.length).toLocaleString('en-IN')} remaining)`}
+            </button>
+          )}
         </>)}
 
         {page === 'cart' && (
