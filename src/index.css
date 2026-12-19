@@ -22,8 +22,12 @@ html[data-theme="dark"] footer { background-color:rgba(24,13,52,.92) !important;
 
 /* Mobile overflow guard: long Drive filenames / emails / UTRs must wrap
    inside their card instead of widening the page. */
-html, body, #root { max-width:100%; overflow-x:hidden; }
-body { position:relative; }
+html, body, #root { width:100%; max-width:none; min-width:0; overflow-x:hidden; }
+body { position:relative; margin:0; }
+.app-shell, .app-shell > header, .app-shell > main, .app-shell > footer { width:100%; max-width:none; min-width:0; }
+@media (max-width:1023px) {
+  .app-shell > header > div, .app-shell > main, .app-shell > footer > div { width:100%; max-width:none; }
+}
 *, *::before, *::after { box-sizing:border-box; }
 img, iframe, video, canvas, svg { max-width:100%; }
 button, a, input, select, textarea { max-width:100%; }

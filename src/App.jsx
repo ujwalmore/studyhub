@@ -492,9 +492,9 @@ export default function App() {
     .reduce((sum, o) => sum + Number(o.amount_paise || 0) / 100, 0);
 
   return (
-    <div className="min-h-screen app-shell max-w-full overflow-x-hidden">
-      <header className="sticky top-0 z-40 bg-white/90 backdrop-blur-xl border-b border-violet-100 shadow-[0_8px_30px_rgba(76,29,149,.06)]">
-        <div className="max-w-6xl w-full min-w-0 mx-auto px-4 py-3 flex items-center gap-2 sm:gap-3">
+    <div className="min-h-screen app-shell w-full max-w-none overflow-x-hidden">
+      <header className="sticky top-0 z-40 w-full max-w-none bg-white/90 backdrop-blur-xl border-b border-violet-100 shadow-[0_8px_30px_rgba(76,29,149,.06)]">
+        <div className="w-full max-w-none lg:max-w-6xl min-w-0 mx-auto px-4 py-3 flex items-center gap-2 sm:gap-3">
           <img src="/icon.svg" alt="StudyHub" className="w-10 h-10 rounded-2xl shadow-soft" />
           <button onClick={() => setPage('home')} className="text-[22px] sm:text-2xl font-black tracking-tight text-violet-950">Study<span className="text-violet-600">Hub</span></button>
           <nav className="ml-auto hidden lg:flex gap-1 font-bold text-sm text-slate-600">
@@ -507,10 +507,10 @@ export default function App() {
         </div>
       </header>
 
-      {msg && <div className="max-w-6xl mx-auto px-4 mt-4"><div className="max-w-full min-w-0 break-words [overflow-wrap:anywhere] bg-violet-50 border border-violet-200 rounded-2xl px-4 py-3 font-semibold">{msg}<button className="float-right" onClick={() => setMsg('')}>✕</button></div></div>}
-      {isAdmin && !isConfigured && <div className="max-w-6xl mx-auto px-4 mt-3 text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-2xl px-4 py-2">Demo mode — seed catalog shown. Add Supabase keys (see README) for live data, login and payments.</div>}
+      {msg && <div className="w-full max-w-none lg:max-w-6xl mx-auto px-4 mt-4"><div className="max-w-full min-w-0 break-words [overflow-wrap:anywhere] bg-violet-50 border border-violet-200 rounded-2xl px-4 py-3 font-semibold">{msg}<button className="float-right" onClick={() => setMsg('')}>✕</button></div></div>}
+      {isAdmin && !isConfigured && <div className="w-full max-w-none lg:max-w-6xl mx-auto px-4 mt-3 text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-2xl px-4 py-2">Demo mode — seed catalog shown. Add Supabase keys (see README) for live data, login and payments.</div>}
 
-      <main className="max-w-6xl w-full min-w-0 mx-auto px-4 pb-28 md:pb-16 overflow-x-hidden">
+      <main className="w-full max-w-none lg:max-w-6xl min-w-0 mx-auto px-4 pb-28 md:pb-16 overflow-x-hidden">
         {page === 'home' && (<>
           <section className="relative overflow-hidden rounded-[2rem] mt-4 px-5 py-10 sm:p-12 text-center text-white bg-[radial-gradient(circle_at_20%_10%,#a855f7_0,transparent_32%),radial-gradient(circle_at_85%_85%,#6d28d9_0,transparent_35%),linear-gradient(145deg,#1e1b4b,#4c1d95_55%,#7c3aed)] shadow-[0_25px_60px_rgba(76,29,149,.35)]">
             <div className="absolute -left-10 -bottom-16 w-56 h-56 rounded-full bg-fuchsia-500/20 blur-2xl" /><div className="absolute -right-8 -top-16 w-56 h-56 rounded-full bg-indigo-300/20 blur-2xl" />
@@ -607,17 +607,17 @@ export default function App() {
             <button onClick={() => shareResources()} className="ml-auto px-5 py-2.5 rounded-full bg-gradient-to-r from-pink-500 to-violet-600 text-white font-extrabold">🔗 Share</button>
           </div>
           <p className="text-slate-600 mt-2">Preview or download PYQ papers, notes and micro projects — free for every student.</p>
-          <div className="flex gap-2 flex-wrap mt-5">
+          <div className="flex gap-2 flex-wrap mt-5 w-full max-w-none">
             {resourceSections.map(s => (
               <button key={s.key} onClick={() => setSection(s.key)} className={`px-4 sm:px-5 py-2.5 rounded-full font-bold ${section === s.key ? 'bg-violet-600 text-white' : 'bg-white border'}`}>{s.emoji} {s.title} ({(resCounts[s.key] ?? s.count).toLocaleString('en-IN')})</button>
             ))}
           </div>
-          {section==='pyq' && <div className="grid grid-cols-3 gap-1 bg-violet-100 p-1 rounded-full mt-4 max-w-md">{['DBATU','MSBTE','All'].map(b=><button key={b} onClick={()=>setResBoard(b)} className={`py-2.5 rounded-full font-extrabold text-sm ${resBoard===b?'bg-violet-700 text-white shadow':'text-violet-800'}`}>{b}</button>)}</div>}
-          {section==='notes' && <div className="grid grid-cols-2 gap-1 bg-violet-100 p-1 rounded-full mt-4 max-w-md">{[['subject','Subject-wise'],['unit','Unit-wise']].map(([k,label])=><button key={k} onClick={()=>{setNotesMode(k); if(k==='unit') setResSort('sem');}} className={`py-2.5 rounded-full font-extrabold text-sm ${notesMode===k?'bg-violet-700 text-white shadow':'text-violet-800'}`}>{label}</button>)}</div>}
+          {section==='pyq' && <div className="grid grid-cols-3 gap-1 bg-violet-100 p-1 rounded-full mt-4 w-full max-w-none sm:max-w-md">{['DBATU','MSBTE','All'].map(b=><button key={b} onClick={()=>setResBoard(b)} className={`py-2.5 rounded-full font-extrabold text-sm ${resBoard===b?'bg-violet-700 text-white shadow':'text-violet-800'}`}>{b}</button>)}</div>}
+          {section==='notes' && <div className="grid grid-cols-2 gap-1 bg-violet-100 p-1 rounded-full mt-4 w-full max-w-none sm:max-w-md">{[['subject','Subject-wise'],['unit','Unit-wise']].map(([k,label])=><button key={k} onClick={()=>{setNotesMode(k); if(k==='unit') setResSort('sem');}} className={`py-2.5 rounded-full font-extrabold text-sm ${notesMode===k?'bg-violet-700 text-white shadow':'text-violet-800'}`}>{label}</button>)}</div>}
           {section==='notes' && notesMode==='unit' && <div className="flex gap-2 overflow-x-auto no-scrollbar mt-3 pb-1">{['All Units','Unit 1','Unit 2','Unit 3','Unit 4','Unit 5','Unit 6'].map(u=><button key={u} onClick={()=>setQuery(u==='All Units'?'':u)} className={`shrink-0 px-4 py-2 rounded-full font-bold text-sm ${query===u?'bg-violet-700 text-white':'bg-white border border-violet-100'}`}>{u}</button>)}</div>}
           {section==='micro' && <div className="flex gap-2 overflow-x-auto no-scrollbar mt-4 pb-1">{['All','CSE','IT','AIML','EXTC'].map(b=><button key={b} onClick={()=>{setMicroBranch(b); setQuery(b==='All'?'':b==='CSE'?'Computer':b==='IT'?'Information Technology':b);}} className={`shrink-0 px-5 py-2.5 rounded-full font-extrabold text-sm ${microBranch===b?'bg-violet-700 text-white':'bg-white border border-violet-100'}`}>{b}</button>)}</div>}
           <input value={query} onChange={e => setQuery(e.target.value)} placeholder={section==='notes'?'🔍 Search subjects or notes…':section==='micro'?'🔍 Search projects…':'🔍 Search subject, paper, year… e.g. DSA, Summer 2024'} className="w-full border border-violet-100 rounded-full px-5 py-3.5 bg-white mt-4 shadow-sm outline-none focus:ring-4 focus:ring-violet-100" />
-          <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2 mt-3">
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2 mt-3 w-full max-w-none">
             {[['Board', resBoard, setResBoard, resOptions.board], ['Semester', resSem, setResSem, resOptions.sem],
               ['Session', resSession, setResSession, resOptions.session], ['Year', resYear, setResYear, resOptions.year]]
               .map(([label, val, setter, opts]) => (
@@ -638,9 +638,9 @@ export default function App() {
             {resLoading && !resources.length ? 'Loading free resources…'
               : `Showing ${resources.length.toLocaleString('en-IN')} of ${resTotal.toLocaleString('en-IN')} free files`}
           </p>
-          <div className="mt-3 space-y-2">
+          <div className="mt-3 space-y-2 w-full max-w-none">
             {resources.map(r => (
-              <div key={r.id} className="bg-white rounded-3xl p-4 shadow-sm border border-violet-50 flex gap-3 max-w-full min-w-0 overflow-hidden">
+              <div key={r.id} className="bg-white rounded-3xl p-4 shadow-sm border border-violet-50 flex gap-3 w-full max-w-none min-w-0 overflow-hidden">
                 <button onClick={()=>setResourceDetail(r)} className="w-12 h-14 shrink-0 rounded-2xl bg-red-50 text-red-600 font-black text-xs flex items-center justify-center">PDF</button>
                 <div className="flex-1 min-w-0 max-w-full">
                   <button onClick={()=>setResourceDetail(r)} className="block max-w-full min-w-0 font-extrabold leading-snug text-left break-words [overflow-wrap:anywhere] line-clamp-3">{cleanDisplayTitle(r.title)}</button>
@@ -671,7 +671,7 @@ export default function App() {
         </>)}
 
         {page === 'cart' && (
-          <section className="py-8 max-w-2xl mx-auto">
+          <section className="py-8 w-full max-w-none md:max-w-2xl mx-auto">
             <h2 className="text-3xl font-extrabold mb-4">Your Cart</h2>
             {cartItems.map(p => (
               <div key={p.id} className="bg-white rounded-2xl p-4 mb-2 flex items-center gap-3 shadow-sm max-w-full min-w-0 overflow-hidden">
@@ -730,7 +730,7 @@ export default function App() {
         )}
 
         {page === 'login' && (
-          <form onSubmit={signIn} className="max-w-md mx-auto bg-white rounded-[2rem] p-6 sm:p-8 shadow-soft mt-6 relative overflow-hidden">
+          <form onSubmit={signIn} className="w-full max-w-none sm:max-w-md mx-auto bg-white rounded-[2rem] p-6 sm:p-8 shadow-soft mt-6 relative overflow-hidden">
             <div className="absolute -top-16 -right-16 w-44 h-44 bg-violet-200/60 rounded-full blur-2xl" />
             <div className="relative text-center"><div className="text-6xl">🎓</div><div className="text-3xl font-black mt-1">Study<span className="text-violet-600">Hub</span></div>
             <h2 className="text-2xl font-black mt-5">Welcome Back 👋</h2><p className="text-slate-500 text-sm mt-1">Login to continue your learning</p></div>
@@ -745,7 +745,7 @@ export default function App() {
         )}
 
         {page === 'account' && (!user ? (
-          <section className="py-10 max-w-md mx-auto text-center">
+          <section className="py-10 w-full max-w-none sm:max-w-md mx-auto text-center">
             <div className="bg-white rounded-3xl p-8 shadow-soft">
               <div className="text-5xl">👤</div>
               <h2 className="text-2xl font-extrabold mt-3">My Profile</h2>
@@ -754,7 +754,7 @@ export default function App() {
             </div>
           </section>
         ) : (
-          <section className="py-8 max-w-3xl mx-auto">
+          <section className="py-8 w-full max-w-none md:max-w-3xl mx-auto">
             <h2 className="text-3xl font-extrabold">My Profile</h2>
 
             {/* Profile header */}
@@ -887,7 +887,7 @@ export default function App() {
         ))}
 
         {page === 'downloads' && (
-          <section className="py-6 max-w-3xl mx-auto">
+          <section className="py-6 w-full max-w-none md:max-w-3xl mx-auto">
             <div className="flex items-center gap-3"><button onClick={()=>setPage('home')} className="w-10 h-10 rounded-full bg-white shadow-sm font-black">←</button><h2 className="text-2xl sm:text-3xl font-black">My Downloads</h2></div>
             <div className="grid grid-cols-2 gap-1 bg-violet-100 p-1 rounded-full mt-5"><span className="py-2.5 rounded-full bg-violet-700 text-white text-center font-extrabold text-sm">Downloaded / Purchased</span><span className="py-2.5 rounded-full text-center font-extrabold text-sm text-violet-800">Saved / Bookmarks ({savedResources.length})</span></div>
             <input value={downloadQuery} onChange={e=>setDownloadQuery(e.target.value)} placeholder="🔍 Search in downloads…" className="w-full border border-violet-100 rounded-full px-5 py-3.5 bg-white mt-4 shadow-sm" />
@@ -903,7 +903,7 @@ export default function App() {
         )}
 
         {page === 'settings' && (
-          <section className="py-6 max-w-2xl mx-auto">
+          <section className="py-6 w-full max-w-none md:max-w-2xl mx-auto">
             <div className="flex items-center gap-3"><button onClick={()=>setPage(user?'account':'home')} className="w-10 h-10 rounded-full bg-white shadow-sm font-black">←</button><h2 className="text-2xl sm:text-3xl font-black">Settings &amp; Support</h2></div>
             <div className="bg-white rounded-[2rem] shadow-sm mt-5 overflow-hidden divide-y divide-violet-50">
               <button onClick={()=>setPage(user?'account':'login')} className="w-full flex items-center gap-4 p-5 text-left"><span>👤</span><span className="flex-1"><b className="block">Account Settings</b><span className="text-sm text-slate-500">Update your student details</span></span><span>›</span></button>
@@ -921,7 +921,7 @@ export default function App() {
         )}
 
         {page === 'admin' && (
-          <section className="py-10">
+          <section className="py-10 w-full max-w-none">
             <h2 className="text-3xl font-extrabold">Admin Dashboard</h2>
             {isAdmin ? (<>
               <div className="flex flex-wrap items-center gap-3 mt-4">
@@ -966,8 +966,8 @@ export default function App() {
         )}
       </main>
 
-      <footer className="border-t bg-white/80">
-        <div className="max-w-6xl mx-auto px-4 py-6 flex flex-wrap gap-3 items-center text-sm">
+      <footer className="w-full max-w-none border-t bg-white/80">
+        <div className="w-full max-w-none lg:max-w-6xl mx-auto px-4 py-6 flex flex-wrap gap-3 items-center text-sm">
           <img src="/icon.svg" alt="" className="w-7 h-7 rounded-lg" /><b>StudyHub</b>
           <span className="text-slate-500">Premium notes, IMP questions &amp; projects for MSBTE &amp; DBATU.</span>
           <span className="ml-auto flex flex-wrap gap-4 font-semibold max-w-full min-w-0 break-words [overflow-wrap:anywhere]">
