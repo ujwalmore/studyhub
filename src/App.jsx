@@ -13,6 +13,28 @@ const normalizePhone = (v) => {
   else if (/^91\d{10}$/.test(d)) d = d.slice(2);
   return /^[6-9]\d{9}$/.test(d) ? '+91' + d : null;
 };
+
+// Technical details (database/function/schema errors) are for the admin and
+// the browser console only. Students/guests always see a friendly message.
+const SUPPORT = 'Please try again. If it still fails, message us on Telegram @StudyHubOwner.';
+function friendlyError(error, fallback, isAdmin = false) {
+  const raw = String(error?.message || error || '');
+  if (raw) console.error('[StudyHub]', raw, error);
+  if (isAdmin && raw) return `${fallback} (Admin detail: ${raw})`;
+  const m = raw.toLowerCase();
+  if (m.includes('invalid login credentials')) return 'Email or password is incorrect. Please check and try again.';
+  if (m.includes('email not confirmed')) return 'Please confirm your email first, then log in.';
+  if (m.includes('already registered') || m.includes('already exists')) return 'An account with this email already exists. Please log in.';
+  if (m.includes('password') && (m.includes('at least') || m.includes('weak') || m.includes('short'))) return 'Please choose a stronger password (at least 6 characters).';
+  if (m.includes('rate limit') || m.includes('too many')) return 'Too many attempts. Please wait a few minutes and try again.';
+  if (m.includes('utr') && m.includes('already')) return 'This UTR has already been submitted. If this is a mistake, contact support on Telegram @StudyHubOwner.';
+  if (m.includes('valid utr') || m.includes('transaction id')) return 'Please enter a valid UTR / transaction ID from your UPI app.';
+  if (m.includes('name') && (m.includes('required') || m.includes('compulsory') || m.includes('at least'))) return 'Please enter your full name. Name is compulsory.';
+  if (m.includes('phone') && (m.includes('valid') || m.includes('required') || m.includes('compulsory'))) return 'Please enter a valid 10-digit Indian mobile / WhatsApp number. Phone is compulsory.';
+  if (m.includes('failed to fetch') || m.includes('network')) return `No internet connection. ${SUPPORT}`;
+  return `${fallback} ${SUPPORT}`;
+}
+
 const fmtDate = (v) => v ? new Date(v).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
 const initialsOf = (name, email) => {
   const src = cleanName(name) || (email || '').split('@')[0].replace(/[^a-zA-Z ]/g, ' ');
@@ -138,7 +160,7 @@ export default function App() {
       .update({ full_name: fullName, phone }).eq('id', user.id)
       .select('id, email, role, suspended, created_at, full_name, phone').single();
     setSavingProfile(false);
-    if (error) { setMsg('Could not save profile: ' + error.message); return; }
+    if (error) { setMsg(friendlyError(error, 'Could not save your profile.', isAdmin)); return; }
     setProfile(data);
     setProfileForm({ fullName: data.full_name || '', phone: data.phone || '' });
     setPayForm(prev => ({ ...prev, payerName: data.full_name || prev.payerName, payerPhone: data.phone || prev.payerPhone }));
@@ -149,7 +171,7 @@ export default function App() {
     const { data, error } = await supabase.from('manual_payments')
       .select('*, orders(email, amount_paise, status, coupon, order_items(item_id,item_kind,price))')
       .order('created_at', { ascending: false }).limit(100);
-    if (error) { setMsg('Could not load payments: ' + error.message + ' (Did you run migration 0003?)'); return; }
+    if (error) { setMsg(friendlyError(error, 'Could not load payments.', true) + ' (Did you run migration 0003?)'); return; }
     setAdminPayments(data || []);
   }
   useEffect(() => { if (page === 'account') loadAccountData(); }, [page, user]);
@@ -181,14 +203,14 @@ export default function App() {
 
   async function signIn(e) {
     e.preventDefault();
-    if (!supabase) { setMsg('Demo mode: add Supabase keys in .env to enable login.'); return; }
+    if (!supabase) { setMsg(isAdmin ? 'Demo mode: add Supabase keys in .env to enable login.' : `Login is temporarily unavailable. ${SUPPORT}`); return; }
     const { error } = await supabase.auth.signInWithPassword(auth);
-    setMsg(error ? error.message : 'Welcome back!');
+    setMsg(error ? friendlyError(error, 'Could not log in.', isAdmin) : 'Welcome back!');
   }
   async function signUp() {
-    if (!supabase) { setMsg('Demo mode: add Supabase keys in .env to enable sign-up.'); return; }
+    if (!supabase) { setMsg(isAdmin ? 'Demo mode: add Supabase keys in .env to enable sign-up.' : `Sign-up is temporarily unavailable. ${SUPPORT}`); return; }
     const { error } = await supabase.auth.signUp(auth);
-    setMsg(error ? error.message : 'Account created — check your email to confirm, then log in.');
+    setMsg(error ? friendlyError(error, 'Could not create your account.', isAdmin) : 'Account created — you can now log in.');
   }
 
   // Manual UPI checkout (current): student pays the PhonePe QR, submits
@@ -197,7 +219,7 @@ export default function App() {
   // Amount is recomputed server-side in submit_manual_payment RPC.
   async function submitManualPayment(e) {
     e.preventDefault();
-    if (!supabase) { setMsg('Demo mode: configure Supabase keys to take payments. Cart total ' + inr(total)); return; }
+    if (!supabase) { setMsg(isAdmin ? 'Demo mode: configure Supabase keys to take payments. Cart total ' + inr(total) : `Payments are temporarily unavailable. ${SUPPORT}`); return; }
     if (!user) { setPage('login'); setMsg('Please log in first so purchases bind to your account.'); return; }
     const utr = payForm.utr.trim().toUpperCase();
     if (!/^[A-Z0-9]{6,30}$/.test(utr)) { setMsg('Enter a valid UTR / transaction ID from your UPI app (6–30 letters or numbers).'); return; }
@@ -214,7 +236,7 @@ export default function App() {
         screenshotPath = `${user.id}/${Date.now()}-${utr}.${ext}`;
         const { error: upErr } = await supabase.storage.from('payment-proofs')
           .upload(screenshotPath, proofFile, { contentType: proofFile.type || 'image/jpeg' });
-        if (upErr) { setMsg('Screenshot upload failed: ' + upErr.message); return; }
+        if (upErr) { setMsg(friendlyError(upErr, 'Screenshot upload failed.', isAdmin)); return; }
       }
       const { data, error } = await supabase.rpc('submit_manual_payment', {
         p_item_ids: cart,
@@ -226,7 +248,7 @@ export default function App() {
       });
       if (error) {
         if (screenshotPath) supabase.storage.from('payment-proofs').remove([screenshotPath]);
-        setMsg('Could not submit payment: ' + error.message);
+        setMsg(friendlyError(error, 'Could not submit your payment.', isAdmin));
         return;
       }
       setCart([]); setCoupon(''); setProofFile(null);
@@ -246,7 +268,7 @@ export default function App() {
     setReviewing(payment.id);
     const { error } = await supabase.rpc('review_manual_payment', { p_payment_id: payment.id, p_approve: approve });
     setReviewing(null);
-    if (error) { setMsg('Review failed: ' + error.message); return; }
+    if (error) { setMsg(friendlyError(error, 'Review failed.', true)); return; }
     setMsg(approve ? 'Payment approved — student library unlocked.' : 'Payment rejected.');
     loadAdminPayments();
   }
@@ -255,20 +277,20 @@ export default function App() {
     if (!payment.screenshot_path) return;
     const { data, error } = await supabase.storage.from('payment-proofs')
       .createSignedUrl(payment.screenshot_path, 300);
-    if (error || !data?.signedUrl) { setMsg('Could not open screenshot: ' + (error?.message || '')); return; }
+    if (error || !data?.signedUrl) { setMsg(friendlyError(error, 'Could not open screenshot.', true)); return; }
     window.open(data.signedUrl, '_blank', 'noopener,noreferrer');
   }
 
   // Razorpay checkout kept dormant for later re-enable (no UI button).
   async function razorpayCheckoutDormant() {
-    if (!supabase) { setMsg('Demo mode: configure Supabase + Razorpay keys to take payments. Cart total ' + inr(total)); return; }
+    if (!supabase) { setMsg(isAdmin ? 'Demo mode: configure Supabase + Razorpay keys to take payments. Cart total ' + inr(total) : `Payments are temporarily unavailable. ${SUPPORT}`); return; }
     if (!user) { setPage('login'); setMsg('Please log in first so purchases bind to your account.'); return; }
     // Server creates the Razorpay order from database prices — the client
     // total is never trusted. See supabase/functions/create-razorpay-order.
     const { data, error } = await supabase.functions.invoke('create-razorpay-order', {
       body: { itemIds: cart, coupon: coupon.trim().toUpperCase() || null },
     });
-    if (error || !data?.razorpayOrderId) { setMsg('Could not start checkout. ' + (error?.message || '')); return; }
+    if (error || !data?.razorpayOrderId) { setMsg(friendlyError(error, 'Could not start checkout.', isAdmin)); return; }
     const rzp = new window.Razorpay({
       key: import.meta.env.VITE_RAZORPAY_KEY_ID,
       amount: data.amountPaise, currency: 'INR', order_id: data.razorpayOrderId,
@@ -285,9 +307,9 @@ export default function App() {
   }
 
   async function openViewer(item) {
-    if (!supabase) { setViewer({ item, url: null, note: 'Demo mode preview — configure Supabase storage to stream the real file.' }); return; }
+    if (!supabase) { setViewer({ item, url: null, note: isAdmin ? 'Demo mode preview — configure Supabase storage to stream the real file.' : 'This file will be available inside StudyHub after purchase and approval.' }); return; }
     const { data, error } = await supabase.functions.invoke('get-view-url', { body: { productId: item.id } });
-    if (error || !data?.url) { setMsg('Buy this product first — paid files open view-only inside StudyHub after payment.'); return; }
+    if (error || !data?.url) { if (error) console.error('[StudyHub]', error); setMsg(isAdmin && error ? friendlyError(error, 'Could not open file.', true) : 'Buy this product first — paid files open view-only inside StudyHub after payment approval.'); return; }
     setViewer({ item, url: data.url });
   }
 
@@ -319,7 +341,7 @@ export default function App() {
       </header>
 
       {msg && <div className="max-w-6xl mx-auto px-4 mt-4"><div className="bg-violet-50 border border-violet-200 rounded-2xl px-4 py-3 font-semibold">{msg}<button className="float-right" onClick={() => setMsg('')}>✕</button></div></div>}
-      {!isConfigured && <div className="max-w-6xl mx-auto px-4 mt-3 text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-2xl px-4 py-2">Demo mode — seed catalog shown. Add Supabase keys (see README) for live data, login and payments.</div>}
+      {isAdmin && !isConfigured && <div className="max-w-6xl mx-auto px-4 mt-3 text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-2xl px-4 py-2">Demo mode — seed catalog shown. Add Supabase keys (see README) for live data, login and payments.</div>}
 
       <main className="max-w-6xl mx-auto px-4 pb-24">
         {page === 'home' && (<>
@@ -399,7 +421,7 @@ export default function App() {
                 <a className="px-4 py-2 rounded-full bg-violet-600 text-white font-bold" href={`https://drive.google.com/uc?export=download&id=${r.drive_file_id}`}>Download</a>
               </div>
             ))}
-            {!resources.length && <div className="bg-white rounded-3xl p-8 text-center text-slate-500">Resources load from Supabase after the Drive sync runs (Admin → Drive Sync, or <code>npm run drive:sync</code>). 5,827 files are ready to import from your four Drive folders.</div>}
+            {!resources.length && <div className="bg-white rounded-3xl p-8 text-center text-slate-500">{isAdmin ? <>Resources load from Supabase after the Drive sync runs (Admin → Drive Sync, or <code>npm run drive:sync</code>). 5,827 files are ready to import from your four Drive folders.</> : 'Resources are being added. Please check back shortly.'}</div>}
           </div>
         </>)}
 
@@ -523,7 +545,7 @@ export default function App() {
             {/* Edit profile */}
             <form onSubmit={saveProfile} className="bg-white rounded-3xl p-5 mt-4 shadow-soft">
               <h3 className="text-lg font-extrabold">✏️ Edit Profile</h3>
-              {profileNeedsMigration && <p className="text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-2xl px-4 py-2 mt-2">Profile editing will switch on after the owner runs database migration 0005. Your purchases and orders below already work.</p>}
+              {profileNeedsMigration && <p className="text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-2xl px-4 py-2 mt-2">{isAdmin ? 'Profile editing will switch on after the owner runs database migration 0005. Your purchases and orders below already work.' : 'Profile editing is temporarily unavailable. Your purchases and orders below already work.'}</p>}
               <div className="grid sm:grid-cols-2 gap-3 mt-3">
                 <div>
                   <label className="block font-bold text-sm mb-1">Full name *</label>
@@ -651,7 +673,7 @@ export default function App() {
                   ['💳 Payments', 'Manual UPI QR is active. Razorpay code is dormant until KYC/keys are ready.']]
                   .map(([t, d]) => <div key={t} className="bg-white rounded-3xl p-5 shadow-soft"><div className="font-extrabold text-lg">{t}</div><p className="text-slate-600 mt-1">{d}</p></div>)}
               </div>
-            </>) : <p className="mt-4 bg-white rounded-3xl p-5 shadow-soft">Access denied. Only the owner admin account ({ADMIN_EMAIL}) can open the admin panel.</p>}
+            </>) : <p className="mt-4 bg-white rounded-3xl p-5 shadow-soft">Access denied. This area is for the admin only.</p>}
           </section>
         )}
       </main>
@@ -683,7 +705,7 @@ export default function App() {
                 ? <iframe title="viewer" src={viewer.url} className="w-full h-[70vh]" />
                 : <div className="p-6"><Cover item={viewer.item} large /><p className="mt-4 text-slate-600">{viewer.note}</p></div>}
               <div className="pointer-events-none absolute inset-0 flex items-center justify-center rotate-[-24deg] text-violet-600/25 font-extrabold text-xl text-center px-6">
-                {user?.email || 'studyhubowner@gmail.com'} · StudyHub
+                {user?.email || 'StudyHub Student'} · StudyHub
               </div>
             </div>
             <p className="p-4 text-sm text-slate-500">🔒 Licensed for viewing inside StudyHub only. Please do not share screenshots — your email is watermarked on every page.</p>
