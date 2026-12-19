@@ -87,6 +87,11 @@ function cleanDisplaySubject(subject, title) {
   return cleaned;
 }
 
+const SETTINGS_LABELS = {
+  en: { settings:'Settings & Support', account:'Account Settings', accountSub:'Update your student details', password:'Change Password', passwordSub:'Keep your account secure', notifications:'Notifications', dark:'Dark Mode', language:'App Language', help:'Help & Support', helpSub:'Get assistance or report an issue', feedback:'Send Feedback', feedbackSub:'Help us improve StudyHub', about:'About StudyHub', logout:'Logout', companion:'Your Study Companion' },
+  hi: { settings:'सेटिंग्स और सहायता', account:'खाता सेटिंग्स', accountSub:'अपनी छात्र जानकारी अपडेट करें', password:'पासवर्ड बदलें', passwordSub:'अपना खाता सुरक्षित रखें', notifications:'सूचनाएँ', dark:'डार्क मोड', language:'ऐप भाषा', help:'सहायता', helpSub:'मदद पाएँ या समस्या बताएँ', feedback:'फीडबैक भेजें', feedbackSub:'StudyHub को बेहतर बनाने में मदद करें', about:'StudyHub के बारे में', logout:'लॉगआउट', companion:'आपका अध्ययन साथी' },
+  mr: { settings:'सेटिंग्ज आणि मदत', account:'खाते सेटिंग्ज', accountSub:'तुमची विद्यार्थी माहिती अपडेट करा', password:'पासवर्ड बदला', passwordSub:'तुमचे खाते सुरक्षित ठेवा', notifications:'सूचना', dark:'डार्क मोड', language:'अॅप भाषा', help:'मदत', helpSub:'मदत मिळवा किंवा समस्या कळवा', feedback:'अभिप्राय पाठवा', feedbackSub:'StudyHub सुधारण्यास मदत करा', about:'StudyHub बद्दल', logout:'लॉगआउट', companion:'तुमचा अभ्यास साथी' },
+};
 const fmtDate = (v) => v ? new Date(v).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
 const initialsOf = (name, email) => {
   const src = cleanName(name) || (email || '').split('@')[0].replace(/[^a-zA-Z ]/g, ' ');
@@ -143,7 +148,17 @@ export default function App() {
   const [adminPayments, setAdminPayments] = useState([]);
   const [reviewing, setReviewing] = useState(null);
   const [profile, setProfile] = useState(null);
-  const [profileForm, setProfileForm] = useState({ fullName: '', phone: '' });
+  const [profileForm, setProfileForm] = useState({ fullName: '', phone: '', course: '', university: '', avatarUrl: '' });
+  const [profileExtraNeedsMigration, setProfileExtraNeedsMigration] = useState(false);
+  const [showAchievements, setShowAchievements] = useState(false);
+  const [showContribute, setShowContribute] = useState(false);
+  const [contribution, setContribution] = useState({ title: '', type: 'Notes', link: '', note: '' });
+  const [feedbackText, setFeedbackText] = useState('');
+  const [showFeedback, setShowFeedback] = useState(false);
+  const [showPasswordForm, setShowPasswordForm] = useState(false);
+  const [passwordForm, setPasswordForm] = useState({ next: '', confirm: '' });
+  const [changingPassword, setChangingPassword] = useState(false);
+  const [language, setLanguage] = useState(() => localStorage.getItem('sh_language') || 'en');
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileNeedsMigration, setProfileNeedsMigration] = useState(false);
   const [accountLoading, setAccountLoading] = useState(false);
@@ -159,6 +174,7 @@ export default function App() {
 
   useEffect(() => { localStorage.setItem('sh_cart', JSON.stringify(cart)); }, [cart]);
   useEffect(() => { localStorage.setItem('sh_dark', darkMode ? '1' : '0'); document.documentElement.dataset.theme = darkMode ? 'dark' : 'light'; }, [darkMode]);
+  useEffect(() => { localStorage.setItem('sh_language', language); }, [language]);
   useEffect(() => { localStorage.setItem('sh_notifications', notifications ? '1' : '0'); }, [notifications]);
   useEffect(() => { localStorage.setItem('sh_saved_resources', JSON.stringify(savedResources)); }, [savedResources]);
   const toggleSavedResource = (r) => setSavedResources(prev => prev.some(x => x.id === r.id) ? prev.filter(x => x.id !== r.id) : [r, ...prev]);
@@ -271,28 +287,31 @@ export default function App() {
 
   async function loadProfile() {
     if (!supabase || !user) { setProfile(null); return null; }
+    const localExtra = (() => { try { return JSON.parse(localStorage.getItem('sh_profile_extra_' + user.id) || '{}'); } catch { return {}; } })();
     let { data, error } = await supabase.from('profiles')
-      .select('id, email, role, suspended, created_at, full_name, phone')
+      .select('id, email, role, suspended, created_at, full_name, phone, course, university, avatar_url')
       .eq('id', user.id).maybeSingle();
     if (error) {
-      // Migration 0005 not run yet: fall back to the pre-profile columns so
-      // the page still works; editing unlocks after 0005 runs.
-      setProfileNeedsMigration(true);
-      ({ data } = await supabase.from('profiles')
-        .select('id, email, role, suspended, created_at')
+      // Migration 0006 not run yet: course/university/avatar fall back to
+      // this device; name/phone still load from migration 0005 columns.
+      setProfileExtraNeedsMigration(true);
+      ({ data, error } = await supabase.from('profiles')
+        .select('id, email, role, suspended, created_at, full_name, phone')
         .eq('id', user.id).maybeSingle());
-    } else setProfileNeedsMigration(false);
-    const prof = data || { email: user.email, role: isAdmin ? 'admin' : 'student', created_at: user.created_at };
+      if (error) {
+        setProfileNeedsMigration(true);
+        ({ data } = await supabase.from('profiles')
+          .select('id, email, role, suspended, created_at')
+          .eq('id', user.id).maybeSingle());
+      } else setProfileNeedsMigration(false);
+    } else { setProfileExtraNeedsMigration(false); setProfileNeedsMigration(false); }
+    const prof = { ...(data || { email: user.email, role: isAdmin ? 'admin' : 'student', created_at: user.created_at }),
+      course: data?.course || localExtra.course || '', university: data?.university || localExtra.university || '',
+      avatar_url: data?.avatar_url || localExtra.avatarUrl || '' };
     setProfile(prof);
-    setProfileForm({ fullName: prof.full_name || '', phone: prof.phone || '' });
-    // Prefill checkout name/phone from the profile (only empty fields, so
-    // anything the student already typed is never overwritten).
+    setProfileForm({ fullName: prof.full_name || '', phone: prof.phone || '', course: prof.course || '', university: prof.university || '', avatarUrl: prof.avatar_url || '' });
     if (prof.full_name || prof.phone) {
-      setPayForm(prev => ({
-        ...prev,
-        payerName: prev.payerName || prof.full_name || '',
-        payerPhone: prev.payerPhone || prof.phone || '',
-      }));
+      setPayForm(prev => ({ ...prev, payerName: prev.payerName || prof.full_name || '', payerPhone: prev.payerPhone || prof.phone || '' }));
     }
     return prof;
   }
@@ -318,18 +337,43 @@ export default function App() {
     if (fullName.length < 2) { setMsg('Please enter your full name (at least 2 characters).'); return; }
     const phone = normalizePhone(profileForm.phone);
     if (!phone) { setMsg('Please enter a valid 10-digit Indian mobile / WhatsApp number.'); return; }
+    const course = cleanName(profileForm.course).slice(0, 80);
+    const university = cleanName(profileForm.university).slice(0, 120);
+    const avatarUrl = (profileForm.avatarUrl || '').trim().slice(0, 500);
+    if (avatarUrl && !/^https:\/\//i.test(avatarUrl)) { setMsg('Avatar photo link must start with https://'); return; }
     setSavingProfile(true);
-    // Only full_name + phone are sent — the database grants/trigger reject
-    // any attempt to change email, role or suspension from the client.
-    const { data, error } = await supabase.from('profiles')
-      .update({ full_name: fullName, phone }).eq('id', user.id)
-      .select('id, email, role, suspended, created_at, full_name, phone').single();
+    let { data, error } = await supabase.from('profiles')
+      .update({ full_name: fullName, phone, course: course || null, university: university || null, avatar_url: avatarUrl || null })
+      .eq('id', user.id)
+      .select('id, email, role, suspended, created_at, full_name, phone, course, university, avatar_url').single();
+    if (error) {
+      // Migration 0006 pending: save name/phone to DB, extra fields locally.
+      const retry = await supabase.from('profiles').update({ full_name: fullName, phone }).eq('id', user.id)
+        .select('id, email, role, suspended, created_at, full_name, phone').single();
+      if (!retry.error) {
+        localStorage.setItem('sh_profile_extra_' + user.id, JSON.stringify({ course, university, avatarUrl }));
+        data = { ...retry.data, course, university, avatar_url: avatarUrl }; error = null;
+        setProfileExtraNeedsMigration(true);
+      } else error = retry.error;
+    }
     setSavingProfile(false);
     if (error) { setMsg(friendlyError(error, 'Could not save your profile.', isAdmin)); return; }
     setProfile(data);
-    setProfileForm({ fullName: data.full_name || '', phone: data.phone || '' });
+    setProfileForm({ fullName: data.full_name || '', phone: data.phone || '', course: data.course || '', university: data.university || '', avatarUrl: data.avatar_url || '' });
     setPayForm(prev => ({ ...prev, payerName: data.full_name || prev.payerName, payerPhone: data.phone || prev.payerPhone }));
     setMsg('✅ Profile saved.');
+  }
+  async function changePassword(e) {
+    e.preventDefault();
+    if (!supabase || !user) { setPage('login'); return; }
+    if (passwordForm.next.length < 6) { setMsg('New password must be at least 6 characters.'); return; }
+    if (passwordForm.next !== passwordForm.confirm) { setMsg('New password and confirm password do not match.'); return; }
+    setChangingPassword(true);
+    const { error } = await supabase.auth.updateUser({ password: passwordForm.next });
+    setChangingPassword(false);
+    if (error) { setMsg(friendlyError(error, 'Could not change password.', isAdmin)); return; }
+    setPasswordForm({ next: '', confirm: '' }); setShowPasswordForm(false);
+    setMsg('✅ Password changed successfully.');
   }
   async function loadAdminPayments() {
     if (!supabase || !isAdmin) { setAdminPayments([]); return; }
@@ -488,6 +532,18 @@ export default function App() {
     const mp = Array.isArray(o.manual_payments) ? o.manual_payments[0] : o.manual_payments;
     return o.status === 'pending_approval' || mp?.status === 'pending';
   }).length;
+  const downloadsCount = myPurchases.length + savedResources.length;
+  const projectsCount = myPurchases.filter(pr => /project/i.test(products.find(x => x.id === pr.product_id)?.type || '')).length
+    + savedResources.filter(r => r.section === 'micro').length;
+  const achievements = [
+    ['🌱', 'First Step', 'Save or purchase your first resource', downloadsCount >= 1],
+    ['📚', 'Bookworm', '5 downloads / saved resources', downloadsCount >= 5],
+    ['🔖', 'Collector', '10 saved bookmarks', savedResources.length >= 10],
+    ['💻', 'Project Builder', '1 project purchased or saved', projectsCount >= 1],
+    ['🏆', 'Study Champion', '25 downloads / saved resources', downloadsCount >= 25],
+    ['👑', 'Premium Learner', '3 premium purchases', myPurchases.length >= 3],
+  ];
+  const L = SETTINGS_LABELS[language] || SETTINGS_LABELS.en;
   const totalSpent = myOrders.filter(o => o.status === 'paid')
     .reduce((sum, o) => sum + Number(o.amount_paise || 0) / 100, 0);
 
@@ -754,57 +810,108 @@ export default function App() {
             </div>
           </section>
         ) : (
-          <section className="py-8 w-full max-w-none md:max-w-3xl mx-auto">
-            <h2 className="text-3xl font-extrabold">My Profile</h2>
-
-            {/* Profile header */}
-            <div className="mt-4 rounded-3xl p-5 sm:p-6 text-white bg-[linear-gradient(145deg,#2e1065,#6d28d9_60%,#9333ea)] shadow-soft">
-              <div className="flex flex-wrap items-center gap-4">
-                <div className="w-16 h-16 sm:w-20 sm:h-20 shrink-0 rounded-full bg-white/25 border-2 border-white/60 flex items-center justify-center text-2xl sm:text-3xl font-extrabold">
-                  {initialsOf(profile?.full_name, user.email)}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="text-xl sm:text-2xl font-extrabold break-words [overflow-wrap:anywhere] line-clamp-2">{profile?.full_name || 'StudyHub Student'}</div>
-                  <div className="text-sm opacity-90 break-all">📧 {user.email}</div>
-                  <div className="text-sm opacity-90">📱 {profile?.phone || 'Phone not added yet'}</div>
-                  <div className="text-sm opacity-90">🗓️ Member since {fmtDate(profile?.created_at || user.created_at)}</div>
-                </div>
-                <div className="flex flex-col gap-2">
-                  <span className="px-3 py-1 rounded-full bg-white text-violet-700 text-xs font-extrabold text-center">{(profile?.role || (isAdmin ? 'admin' : 'student')) === 'admin' ? '👑 Admin' : '🎓 Student'}</span>
-                  <span className={`px-3 py-1 rounded-full text-xs font-extrabold text-center ${profile?.suspended ? 'bg-pink-600 text-white' : 'bg-emerald-500 text-white'}`}>{profile?.suspended ? '⛔ Suspended' : '✅ Active'}</span>
-                </div>
-              </div>
-              {profile?.suspended && <p className="mt-3 text-sm font-semibold bg-black/20 rounded-2xl px-4 py-2">Your account is suspended. Please contact support on Telegram @StudyHubOwner.</p>}
-              {isAdmin && <button onClick={() => setPage('admin')} className="mt-4 px-5 py-2.5 rounded-full bg-white text-violet-700 font-extrabold">Open Admin Dashboard</button>}
+          <section className="py-5 w-full max-w-none md:max-w-3xl mx-auto">
+            <div className="flex items-center gap-3 w-full">
+              <button aria-label="Back" onClick={() => setPage('home')} className="w-10 h-10 shrink-0 rounded-full bg-white shadow-sm font-black">←</button>
+              <h2 className="flex-1 text-center text-2xl sm:text-3xl font-black">My Profile</h2>
+              <button aria-label="Settings" onClick={() => setPage('settings')} className="w-10 h-10 shrink-0 rounded-full bg-white shadow-sm text-xl">⚙️</button>
             </div>
 
-            {/* Stats */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-4 text-center">
-              {[['📚', myPurchases.length, 'Purchased items'],
-                ['🧾', myOrders.length, 'Total orders'],
-                ['⏳', pendingPayments, 'Pending payments'],
-                ['💰', inr(totalSpent), 'Total spent']].map(([icon, value, label]) => (
-                <div key={label} className="bg-white rounded-3xl p-4 shadow-soft">
-                  <div className="text-2xl">{icon}</div>
-                  <div className="text-xl font-extrabold mt-1">{value}</div>
+            {/* Profile header — screenshot style */}
+            <div className="mt-5 bg-white rounded-[2rem] p-6 shadow-soft text-center w-full max-w-none overflow-hidden">
+              <div className="relative w-28 h-28 mx-auto">
+                {profile?.avatar_url
+                  ? <img src={profile.avatar_url} alt="Profile" className="w-28 h-28 rounded-full object-cover border-4 border-violet-100" onError={e => { e.currentTarget.style.display = 'none'; }} />
+                  : <div className="w-28 h-28 rounded-full bg-gradient-to-br from-violet-100 to-indigo-200 text-violet-800 border-4 border-violet-100 flex items-center justify-center text-4xl font-black">{initialsOf(profile?.full_name, user.email)}</div>}
+                <a href="#edit-profile" aria-label="Edit profile" className="absolute bottom-1 right-1 w-9 h-9 rounded-full bg-violet-700 text-white flex items-center justify-center shadow-soft">✏️</a>
+              </div>
+              <div className="mt-3 text-2xl font-black break-words [overflow-wrap:anywhere] line-clamp-2">{profile?.full_name || 'StudyHub Student'}</div>
+              <div className="text-slate-600 font-semibold break-words [overflow-wrap:anywhere]">{profile?.course || 'Add your course below'}</div>
+              <div className="text-slate-500 break-words [overflow-wrap:anywhere]">{profile?.university || 'Add your university / board below'}</div>
+              <div className="text-sm text-slate-500 break-all mt-1">📧 {user.email} · 📱 {profile?.phone || 'Phone not added'} · 🗓️ Member since {fmtDate(profile?.created_at || user.created_at)}</div>
+              <div className="mt-3 flex flex-wrap justify-center gap-2">
+                <span className="px-6 py-2 rounded-full bg-gradient-to-r from-violet-800 to-violet-600 text-white font-extrabold">{(profile?.role || (isAdmin ? 'admin' : 'student')) === 'admin' ? '👑 Admin' : '🎓 Student'}</span>
+                <span className={`px-4 py-2 rounded-full text-sm font-extrabold ${profile?.suspended ? 'bg-pink-100 text-pink-700' : 'bg-emerald-100 text-emerald-700'}`}>{profile?.suspended ? '⛔ Suspended' : '✅ Active'}</span>
+              </div>
+              {profile?.suspended && <p className="mt-3 text-sm font-semibold bg-pink-50 rounded-2xl px-4 py-2">Your account is suspended. Please contact support on Telegram @StudyHubOwner.</p>}
+              {isAdmin && <button onClick={() => setPage('admin')} className="mt-4 px-5 py-2.5 rounded-full bg-violet-100 text-violet-800 font-extrabold">Open Admin Dashboard</button>}
+            </div>
+
+            {/* Stats — Downloads / Saved / Projects */}
+            <div className="grid grid-cols-3 gap-3 mt-4 text-center w-full">
+              {[['⬇️', downloadsCount, 'Downloads', () => setPage('downloads')],
+                ['🔖', savedResources.length, 'Saved', () => setPage('downloads')],
+                ['📊', projectsCount, 'Projects', () => goLibrary('micro')]].map(([icon, value, label, action]) => (
+                <button key={label} onClick={action} className="bg-white rounded-3xl p-4 shadow-soft min-w-0">
+                  <div className="text-2xl text-violet-700">{icon}</div>
+                  <div className="text-2xl font-black mt-1">{value}</div>
                   <div className="text-xs font-semibold text-slate-500">{label}</div>
-                </div>
+                </button>
               ))}
+            </div>
+            <div className="grid grid-cols-3 gap-3 mt-3 text-center text-xs font-semibold text-slate-500">
+              <div className="bg-violet-50 rounded-2xl py-2 px-1">📚 {myPurchases.length} purchased</div>
+              <div className="bg-violet-50 rounded-2xl py-2 px-1">🧾 {myOrders.length} orders · ⏳ {pendingPayments} pending</div>
+              <div className="bg-violet-50 rounded-2xl py-2 px-1">💰 {inr(totalSpent)} spent</div>
+            </div>
+
+            {/* Activity / Contributions / Achievements */}
+            <div className="bg-white rounded-[2rem] shadow-soft mt-4 overflow-hidden divide-y divide-violet-50 w-full">
+              <button onClick={() => setPage('downloads')} className="w-full flex items-center gap-4 p-5 text-left min-w-0">
+                <span className="text-2xl">🗂️</span><span className="flex-1 min-w-0"><b className="block">My Activity</b><span className="text-sm text-slate-500">Your downloads and views</span></span><span className="font-black text-slate-400">›</span>
+              </button>
+              <button onClick={() => setShowContribute(v => !v)} className="w-full flex items-center gap-4 p-5 text-left min-w-0">
+                <span className="text-2xl">👥</span><span className="flex-1 min-w-0"><b className="block">My Contributions</b><span className="text-sm text-slate-500">Upload notes, PYQs or projects</span></span><span className="font-black text-slate-400">›</span>
+              </button>
+              {showContribute && (
+                <form className="p-5 bg-violet-50/60" onSubmit={e => { e.preventDefault();
+                  const text = encodeURIComponent(`StudyHub Contribution\nName: ${profile?.full_name || user.email}\nType: ${contribution.type}\nTitle: ${contribution.title}\nLink: ${contribution.link}\nNote: ${contribution.note}`);
+                  window.open(`https://t.me/StudyHubOwner?text=${text}`, '_blank');
+                  setMsg('Contribution opened in Telegram — send it to admin for review. Nothing is published without admin approval.');
+                }}>
+                  <p className="text-sm text-slate-600">Share your notes/PYQ/project link. Admin reviews first — nothing publishes automatically. You can also email <a className="font-bold text-violet-700" href="mailto:studyhubowner@gmail.com">studyhubowner@gmail.com</a>.</p>
+                  <div className="grid sm:grid-cols-2 gap-3 mt-3">
+                    <input required value={contribution.title} onChange={e => setContribution({ ...contribution, title: e.target.value })} placeholder="Title e.g. DBMS Unit 3 Notes" className="w-full border rounded-full px-4 py-3 bg-white" />
+                    <select value={contribution.type} onChange={e => setContribution({ ...contribution, type: e.target.value })} className="w-full border rounded-full px-4 py-3 bg-white">
+                      <option>Notes</option><option>PYQ</option><option>Micro Project</option><option>Project</option>
+                    </select>
+                    <input required type="url" value={contribution.link} onChange={e => setContribution({ ...contribution, link: e.target.value })} placeholder="Google Drive link (anyone with link can view)" className="w-full border rounded-full px-4 py-3 bg-white sm:col-span-2" />
+                    <input value={contribution.note} onChange={e => setContribution({ ...contribution, note: e.target.value })} placeholder="Board / semester / subject (optional)" className="w-full border rounded-full px-4 py-3 bg-white sm:col-span-2" />
+                  </div>
+                  <button className="mt-3 bg-violet-700 text-white px-7 py-3 rounded-full font-extrabold">✈️ Send to Admin for Review</button>
+                </form>
+              )}
+              <button onClick={() => setShowAchievements(v => !v)} className="w-full flex items-center gap-4 p-5 text-left min-w-0">
+                <span className="text-2xl">🏆</span><span className="flex-1 min-w-0"><b className="block">Achievements</b><span className="text-sm text-slate-500">Badges and learning milestones · {achievements.filter(a => a[3]).length}/{achievements.length} unlocked</span></span><span className="font-black text-slate-400">›</span>
+              </button>
+              {showAchievements && (
+                <div className="p-5 bg-violet-50/60 grid sm:grid-cols-2 gap-3">
+                  {achievements.map(([icon, title, desc, unlocked]) => (
+                    <div key={title} className={`rounded-3xl p-4 ${unlocked ? 'bg-white shadow-sm' : 'bg-white/60 opacity-60'}`}>
+                      <div className="text-3xl">{icon}</div><b className="block mt-1">{title} {unlocked ? '✅' : '🔒'}</b>
+                      <span className="text-sm text-slate-500">{desc}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
 
             {/* Edit profile */}
-            <form onSubmit={saveProfile} className="bg-white rounded-3xl p-5 mt-4 shadow-soft">
+            <form id="edit-profile" onSubmit={saveProfile} className="bg-white rounded-3xl p-5 mt-4 shadow-soft w-full">
               <h3 className="text-lg font-extrabold">✏️ Edit Profile</h3>
               {profileNeedsMigration && <p className="text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-2xl px-4 py-2 mt-2">{isAdmin ? 'Profile editing will switch on after the owner runs database migration 0005. Your purchases and orders below already work.' : 'Profile editing is temporarily unavailable. Your purchases and orders below already work.'}</p>}
+              {profileExtraNeedsMigration && !profileNeedsMigration && isAdmin && <p className="text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-2xl px-4 py-2 mt-2">Admin: run migration 0006 so course/university/avatar save for all devices. Until then they save on this device only.</p>}
               <div className="grid sm:grid-cols-2 gap-3 mt-3">
-                <div>
-                  <label className="block font-bold text-sm mb-1">Full name *</label>
-                  <input required minLength={2} value={profileForm.fullName} onChange={e => setProfileForm({ ...profileForm, fullName: e.target.value })} placeholder="Your full name" autoComplete="name" className="w-full border rounded-full px-4 py-3" />
-                </div>
-                <div>
-                  <label className="block font-bold text-sm mb-1">Phone / WhatsApp *</label>
-                  <input required type="tel" inputMode="tel" value={profileForm.phone} onChange={e => setProfileForm({ ...profileForm, phone: e.target.value })} placeholder="10-digit mobile number" autoComplete="tel" className="w-full border rounded-full px-4 py-3" />
-                </div>
+                <div><label className="block font-bold text-sm mb-1">Full name *</label>
+                  <input required minLength={2} value={profileForm.fullName} onChange={e => setProfileForm({ ...profileForm, fullName: e.target.value })} placeholder="Your full name" autoComplete="name" className="w-full border rounded-full px-4 py-3" /></div>
+                <div><label className="block font-bold text-sm mb-1">Phone / WhatsApp *</label>
+                  <input required type="tel" inputMode="tel" value={profileForm.phone} onChange={e => setProfileForm({ ...profileForm, phone: e.target.value })} placeholder="10-digit mobile number" autoComplete="tel" className="w-full border rounded-full px-4 py-3" /></div>
+                <div><label className="block font-bold text-sm mb-1">Course</label>
+                  <input value={profileForm.course} onChange={e => setProfileForm({ ...profileForm, course: e.target.value })} placeholder="e.g. TE Computer Engineering" className="w-full border rounded-full px-4 py-3" /></div>
+                <div><label className="block font-bold text-sm mb-1">University / Board</label>
+                  <input value={profileForm.university} onChange={e => setProfileForm({ ...profileForm, university: e.target.value })} placeholder="e.g. DBATU University / MSBTE" className="w-full border rounded-full px-4 py-3" /></div>
+                <div className="sm:col-span-2"><label className="block font-bold text-sm mb-1">Avatar photo link (optional)</label>
+                  <input type="url" value={profileForm.avatarUrl} onChange={e => setProfileForm({ ...profileForm, avatarUrl: e.target.value })} placeholder="https://… your photo link" className="w-full border rounded-full px-4 py-3" /></div>
               </div>
               <label className="block font-bold text-sm mb-1 mt-3">Email (cannot be changed)</label>
               <input disabled value={user.email} className="w-full border rounded-full px-4 py-3 bg-slate-50 text-slate-500" />
@@ -903,20 +1010,56 @@ export default function App() {
         )}
 
         {page === 'settings' && (
-          <section className="py-6 w-full max-w-none md:max-w-2xl mx-auto">
-            <div className="flex items-center gap-3"><button onClick={()=>setPage(user?'account':'home')} className="w-10 h-10 rounded-full bg-white shadow-sm font-black">←</button><h2 className="text-2xl sm:text-3xl font-black">Settings &amp; Support</h2></div>
-            <div className="bg-white rounded-[2rem] shadow-sm mt-5 overflow-hidden divide-y divide-violet-50">
-              <button onClick={()=>setPage(user?'account':'login')} className="w-full flex items-center gap-4 p-5 text-left"><span>👤</span><span className="flex-1"><b className="block">Account Settings</b><span className="text-sm text-slate-500">Update your student details</span></span><span>›</span></button>
-              <button onClick={()=>{ if(user){setAuth(a=>({...a,email:user.email})); setMsg('Use Forgot Password on the login screen to receive a secure reset email.');} setPage('login'); }} className="w-full flex items-center gap-4 p-5 text-left"><span>🔒</span><span className="flex-1"><b className="block">Change Password</b><span className="text-sm text-slate-500">Keep your account secure</span></span><span>›</span></button>
-              <div className="flex items-center gap-4 p-5"><span>🔔</span><span className="flex-1"><b className="block">Notifications</b><span className="text-sm text-slate-500">Uploads &amp; payment updates on this device</span></span><button role="switch" aria-checked={notifications} onClick={()=>setNotifications(!notifications)} className={`w-14 h-8 rounded-full p-1 transition ${notifications?'bg-violet-700':'bg-slate-300'}`}><span className={`block w-6 h-6 rounded-full bg-white transition ${notifications?'translate-x-6':''}`}/></button></div>
-              <div className="flex items-center gap-4 p-5"><span>🌙</span><span className="flex-1"><b className="block">Dark Mode</b><span className="text-sm text-slate-500">Deep purple night theme</span></span><button role="switch" aria-checked={darkMode} onClick={()=>setDarkMode(!darkMode)} className={`w-14 h-8 rounded-full p-1 transition ${darkMode?'bg-violet-700':'bg-slate-300'}`}><span className={`block w-6 h-6 rounded-full bg-white transition ${darkMode?'translate-x-6':''}`}/></button></div>
-              <div className="flex items-center gap-4 p-5"><span>🌐</span><span className="flex-1"><b className="block">App Language</b><span className="text-sm text-slate-500">English</span></span><span>›</span></div>
-              <a href={TELEGRAM} target="_blank" rel="noreferrer" className="flex items-center gap-4 p-5"><span>❓</span><span className="flex-1"><b className="block">Help &amp; Support</b><span className="text-sm text-slate-500">Telegram @StudyHubOwner</span></span><span>›</span></a>
-              <a href="mailto:studyhubowner@gmail.com" className="flex items-center gap-4 p-5"><span>✉️</span><span className="flex-1"><b className="block">Send Feedback</b><span className="text-sm text-slate-500">studyhubowner@gmail.com</span></span><span>›</span></a>
-              <div className="flex items-center gap-4 p-5"><span>ℹ️</span><span className="flex-1"><b className="block">About StudyHub</b><span className="text-sm text-slate-500">Notes • PYQs • Projects · Version 1.0.0</span></span></div>
-              {user && <button onClick={async()=>{await supabase?.auth.signOut(); setUser(null); setProfile(null); setPage('home'); setMsg('Logged out. See you soon!');}} className="w-full flex items-center gap-4 p-5 text-left text-red-600"><span>↩️</span><b>Logout</b></button>}
+          <section className="py-5 w-full max-w-none md:max-w-2xl mx-auto">
+            <div className="flex items-center gap-3 w-full">
+              <button aria-label="Back" onClick={() => setPage(user ? 'account' : 'home')} className="w-10 h-10 shrink-0 rounded-full bg-white shadow-sm font-black">←</button>
+              <h2 className="flex-1 text-center text-2xl sm:text-3xl font-black">{L.settings}</h2>
+              <span className="w-10 shrink-0" />
             </div>
-            <div className="text-center mt-8"><div className="text-5xl">🎓</div><div className="text-2xl font-black">Study<span className="text-violet-600">Hub</span></div><p className="text-sm text-slate-500">Your Study Companion</p></div>
+            <div className="bg-white rounded-[2rem] shadow-soft mt-5 overflow-hidden divide-y divide-violet-50 w-full max-w-none">
+              <button onClick={() => setPage(user ? 'account' : 'login')} className="w-full flex items-center gap-4 p-5 text-left min-w-0"><span className="text-xl">👤</span><span className="flex-1 min-w-0"><b className="block">{L.account}</b><span className="text-sm text-slate-500">{L.accountSub}</span></span><span className="font-black text-slate-400">›</span></button>
+              <button onClick={() => user ? setShowPasswordForm(v => !v) : setPage('login')} className="w-full flex items-center gap-4 p-5 text-left min-w-0"><span className="text-xl">🔒</span><span className="flex-1 min-w-0"><b className="block">{L.password}</b><span className="text-sm text-slate-500">{L.passwordSub}</span></span><span className="font-black text-slate-400">›</span></button>
+              {showPasswordForm && user && (
+                <form onSubmit={changePassword} className="p-5 bg-violet-50/60">
+                  <div className="grid sm:grid-cols-2 gap-3">
+                    <input required type="password" autoComplete="new-password" value={passwordForm.next} onChange={e => setPasswordForm({ ...passwordForm, next: e.target.value })} placeholder="New password (min 6 characters)" className="w-full border rounded-full px-4 py-3 bg-white" />
+                    <input required type="password" autoComplete="new-password" value={passwordForm.confirm} onChange={e => setPasswordForm({ ...passwordForm, confirm: e.target.value })} placeholder="Confirm new password" className="w-full border rounded-full px-4 py-3 bg-white" />
+                  </div>
+                  <button disabled={changingPassword} className="mt-3 bg-violet-700 text-white px-7 py-3 rounded-full font-extrabold disabled:opacity-40">{changingPassword ? 'Changing…' : '🔒 Change Password'}</button>
+                </form>
+              )}
+              <div className="flex items-center gap-4 p-5 min-w-0"><span className="text-xl">🔔</span><span className="flex-1 min-w-0"><b className="block">{L.notifications}</b><span className="text-sm text-slate-500">Uploads &amp; payment updates on this device</span></span><button role="switch" aria-checked={notifications} aria-label="Notifications" onClick={() => setNotifications(!notifications)} className={`w-14 h-8 shrink-0 rounded-full p-1 transition ${notifications ? 'bg-violet-700' : 'bg-slate-300'}`}><span className={`block w-6 h-6 rounded-full bg-white transition ${notifications ? 'translate-x-6' : ''}`} /></button></div>
+              <div className="flex items-center gap-4 p-5 min-w-0"><span className="text-xl">🌙</span><span className="flex-1 min-w-0"><b className="block">{L.dark}</b><span className="text-sm text-slate-500">Deep purple night theme</span></span><button role="switch" aria-checked={darkMode} aria-label="Dark mode" onClick={() => setDarkMode(!darkMode)} className={`w-14 h-8 shrink-0 rounded-full p-1 transition ${darkMode ? 'bg-violet-700' : 'bg-slate-300'}`}><span className={`block w-6 h-6 rounded-full bg-white transition ${darkMode ? 'translate-x-6' : ''}`} /></button></div>
+              <div className="flex items-center gap-4 p-5 min-w-0"><span className="text-xl">🌐</span><span className="flex-1 min-w-0"><b className="block">{L.language}</b><span className="text-sm text-slate-500">{language === 'hi' ? 'हिन्दी' : language === 'mr' ? 'मराठी' : 'English'}</span></span>
+                <select aria-label="App language" value={language} onChange={e => setLanguage(e.target.value)} className="border border-violet-100 rounded-full px-3 py-2 bg-violet-50 font-bold">
+                  <option value="en">English</option><option value="hi">हिन्दी</option><option value="mr">मराठी</option>
+                </select></div>
+            </div>
+
+            <div className="bg-white rounded-[2rem] shadow-soft mt-4 overflow-hidden divide-y divide-violet-50 w-full max-w-none">
+              <a href={TELEGRAM} target="_blank" rel="noreferrer" className="flex items-center gap-4 p-5 min-w-0"><span className="text-xl">❓</span><span className="flex-1 min-w-0"><b className="block">{L.help}</b><span className="text-sm text-slate-500">{L.helpSub} · Telegram @StudyHubOwner</span></span><span className="font-black text-slate-400">›</span></a>
+              <button onClick={() => setShowFeedback(v => !v)} className="w-full flex items-center gap-4 p-5 text-left min-w-0"><span className="text-xl">✉️</span><span className="flex-1 min-w-0"><b className="block">{L.feedback}</b><span className="text-sm text-slate-500">{L.feedbackSub}</span></span><span className="font-black text-slate-400">›</span></button>
+              {showFeedback && (
+                <form className="p-5 bg-violet-50/60" onSubmit={e => { e.preventDefault();
+                  window.location.href = `mailto:studyhubowner@gmail.com?subject=${encodeURIComponent('StudyHub Feedback')}&body=${encodeURIComponent(feedbackText)}`;
+                }}>
+                  <textarea required value={feedbackText} onChange={e => setFeedbackText(e.target.value)} rows={4} placeholder="Write your feedback…" className="w-full border rounded-3xl px-4 py-3 bg-white" />
+                  <div className="flex flex-wrap gap-2 mt-3">
+                    <button className="bg-violet-700 text-white px-7 py-3 rounded-full font-extrabold">✉️ Send by Email</button>
+                    <a className="px-7 py-3 rounded-full bg-sky-500 text-white font-extrabold" href={TELEGRAM} target="_blank" rel="noreferrer">✈️ Telegram</a>
+                  </div>
+                </form>
+              )}
+              <div className="flex items-center gap-4 p-5 min-w-0"><span className="text-xl">ℹ️</span><span className="flex-1 min-w-0"><b className="block">{L.about}</b><span className="text-sm text-slate-500">Notes • PYQs • Projects · App version 1.0.0</span></span><span className="font-black text-slate-400">›</span></div>
+              {user && <button onClick={async () => { await supabase?.auth.signOut(); setUser(null); setProfile(null); setPage('home'); setMsg('Logged out. See you soon!'); }} className="w-full flex items-center gap-4 p-5 text-left text-red-600 min-w-0"><span className="text-xl">↩️</span><b>{L.logout}</b></button>}
+            </div>
+
+            <div className="mt-6 rounded-[2rem] overflow-hidden bg-[linear-gradient(180deg,#ede9fe,#c4b5fd)] text-center pt-8 pb-6 px-4 w-full">
+              <div className="text-6xl">🎓</div>
+              <div className="text-3xl font-black text-violet-950 mt-1">Study<span className="text-violet-700">Hub</span></div>
+              <p className="text-sm font-semibold text-violet-900/70">{L.companion}</p>
+              <svg viewBox="0 0 400 40" className="w-full h-8 mt-3" preserveAspectRatio="none" aria-hidden="true"><path d="M0 25 Q 60 5 120 20 T 240 18 T 400 22 L400 40 L0 40 Z" fill="#7c3aed" opacity="0.35" /><path d="M0 32 Q 80 14 160 28 T 320 26 T 400 30 L400 40 L0 40 Z" fill="#6d28d9" opacity="0.55" /></svg>
+            </div>
           </section>
         )}
 

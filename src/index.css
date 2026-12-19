@@ -15,7 +15,7 @@ html[data-theme="dark"] .bg-white,html[data-theme="dark"] .bg-white\/90,html[dat
 html[data-theme="dark"] .text-slate-500,html[data-theme="dark"] .text-slate-600 { color:#c4b5fd !important; }
 html[data-theme="dark"] .text-violet-950,html[data-theme="dark"] .text-violet-800 { color:#ede9fe !important; }
 html[data-theme="dark"] .border-violet-100,html[data-theme="dark"] .border-violet-50 { border-color:rgba(167,139,250,.18) !important; }
-html[data-theme="dark"] input,html[data-theme="dark"] select { background-color:rgba(30,20,64,.96) !important; color:#ede9fe !important; border-color:rgba(167,139,250,.25) !important; }
+html[data-theme="dark"] input,html[data-theme="dark"] select,html[data-theme="dark"] textarea { background-color:rgba(30,20,64,.96) !important; color:#ede9fe !important; border-color:rgba(167,139,250,.25) !important; }
 html[data-theme="dark"] input::placeholder { color:#a78bfa; }
 html[data-theme="dark"] .bg-violet-50,html[data-theme="dark"] .bg-violet-100 { background-color:rgba(109,40,217,.28) !important; }
 html[data-theme="dark"] footer { background-color:rgba(24,13,52,.92) !important; }

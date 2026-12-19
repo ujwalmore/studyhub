@@ -39,6 +39,10 @@ settings yourself. **Never send secret keys in chat or commit them to GitHub.**
    past payments; students can update only their own name/phone — email,
    role and suspension can never be changed from the website). Required
    for the My Profile edit form; the page still loads without it.
+3d. **SQL Editor** → paste and run `supabase/migrations/0006_profile_course.sql`
+   (profile `course` + `university` + `avatar_url`; students can update only
+   their own editable profile fields). Until it runs, course/university/avatar
+   save on the student's device only.
 4. **Authentication → Providers → Email**: enable. Keep “Confirm email” ON.
 5. **Project Settings → API**: copy **Project URL** and **anon public key**
    (frontend) and **service_role key** (server secret — never expose).
