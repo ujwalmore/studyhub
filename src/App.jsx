@@ -35,6 +35,58 @@ function friendlyError(error, fallback, isAdmin = false) {
   return `${fallback} ${SUPPORT}`;
 }
 
+
+// Drive filenames often look like
+// "1704510141_94BTEEC303ElectricalElectronicsMeasurementpdf".
+// Display a readable title without changing the stored/searchable raw title.
+function cleanDisplayTitle(value) {
+  let title = String(value || '')
+    .replace(/%20/gi, ' ')
+    .replace(/\.(pdf|docx?|pptx?|xlsx?|zip|rar|txt)$/i, '')
+    .replace(/[_]+/g, ' ')
+    .trim();
+
+  // Remove a glued extension, e.g. "...Measurementpdf" / "...QPpdf".
+  if (/pdf$/i.test(title) && title.length > 12) title = title.slice(0, -3);
+
+  // Strip leading Drive/file numeric IDs. The second rule also removes a
+  // short serial glued to a subject code, e.g. 94BTEEC303 -> BTEEC303.
+  title = title
+    .replace(/^(?:\d{6,}[\s-]*)+/, '')
+    .replace(/^\d{1,3}(?=[A-Z]{2,}\d)/, '')
+    .trim();
+
+  title = title
+    // Separate glued subject codes: BTEXC303BTETC303 -> BTEXC303 BTETC303.
+    .replace(/(\d)([A-Z]{2,}\d)/g, '$1 $2')
+    // Code + words, including a one-letter code suffix:
+    // BTEEC503Power -> BTEEC503 Power; BTETPE504FPower -> BTETPE504F Power.
+    .replace(/([A-Z]{2,}\d{2,}[A-Z]?)([A-Z][a-z])/g, '$1 $2')
+    // CamelCase and acronym boundaries (keep code suffixes like 504F intact).
+    .replace(/([a-z]\d)([A-Z])/g, '$1 $2')
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  return title || 'Study Resource';
+}
+
+const normalizedTitleKey = (value) => cleanDisplayTitle(value)
+  .toLowerCase()
+  .replace(/[^a-z0-9]+/g, '');
+
+// Metadata subjects are sometimes the same raw filename (or its numeric ID).
+// Hide those duplicates instead of repeating an unreadable filename.
+function cleanDisplaySubject(subject, title) {
+  const cleaned = cleanDisplayTitle(subject);
+  if (!subject || /^\d+$/.test(String(subject).trim())) return '';
+  if (normalizedTitleKey(cleaned) === normalizedTitleKey(title)) return '';
+  // A long single-token subject is filename-like, not a useful subject label.
+  if (!cleaned.includes(' ') && cleaned.length > 24) return '';
+  return cleaned;
+}
+
 const fmtDate = (v) => v ? new Date(v).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
 const initialsOf = (name, email) => {
   const src = cleanName(name) || (email || '').split('@')[0].replace(/[^a-zA-Z ]/g, ' ');
@@ -43,10 +95,10 @@ const initialsOf = (name, email) => {
 
 function Cover({ item, large }) {
   return (
-    <div className={`relative overflow-hidden rounded-2xl bg-gradient-to-br ${item.gradient || 'from-pink-400 via-violet-500 to-blue-500'} ${large ? 'aspect-[16/9]' : 'aspect-[16/10]'}`}>
+    <div className={`relative overflow-hidden max-w-full rounded-2xl bg-gradient-to-br ${item.gradient || 'from-pink-400 via-violet-500 to-blue-500'} ${large ? 'aspect-[16/9]' : 'aspect-[16/10]'}`}>
       <div className="absolute inset-0 flex flex-col items-center justify-center text-white p-4 text-center">
         <div className={large ? 'text-6xl' : 'text-5xl'}>{item.emoji || '📚'}</div>
-        <div className={`mt-2 font-extrabold leading-tight ${large ? 'text-2xl' : 'text-base'}`}>{item.title}</div>
+        <div className={`mt-2 max-w-full min-w-0 font-extrabold leading-tight break-words [overflow-wrap:anywhere] line-clamp-3 ${large ? 'text-2xl' : 'text-base'}`}>{cleanDisplayTitle(item.title)}</div>
         <div className="text-xs opacity-90 mt-1">{item.board ? `${item.board} · Sem ${item.semester}` : `Sem ${item.semester}`}</div>
       </div>
     </div>
@@ -440,9 +492,9 @@ export default function App() {
     .reduce((sum, o) => sum + Number(o.amount_paise || 0) / 100, 0);
 
   return (
-    <div className="min-h-screen app-shell">
+    <div className="min-h-screen app-shell max-w-full overflow-x-hidden">
       <header className="sticky top-0 z-40 bg-white/90 backdrop-blur-xl border-b border-violet-100 shadow-[0_8px_30px_rgba(76,29,149,.06)]">
-        <div className="max-w-6xl mx-auto px-4 py-3 flex items-center gap-2 sm:gap-3">
+        <div className="max-w-6xl w-full min-w-0 mx-auto px-4 py-3 flex items-center gap-2 sm:gap-3">
           <img src="/icon.svg" alt="StudyHub" className="w-10 h-10 rounded-2xl shadow-soft" />
           <button onClick={() => setPage('home')} className="text-[22px] sm:text-2xl font-black tracking-tight text-violet-950">Study<span className="text-violet-600">Hub</span></button>
           <nav className="ml-auto hidden lg:flex gap-1 font-bold text-sm text-slate-600">
@@ -455,10 +507,10 @@ export default function App() {
         </div>
       </header>
 
-      {msg && <div className="max-w-6xl mx-auto px-4 mt-4"><div className="bg-violet-50 border border-violet-200 rounded-2xl px-4 py-3 font-semibold">{msg}<button className="float-right" onClick={() => setMsg('')}>✕</button></div></div>}
+      {msg && <div className="max-w-6xl mx-auto px-4 mt-4"><div className="max-w-full min-w-0 break-words [overflow-wrap:anywhere] bg-violet-50 border border-violet-200 rounded-2xl px-4 py-3 font-semibold">{msg}<button className="float-right" onClick={() => setMsg('')}>✕</button></div></div>}
       {isAdmin && !isConfigured && <div className="max-w-6xl mx-auto px-4 mt-3 text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-2xl px-4 py-2">Demo mode — seed catalog shown. Add Supabase keys (see README) for live data, login and payments.</div>}
 
-      <main className="max-w-6xl mx-auto px-4 pb-28 md:pb-16">
+      <main className="max-w-6xl w-full min-w-0 mx-auto px-4 pb-28 md:pb-16 overflow-x-hidden">
         {page === 'home' && (<>
           <section className="relative overflow-hidden rounded-[2rem] mt-4 px-5 py-10 sm:p-12 text-center text-white bg-[radial-gradient(circle_at_20%_10%,#a855f7_0,transparent_32%),radial-gradient(circle_at_85%_85%,#6d28d9_0,transparent_35%),linear-gradient(145deg,#1e1b4b,#4c1d95_55%,#7c3aed)] shadow-[0_25px_60px_rgba(76,29,149,.35)]">
             <div className="absolute -left-10 -bottom-16 w-56 h-56 rounded-full bg-fuchsia-500/20 blur-2xl" /><div className="absolute -right-8 -top-16 w-56 h-56 rounded-full bg-indigo-300/20 blur-2xl" />
@@ -490,7 +542,7 @@ export default function App() {
             <div className="flex items-center mt-7 mb-3"><h2 className="text-xl font-black">Recent Uploads</h2><button onClick={()=>goLibrary(section)} className="ml-auto text-violet-700 font-extrabold text-sm">View All →</button></div>
             <div className="space-y-2">
               {(resources.length ? resources.slice(0,3) : products.slice(0,3).map(p=>({id:p.id,title:p.title,subject:p.type,board:p.board,semester:p.semester,product:p}))).map(r=>(
-                <div key={r.id} className="bg-white rounded-3xl p-4 shadow-sm flex items-center gap-3"><span className="w-11 h-11 rounded-2xl bg-red-50 flex items-center justify-center font-black text-red-600 text-xs">PDF</span><div className="flex-1 min-w-0"><b className="block truncate">{r.title}</b><span className="text-xs text-slate-500">{[r.subject,r.board,r.semester?`Sem ${r.semester}`:''].filter(Boolean).join(' · ')}</span></div>{r.drive_file_id ? <a aria-label="Download" className="w-10 h-10 rounded-full bg-violet-100 flex items-center justify-center font-black text-violet-700" href={`https://drive.google.com/uc?export=download&id=${r.drive_file_id}`}>↓</a> : <button aria-label="View" onClick={()=>openViewer(r.product)} className="w-10 h-10 rounded-full bg-violet-100 font-black text-violet-700">›</button>}</div>
+                <div key={r.id} className="bg-white rounded-3xl p-4 shadow-sm flex items-center gap-3 max-w-full min-w-0 overflow-hidden"><span className="w-11 h-11 shrink-0 rounded-2xl bg-red-50 flex items-center justify-center font-black text-red-600 text-xs">PDF</span><div className="flex-1 min-w-0 max-w-full"><b className="block max-w-full break-words [overflow-wrap:anywhere] line-clamp-2">{cleanDisplayTitle(r.title)}</b><span className="block max-w-full break-words [overflow-wrap:anywhere] line-clamp-2 text-xs text-slate-500">{[cleanDisplaySubject(r.subject,r.title),r.board,r.semester?`Sem ${r.semester}`:''].filter(Boolean).join(' · ')}</span></div>{r.drive_file_id ? <a aria-label="Download" className="w-10 h-10 rounded-full bg-violet-100 flex items-center justify-center font-black text-violet-700" href={`https://drive.google.com/uc?export=download&id=${r.drive_file_id}`}>↓</a> : <button aria-label="View" onClick={()=>openViewer(r.product)} className="w-10 h-10 rounded-full bg-violet-100 font-black text-violet-700">›</button>}</div>
               ))}
             </div>
           </section>
@@ -588,16 +640,16 @@ export default function App() {
           </p>
           <div className="mt-3 space-y-2">
             {resources.map(r => (
-              <div key={r.id} className="bg-white rounded-3xl p-4 shadow-sm border border-violet-50 flex gap-3">
+              <div key={r.id} className="bg-white rounded-3xl p-4 shadow-sm border border-violet-50 flex gap-3 max-w-full min-w-0 overflow-hidden">
                 <button onClick={()=>setResourceDetail(r)} className="w-12 h-14 shrink-0 rounded-2xl bg-red-50 text-red-600 font-black text-xs flex items-center justify-center">PDF</button>
-                <div className="flex-1 min-w-0">
-                  <button onClick={()=>setResourceDetail(r)} className="font-extrabold leading-snug text-left">{r.title}</button>
-                  <div className="text-sm text-slate-500 mt-1">{[r.subject, r.board, r.semester ? `Sem ${r.semester}` : '', r.session, r.academic_year, r.unit, r.department, r.size_bytes ? `${(r.size_bytes/1048576).toFixed(1)} MB` : ''].filter(Boolean).join(' · ')}</div>
+                <div className="flex-1 min-w-0 max-w-full">
+                  <button onClick={()=>setResourceDetail(r)} className="block max-w-full min-w-0 font-extrabold leading-snug text-left break-words [overflow-wrap:anywhere] line-clamp-3">{cleanDisplayTitle(r.title)}</button>
+                  <div className="max-w-full break-words [overflow-wrap:anywhere] line-clamp-3 text-sm text-slate-500 mt-1">{[cleanDisplaySubject(r.subject,r.title), r.board, r.semester ? `Sem ${r.semester}` : '', r.session, r.academic_year, r.unit, r.department, r.size_bytes ? `${(r.size_bytes/1048576).toFixed(1)} MB` : ''].filter(Boolean).join(' · ')}</div>
                   <div className="flex flex-wrap gap-2 mt-3">
-                    <a className="px-4 py-2 rounded-full bg-violet-100 text-violet-800 font-bold text-sm" href={`https://drive.google.com/file/d/${r.drive_file_id}/view`} target="_blank" rel="noreferrer">👀 Preview</a>
-                    <a className="px-4 py-2 rounded-full bg-violet-700 text-white font-bold text-sm" href={`https://drive.google.com/uc?export=download&id=${r.drive_file_id}`}>⬇️ Download</a>
-                    <button onClick={()=>toggleSavedResource(r)} className="px-4 py-2 rounded-full bg-violet-50 font-bold text-sm">{savedResources.some(x=>x.id===r.id)?'🔖 Saved':'🔖 Save'}</button>
-                    <button onClick={() => shareResources(r.title)} className="px-4 py-2 rounded-full bg-pink-100 font-bold text-sm">🔗 Share</button>
+                    <a className="max-w-full break-words px-4 py-2 rounded-full bg-violet-100 text-violet-800 font-bold text-sm" href={`https://drive.google.com/file/d/${r.drive_file_id}/view`} target="_blank" rel="noreferrer">👀 Preview</a>
+                    <a className="max-w-full break-words px-4 py-2 rounded-full bg-violet-700 text-white font-bold text-sm" href={`https://drive.google.com/uc?export=download&id=${r.drive_file_id}`}>⬇️ Download</a>
+                    <button onClick={()=>toggleSavedResource(r)} className="max-w-full break-words px-4 py-2 rounded-full bg-violet-50 font-bold text-sm">{savedResources.some(x=>x.id===r.id)?'🔖 Saved':'🔖 Save'}</button>
+                    <button onClick={() => shareResources(r.title)} className="max-w-full break-words px-4 py-2 rounded-full bg-pink-100 font-bold text-sm">🔗 Share</button>
                   </div>
                 </div>
               </div>
@@ -622,8 +674,8 @@ export default function App() {
           <section className="py-8 max-w-2xl mx-auto">
             <h2 className="text-3xl font-extrabold mb-4">Your Cart</h2>
             {cartItems.map(p => (
-              <div key={p.id} className="bg-white rounded-2xl p-4 mb-2 flex items-center gap-3 shadow-sm">
-                <span className="text-2xl">{p.emoji}</span><span className="flex-1 font-bold">{p.title}</span><b>{inr(p.price)}</b>
+              <div key={p.id} className="bg-white rounded-2xl p-4 mb-2 flex items-center gap-3 shadow-sm max-w-full min-w-0 overflow-hidden">
+                <span className="text-2xl shrink-0">{p.emoji}</span><span className="flex-1 min-w-0 max-w-full font-bold break-words [overflow-wrap:anywhere] line-clamp-3">{cleanDisplayTitle(p.title)}</span><b className="shrink-0">{inr(p.price)}</b>
                 <button onClick={() => setCart(cart.filter(id => id !== p.id))} className="text-pink-600 font-bold">Remove</button>
               </div>
             ))}
@@ -712,7 +764,7 @@ export default function App() {
                   {initialsOf(profile?.full_name, user.email)}
                 </div>
                 <div className="min-w-0 flex-1">
-                  <div className="text-xl sm:text-2xl font-extrabold break-words">{profile?.full_name || 'StudyHub Student'}</div>
+                  <div className="text-xl sm:text-2xl font-extrabold break-words [overflow-wrap:anywhere] line-clamp-2">{profile?.full_name || 'StudyHub Student'}</div>
                   <div className="text-sm opacity-90 break-all">📧 {user.email}</div>
                   <div className="text-sm opacity-90">📱 {profile?.phone || 'Phone not added yet'}</div>
                   <div className="text-sm opacity-90">🗓️ Member since {fmtDate(profile?.created_at || user.created_at)}</div>
@@ -768,11 +820,11 @@ export default function App() {
             : myPurchases.length ? myPurchases.map(pr => {
               const item = products.find(x => x.id === pr.product_id);
               return (
-                <div key={pr.product_id} className="bg-white rounded-2xl p-4 mb-2 flex flex-wrap items-center gap-3 shadow-sm">
-                  <span className="text-3xl">{item?.emoji || '📚'}</span>
-                  <div className="flex-1 min-w-[180px]">
-                    <div className="font-bold">{item?.title || pr.product_id}</div>
-                    <div className="text-xs text-slate-500">
+                <div key={pr.product_id} className="bg-white rounded-2xl p-4 mb-2 flex flex-wrap items-center gap-3 shadow-sm max-w-full min-w-0 overflow-hidden">
+                  <span className="text-3xl shrink-0">{item?.emoji || '📚'}</span>
+                  <div className="flex-1 min-w-0 max-w-full">
+                    <div className="font-bold break-words [overflow-wrap:anywhere] line-clamp-3">{cleanDisplayTitle(item?.title || pr.product_id)}</div>
+                    <div className="text-xs text-slate-500 break-words [overflow-wrap:anywhere]">
                       {item ? `${item.type || 'Notes'}${item.board ? ` · ${item.board}` : ''}${item.semester ? ` · Sem ${item.semester}` : ''} · ` : ''}Purchased {fmtDate(pr.created_at)}
                     </div>
                   </div>
@@ -807,8 +859,8 @@ export default function App() {
                     <span className={`px-3 py-1 rounded-full text-xs font-extrabold ${pill}`}>{label}</span>
                     <span className="text-xs text-slate-500 ml-auto">{fmtDate(o.created_at)}</span>
                   </div>
-                  <div className="text-sm text-slate-600 mt-1">{(o.order_items || []).map(i => [...products, ...bundles].find(x => x.id === i.item_id)?.title || i.item_id).join(', ') || '—'}</div>
-                  <div className="text-xs text-slate-500 mt-1">
+                  <div className="text-sm text-slate-600 mt-1 max-w-full break-words [overflow-wrap:anywhere] line-clamp-3">{(o.order_items || []).map(i => cleanDisplayTitle([...products, ...bundles].find(x => x.id === i.item_id)?.title || i.item_id)).join(', ') || '—'}</div>
+                  <div className="text-xs text-slate-500 mt-1 max-w-full break-words [overflow-wrap:anywhere]">
                     {mp?.utr ? `UTR: ${mp.utr} · Payment: ${mp.status}` : 'No UTR submitted'}
                     {o.coupon ? ` · Coupon: ${o.coupon}` : ''}
                   </div>
@@ -841,11 +893,11 @@ export default function App() {
             <input value={downloadQuery} onChange={e=>setDownloadQuery(e.target.value)} placeholder="🔍 Search in downloads…" className="w-full border border-violet-100 rounded-full px-5 py-3.5 bg-white mt-4 shadow-sm" />
             {!user ? <div className="bg-white rounded-3xl p-6 mt-4 text-center shadow-sm"><p className="font-bold">Log in to see purchased notes &amp; projects.</p><button onClick={()=>setPage('login')} className="mt-4 bg-violet-700 text-white px-7 py-3 rounded-full font-black">Login</button></div> : <>
               <h3 className="font-black mt-6 mb-2">Purchased Notes &amp; Projects</h3>
-              {myPurchases.filter(pr=>{const item=products.find(x=>x.id===pr.product_id); return (item?.title||pr.product_id).toLowerCase().includes(downloadQuery.toLowerCase());}).map(pr=>{const item=products.find(x=>x.id===pr.product_id); return <div key={pr.product_id} className="bg-white rounded-3xl p-4 mb-2 shadow-sm flex items-center gap-3"><span className="w-11 h-14 rounded-2xl bg-red-50 text-red-600 font-black text-xs flex items-center justify-center">PDF</span><div className="flex-1 min-w-0"><b className="block truncate">{item?.title||pr.product_id}</b><span className="text-xs text-slate-500">Purchased {fmtDate(pr.created_at)} · View-only</span></div><button onClick={()=>item&&openViewer(item)} className="px-4 py-2 rounded-full bg-violet-700 text-white font-bold text-sm">View</button></div>;})}
+              {myPurchases.filter(pr=>{const item=products.find(x=>x.id===pr.product_id); return (item?.title||pr.product_id).toLowerCase().includes(downloadQuery.toLowerCase());}).map(pr=>{const item=products.find(x=>x.id===pr.product_id); return <div key={pr.product_id} className="bg-white rounded-3xl p-4 mb-2 shadow-sm flex items-center gap-3 max-w-full min-w-0 overflow-hidden"><span className="w-11 h-14 shrink-0 rounded-2xl bg-red-50 text-red-600 font-black text-xs flex items-center justify-center">PDF</span><div className="flex-1 min-w-0"><b className="block max-w-full break-words [overflow-wrap:anywhere] line-clamp-2">{cleanDisplayTitle(item?.title||pr.product_id)}</b><span className="block max-w-full break-words [overflow-wrap:anywhere] text-xs text-slate-500">Purchased {fmtDate(pr.created_at)} · View-only</span></div><button onClick={()=>item&&openViewer(item)} className="px-4 py-2 rounded-full bg-violet-700 text-white font-bold text-sm">View</button></div>;})}
               {!myPurchases.length && <p className="bg-white rounded-3xl p-5 shadow-sm text-slate-500">No purchases yet. Approved payments will appear here.</p>}
             </>}
             <h3 className="font-black mt-7 mb-2">Saved Free Resources</h3>
-            {savedResources.filter(r=>r.title.toLowerCase().includes(downloadQuery.toLowerCase())).map(r=><div key={r.id} className="bg-white rounded-3xl p-4 mb-2 shadow-sm flex items-center gap-3"><span className="w-11 h-14 rounded-2xl bg-red-50 text-red-600 font-black text-xs flex items-center justify-center">PDF</span><div className="flex-1 min-w-0"><b className="block truncate">{r.title}</b><span className="text-xs text-slate-500">{[r.subject,r.board,r.academic_year].filter(Boolean).join(' · ')}</span></div><a className="px-4 py-2 rounded-full bg-violet-100 font-bold text-sm" href={`https://drive.google.com/file/d/${r.drive_file_id}/view`} target="_blank" rel="noreferrer">Preview</a><a aria-label="Download" className="w-10 h-10 rounded-full bg-violet-700 text-white flex items-center justify-center font-black" href={`https://drive.google.com/uc?export=download&id=${r.drive_file_id}`}>↓</a><button aria-label="Remove saved" onClick={()=>toggleSavedResource(r)} className="font-black text-slate-400">•••</button></div>)}
+            {savedResources.filter(r=>`${r.title} ${cleanDisplayTitle(r.title)} ${r.subject || ''}`.toLowerCase().includes(downloadQuery.toLowerCase())).map(r=><div key={r.id} className="bg-white rounded-3xl p-4 mb-2 shadow-sm flex items-center gap-3 max-w-full min-w-0 overflow-hidden"><span className="w-11 h-14 shrink-0 rounded-2xl bg-red-50 text-red-600 font-black text-xs flex items-center justify-center">PDF</span><div className="flex-1 min-w-0"><b className="block max-w-full break-words [overflow-wrap:anywhere] line-clamp-2">{cleanDisplayTitle(r.title)}</b><span className="block max-w-full break-words [overflow-wrap:anywhere] line-clamp-2 text-xs text-slate-500">{[cleanDisplaySubject(r.subject,r.title),r.board,r.academic_year].filter(Boolean).join(' · ')}</span></div><a className="px-4 py-2 rounded-full bg-violet-100 font-bold text-sm" href={`https://drive.google.com/file/d/${r.drive_file_id}/view`} target="_blank" rel="noreferrer">Preview</a><a aria-label="Download" className="w-10 h-10 rounded-full bg-violet-700 text-white flex items-center justify-center font-black" href={`https://drive.google.com/uc?export=download&id=${r.drive_file_id}`}>↓</a><button aria-label="Remove saved" onClick={()=>toggleSavedResource(r)} className="font-black text-slate-400">•••</button></div>)}
             {!savedResources.length && <p className="bg-white rounded-3xl p-5 shadow-sm text-slate-500">Tap 🔖 Save on any free PYQ, note or project and it will appear here.</p>}
           </section>
         )}
@@ -886,7 +938,7 @@ export default function App() {
                       <span className={`px-3 py-1 rounded-full text-xs font-extrabold ${p.status === 'pending' ? 'bg-amber-100' : p.status === 'approved' ? 'bg-emerald-100' : 'bg-pink-100'}`}>{p.status.toUpperCase()}</span>
                       <span className="text-xs text-slate-500 ml-auto">{new Date(p.created_at).toLocaleString('en-IN')}</span>
                     </div>
-                    <div className="text-sm mt-2 space-y-1">
+                    <div className="text-sm mt-2 space-y-1 max-w-full min-w-0 break-words [overflow-wrap:anywhere]">
                       <div><b>Student:</b> {p.orders?.email || p.user_id}</div>
                       <div><b>Items:</b> {(p.orders?.order_items || []).map(i => [...products, ...bundles].find(x => x.id === i.item_id)?.title || i.item_id).join(', ') || '—'}</div>
                       <div><b>UTR:</b> <span className="font-mono font-bold">{p.utr}</span></div>
@@ -918,7 +970,7 @@ export default function App() {
         <div className="max-w-6xl mx-auto px-4 py-6 flex flex-wrap gap-3 items-center text-sm">
           <img src="/icon.svg" alt="" className="w-7 h-7 rounded-lg" /><b>StudyHub</b>
           <span className="text-slate-500">Premium notes, IMP questions &amp; projects for MSBTE &amp; DBATU.</span>
-          <span className="ml-auto flex gap-4 font-semibold">
+          <span className="ml-auto flex flex-wrap gap-4 font-semibold max-w-full min-w-0 break-words [overflow-wrap:anywhere]">
             <a href="mailto:studyhubowner@gmail.com">studyhubowner@gmail.com</a>
             <a href={TELEGRAM} target="_blank" rel="noreferrer">✈️ Telegram @StudyHubOwner</a>
           </span>
@@ -932,12 +984,12 @@ export default function App() {
       </nav>
       {resourceDetail && (
         <div className="fixed inset-0 z-[60] bg-violet-950/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={()=>setResourceDetail(null)}>
-          <div className="bg-white w-full max-w-lg max-h-[92vh] overflow-auto rounded-t-[2rem] sm:rounded-[2rem] p-5" onClick={e=>e.stopPropagation()}>
+          <div className="bg-white w-full max-w-lg min-w-0 overflow-x-hidden max-h-[92vh] overflow-y-auto rounded-t-[2rem] sm:rounded-[2rem] p-5" onClick={e=>e.stopPropagation()}>
             <div className="flex items-center gap-3"><button onClick={()=>setResourceDetail(null)} className="w-10 h-10 rounded-full bg-violet-50 font-black">←</button><h3 className="text-xl font-black">PDF Details</h3><button onClick={()=>shareResources(resourceDetail.title)} className="ml-auto w-10 h-10 rounded-full bg-violet-50">🔗</button></div>
-            <div className="mt-5 mx-auto max-w-[240px] aspect-[3/4] rounded-3xl bg-[linear-gradient(160deg,#fff,#ede9fe_55%,#c4b5fd)] border border-violet-100 shadow-soft p-5 flex flex-col"><span className="w-12 h-14 rounded-2xl bg-red-50 text-red-600 font-black text-xs flex items-center justify-center">PDF</span><b className="mt-5 text-lg leading-snug">{resourceDetail.title}</b><span className="text-sm text-slate-500 mt-2">{resourceDetail.subject}</span><span className="mt-auto text-xs font-bold text-violet-700">StudyHub · Free Resource</span></div>
-            <h4 className="font-black text-lg mt-5">{resourceDetail.title}</h4>
+            <div className="mt-5 mx-auto max-w-[240px] aspect-[3/4] rounded-3xl bg-[linear-gradient(160deg,#fff,#ede9fe_55%,#c4b5fd)] border border-violet-100 shadow-soft p-5 flex flex-col"><span className="w-12 h-14 rounded-2xl bg-red-50 text-red-600 font-black text-xs flex items-center justify-center">PDF</span><b className="mt-5 max-w-full min-w-0 text-lg leading-snug break-words [overflow-wrap:anywhere] line-clamp-5">{cleanDisplayTitle(resourceDetail.title)}</b><span className="max-w-full break-words [overflow-wrap:anywhere] line-clamp-3 text-sm text-slate-500 mt-2">{cleanDisplaySubject(resourceDetail.subject,resourceDetail.title)}</span><span className="mt-auto text-xs font-bold text-violet-700">StudyHub · Free Resource</span></div>
+            <h4 className="font-black text-lg mt-5 max-w-full min-w-0 break-words [overflow-wrap:anywhere]">{cleanDisplayTitle(resourceDetail.title)}</h4>
             <div className="mt-3 space-y-2 text-sm text-slate-600">
-              {[['🏫 Board',resourceDetail.board],['🎓 Department',resourceDetail.department],['📅 Semester',resourceDetail.semester?`Semester ${resourceDetail.semester}`:''],['📝 Session / Year',[resourceDetail.session,resourceDetail.academic_year].filter(Boolean).join(' ')],['📖 Unit',resourceDetail.unit],['💾 Size',resourceDetail.size_bytes?`${(resourceDetail.size_bytes/1048576).toFixed(1)} MB`:''],['🗓️ Added',resourceDetail.synced_at?fmtDate(resourceDetail.synced_at):'']].filter(([,v])=>v).map(([k,v])=><div key={k} className="flex gap-3"><span className="w-36 font-bold text-slate-500">{k}</span><span>{v}</span></div>)}
+              {[['🏫 Board',resourceDetail.board],['🎓 Department',resourceDetail.department],['📅 Semester',resourceDetail.semester?`Semester ${resourceDetail.semester}`:''],['📝 Session / Year',[resourceDetail.session,resourceDetail.academic_year].filter(Boolean).join(' ')],['📖 Unit',resourceDetail.unit],['💾 Size',resourceDetail.size_bytes?`${(resourceDetail.size_bytes/1048576).toFixed(1)} MB`:''],['🗓️ Added',resourceDetail.synced_at?fmtDate(resourceDetail.synced_at):'']].filter(([,v])=>v).map(([k,v])=><div key={k} className="flex gap-3 max-w-full min-w-0"><span className="w-32 sm:w-36 shrink-0 font-bold text-slate-500">{k}</span><span className="flex-1 min-w-0 max-w-full break-words [overflow-wrap:anywhere]">{v}</span></div>)}
             </div>
             <div className="grid grid-cols-[1fr_auto_auto] gap-2 mt-6">
               <a className="text-center bg-violet-700 text-white py-3.5 rounded-full font-black" href={`https://drive.google.com/uc?export=download&id=${resourceDetail.drive_file_id}`}>⬇️ Download PDF</a>
@@ -952,7 +1004,7 @@ export default function App() {
         <div className="fixed inset-0 z-[60] bg-black/70 flex items-center justify-center p-3" onContextMenu={e => e.preventDefault()}>
           <div className="bg-white rounded-3xl max-w-3xl w-full max-h-[92vh] overflow-auto viewer-print-block">
             <div className="flex items-center gap-3 p-4 border-b sticky top-0 bg-white">
-              <b className="flex-1">{viewer.item.title}</b>
+              <b className="flex-1 min-w-0 max-w-full break-words [overflow-wrap:anywhere] line-clamp-2">{cleanDisplayTitle(viewer.item.title)}</b>
               <span className="text-xs font-bold text-violet-600">👀 View-only inside StudyHub</span>
               <button onClick={() => setViewer(null)} className="px-4 py-1.5 rounded-full bg-pink-100 font-bold">✕ Close</button>
             </div>
@@ -974,15 +1026,15 @@ export default function App() {
 
 function ProductCard({ p, onAdd, onView }) {
   return (
-    <div className="bg-white rounded-3xl p-3 shadow-soft flex flex-col">
+    <div className="bg-white rounded-3xl p-3 shadow-soft flex flex-col max-w-full min-w-0 overflow-hidden">
       <Cover item={p} />
-      <div className="font-extrabold mt-3 leading-tight">{p.title}</div>
-      <div className="text-xs text-slate-500">{p.board} · {p.department} · Sem {p.semester} · {p.type}</div>
+      <div className="font-extrabold mt-3 leading-tight max-w-full min-w-0 break-words [overflow-wrap:anywhere] line-clamp-3">{cleanDisplayTitle(p.title)}</div>
+      <div className="text-xs text-slate-500 max-w-full break-words [overflow-wrap:anywhere] line-clamp-2">{p.board} · {p.department} · Sem {p.semester} · {p.type}</div>
       <div className="text-sm mt-1">⭐ {p.rating || 4.9} · {(p.sales || 0).toLocaleString('en-IN')} students</div>
       <div className="mt-2 flex items-baseline gap-2"><span className="text-xl font-extrabold">{inr(p.price)}</span>{p.original_price && <s className="text-slate-400 text-sm">{inr(p.original_price)}</s>}</div>
       <div className="mt-auto pt-3 grid grid-cols-2 gap-2">
-        <button onClick={() => onView(p)} className="py-2 rounded-full bg-violet-100 font-bold text-sm">👀 View</button>
-        <button onClick={() => onAdd(p.id)} className="py-2 rounded-full bg-violet-600 text-white font-bold text-sm">Add to Cart</button>
+        <button onClick={() => onView(p)} className="min-w-0 max-w-full break-words py-2 px-2 rounded-full bg-violet-100 font-bold text-sm">👀 View</button>
+        <button onClick={() => onAdd(p.id)} className="min-w-0 max-w-full break-words py-2 px-2 rounded-full bg-violet-600 text-white font-bold text-sm">Add to Cart</button>
       </div>
     </div>
   );
