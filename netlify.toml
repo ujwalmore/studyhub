@@ -39,3 +39,17 @@
   for = "/index.html"
   [headers.values]
     Cache-Control = "no-cache"
+
+# PWA: manifest with the correct type; service worker must never be stale
+[[headers]]
+  for = "/manifest.webmanifest"
+  [headers.values]
+    Content-Type = "application/manifest+json"
+    Cache-Control = "public, max-age=86400"
+
+[[headers]]
+  for = "/sw.js"
+  [headers.values]
+    Content-Type = "application/javascript; charset=utf-8"
+    Cache-Control = "no-cache, no-store, must-revalidate"
+    Service-Worker-Allowed = "/"

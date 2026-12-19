@@ -34,3 +34,130 @@ button, a, input, select, textarea { max-width:100%; }
 button, a { overflow-wrap:anywhere; }
 input, select, textarea { min-width:0; }
 p, h1, h2, h3, h4, li, label { overflow-wrap:anywhere; }
+
+/* Quiz picker layout: department cards always fit in two mobile columns and
+   semesters in four columns, even with long department names. */
+.quiz-department-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.quiz-semester-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.quiz-department-grid > button, .quiz-semester-grid > button { min-width:0; max-width:100%; }
+@media (min-width: 768px) {
+  .quiz-department-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (min-width: 1280px) {
+  .quiz-department-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+}
+
+/* ---------- Final visual polish layer ---------- */
+:root {
+  --sh-ink:#21134f;
+  --sh-muted:#64748b;
+  --sh-violet:#6d28d9;
+  --sh-violet-soft:#ede9fe;
+  --sh-border:rgba(124,58,237,.14);
+  --sh-card-shadow:0 10px 34px rgba(76,29,149,.08),0 2px 8px rgba(76,29,149,.05);
+  --sh-focus:0 0 0 4px rgba(124,58,237,.20);
+}
+html { scroll-behavior:smooth; -webkit-text-size-adjust:100%; text-size-adjust:100%; }
+body {
+  color:var(--sh-ink);
+  font-size:16px;
+  line-height:1.55;
+  letter-spacing:-.01em;
+  text-rendering:optimizeLegibility;
+  -webkit-font-smoothing:antialiased;
+}
+::selection { background:#ddd6fe; color:#2e1065; }
+h1,h2,h3,h4 { letter-spacing:-.025em; line-height:1.18; text-wrap:balance; }
+p,li { text-wrap:pretty; }
+a { text-underline-offset:3px; }
+button,a,input,select,textarea { font:inherit; }
+button,a { -webkit-tap-highlight-color:transparent; }
+button { cursor:pointer; }
+button:disabled { cursor:not-allowed; }
+button:not(:disabled):hover { filter:brightness(1.015); }
+button:not(:disabled):active { transform:scale(.985); }
+:focus-visible {
+  outline:3px solid rgba(124,58,237,.72) !important;
+  outline-offset:3px !important;
+  box-shadow:var(--sh-focus) !important;
+}
+input,select,textarea {
+  min-height:44px;
+  border-color:var(--sh-border);
+  color:var(--sh-ink);
+  transition:border-color .16s ease,box-shadow .16s ease,background-color .16s ease;
+}
+input::placeholder,textarea::placeholder { color:#94a3b8; opacity:1; }
+input:focus,select:focus,textarea:focus {
+  border-color:rgba(124,58,237,.55) !important;
+  box-shadow:var(--sh-focus) !important;
+  outline:none;
+}
+input[type="checkbox"],input[type="radio"] { min-height:0; accent-color:var(--sh-violet); }
+input[type="file"] { padding-top:.55rem; padding-bottom:.55rem; }
+select { text-overflow:ellipsis; }
+label { line-height:1.35; }
+
+/* Consistent card depth without changing component structure. */
+.app-shell .bg-white.rounded-3xl,
+.app-shell .bg-white\/90.rounded-3xl,
+.app-shell .bg-white\/95.rounded-3xl {
+  border:1px solid var(--sh-border);
+  box-shadow:var(--sh-card-shadow);
+}
+.app-shell section,.app-shell article { min-width:0; }
+.app-shell main > section,.app-shell main > div { min-width:0; }
+
+/* Clearer loading and empty states wherever these utility classes are used. */
+.loading-state,.empty-state {
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  justify-content:center;
+  gap:.45rem;
+  min-height:7rem;
+  padding:1.5rem;
+  border:1px dashed rgba(124,58,237,.28);
+  border-radius:1.5rem;
+  background:rgba(255,255,255,.78);
+  color:var(--sh-muted);
+  font-weight:650;
+  text-align:center;
+}
+.loading-state::before {
+  content:"";
+  width:1.65rem;
+  height:1.65rem;
+  border-radius:999px;
+  border:3px solid #ddd6fe;
+  border-top-color:var(--sh-violet);
+  animation:sh-spin .75s linear infinite;
+}
+@keyframes sh-spin { to { transform:rotate(360deg); } }
+
+/* Keep fixed navigation and floating support clear of phone safe areas. */
+.app-shell nav[aria-label="Main"] { padding-bottom:max(.55rem,env(safe-area-inset-bottom)); }
+@media (max-width:640px) {
+  body { font-size:15.5px; }
+  .app-shell > main { padding-left:1rem; padding-right:1rem; }
+  .app-shell h1 { font-size:clamp(1.75rem,8vw,2.5rem); }
+  .app-shell h2 { font-size:clamp(1.2rem,5.6vw,1.65rem); }
+  button,a,input,select,textarea { touch-action:manipulation; }
+}
+@media (prefers-reduced-motion:reduce) {
+  html { scroll-behavior:auto; }
+  *,*::before,*::after {
+    animation-duration:.01ms !important;
+    animation-iteration-count:1 !important;
+    transition-duration:.01ms !important;
+  }
+  button:active { transform:none; }
+}
+html[data-theme="dark"] {
+  --sh-ink:#ede9fe;
+  --sh-muted:#c4b5fd;
+  --sh-border:rgba(167,139,250,.22);
+  --sh-card-shadow:0 14px 38px rgba(0,0,0,.28);
+}
+html[data-theme="dark"] .loading-state,
+html[data-theme="dark"] .empty-state { background:rgba(38,24,74,.82); }

@@ -5,7 +5,10 @@ Premium study-materials store for MSBTE Diploma & DBATU BTech students:
 view-only paid files with buyer-email watermark, manual UPI QR payments with
 admin approval (Razorpay code dormant for later), and a
 free library (PYQ Papers · Study Notes · Micro Projects, with live counts
-from Supabase) synced from Google Drive. Support: studyhubowner@gmail.com · Telegram @StudyHubOwner.
+from Supabase) synced from Google Drive, login-first access (Login / Sign Up
+with full name + optional referral code / Forgot Password first; material
+opens only after login), Daily Quiz/MCQ practice with streak + leaderboard,
+a Student Doubts section, and an **Install App** PWA button. Support: studyhubowner@gmail.com · Telegram @StudyHubOwner.
 
 **Stack (one coherent approach):** React + Vite + Tailwind frontend on
 **Netlify** (`netlify.toml` in this package); **Supabase** for Postgres, Auth,
@@ -61,6 +64,35 @@ settings yourself. **Never send secret keys in chat or commit them to GitHub.**
    adds an explicit admin-read-all policy, and the `admin_notifications()` /
    `my_notifications()` RPC fallbacks so admin Notification History always
    shows sent notifications).
+3h. **SQL Editor** → paste and run
+   `supabase/migrations/0010_quiz_doubts_auth.sql`
+   (login-first profile/referral fields — sign-up full name + optional
+   referral code saved to the profile, a referral code generated per
+   student; Daily Quiz/MCQ tables with seed questions, attempts, streak
+   data and leaderboard RPC; Student Doubts + answers + reports with RLS;
+   and catalogue reads tightened to logged-in students). **Run 0010 before
+   deploying the login-first frontend** so quiz/doubts/referral data saves
+   in Supabase for all students; before it runs, the UI falls back to
+   sample questions and on-device doubt saving for trying the screens.
+3i. **SQL Editor** → paste and run
+   `supabase/migrations/0011_quiz_departments.sql`
+   (department-wise quiz: adds `department`/`is_sample` to quiz questions and
+   `department`/`semester` to attempts, a `quiz_subjects` catalogue table
+   with all engineering departments — CSE, IT, AIML, AI-DS, EXTC, ECE,
+   Electrical, Mechanical, Civil, Chemical — × Semester 1–8 subjects
+   (320 entries, 143 unique subjects), and 286 clearly-flagged sample MCQs,
+   2 per subject; idempotent by question text). The frontend ships the same
+   catalogue/sample bank (`src/lib/quizCatalog.js`) and merges it with DB
+   rows, so department/semester/subject quiz filters work even before 0011
+   runs; run it so admin-added questions and attempts save department data.
+3j. **SQL Editor** → paste and run
+   `supabase/migrations/0012_quiz_random_20.sql`
+   (records `question_ids` + `is_random` on quiz attempts so a requiz can
+   avoid the previous set even after local storage is cleared). No huge
+   seed is needed: the frontend expands every subject to a 40-question
+   local sample bank (`src/lib/quizBank.js`), merges real admin-added DB
+   questions, and draws **20 random MCQs with shuffled options** for every
+   subject attempt, requiz and Daily Mixed Quiz.
 4. **Authentication → Providers → Email**: enable. Keep “Confirm email” ON.
 5. **Project Settings → API**: copy **Project URL** and **anon public key**
    (frontend) and **service_role key** (server secret — never expose).
@@ -135,10 +167,44 @@ or suspend anyone. Tabs:
   searched/selected student, with optional link; history and delete.
   Students see unread badge + bell panel, mark read / mark all read
   (requires migrations 0008 + 0009).
+- **Quiz:** add/edit/delete MCQ questions with department (CSE, IT, AIML,
+  AI-DS, EXTC, ECE, Electrical, Mechanical, Civil, Chemical, or All),
+  semester 1–8, subject from that department/semester catalogue (or a custom
+  subject), board/difficulty, 4 options, correct option, explanation and
+  publish toggle; question list has search + department/semester filters.
+  Students choose department (2-column mobile card grid), semester
+  (4-column grid) and subject (search + cards). Every subject quiz, requiz
+  and Daily Mixed Quiz has **20 random MCQs**; question order and option
+  order shuffle on every attempt, and requiz avoids the previous set when
+  the pool allows it. Optional 20-minute timer, score with explanations,
+  day streak and leaderboard. The 286 hand-written samples (2 per subject)
+  are expanded locally to 40 clearly-badged sample questions per subject
+  and merged with admin-added DB questions (requires 0010 + 0011 + 0012
+  for full Supabase saving; samples show before). The interface is
+  English only.
+- **Doubts:** moderate Student Doubts — answer as admin, pin/resolve/hide/
+  delete, reported doubts first. Students ask (title/body/subject/board/
+  semester), search/filter, answer, mark own doubt resolved, delete own,
+  and report others (requires 0010 for cross-student sync).
 - **Messages:** search, unread/replied tracking, reply by email, Telegram,
   mark read/replied and delete.
 5. To change the QR later: replace `public/payment-qr.jpg` and regenerate
    `src/lib/paymentQr.js` with the new image as a base64 data URI, then push.
+
+
+### Install App (PWA)
+- **Install App** buttons are on the login screen, header, Home, My Profile
+  and Settings. Android/desktop Chrome/Edge use the native
+  `beforeinstallprompt` flow; iPhone/iPad Safari shows step-by-step
+  **Share → Add to Home Screen → Add** instructions. Once installed, the
+  header button hides and Home/Profile/Settings show a disabled
+  **App Installed** state.
+- `public/manifest.webmanifest` defines StudyHub as a standalone app with
+  192×192, 512×512 and maskable icons plus the existing logo/icon.
+- `public/sw.js` caches only the public app shell, hashed build assets,
+  manifest and brand icons for offline opening. It never caches Supabase/API
+  responses, auth/session data, payment data, private paid files, payment
+  proofs or downloads. Private material still requires login and live data.
 
 
 ## 3. Razorpay — keys + webhook (dormant, re-enable later)
@@ -214,6 +280,9 @@ git push -u origin main
       note/project.
 - [ ] Switch Razorpay to live keys, make one real ₹10–₹49 purchase with your
       own UPI, confirm access unlocks and money appears in Razorpay.
+- [ ] Test **Install App** on Android Chrome and iPhone Safari (Share → Add
+      to Home Screen); confirm the installed app opens standalone and the
+      button changes to App Installed.
 - [ ] Share the link on Telegram @StudyHubOwner and Instagram.
 
 ## Local development

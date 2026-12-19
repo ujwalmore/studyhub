@@ -1,0 +1,54 @@
+{
+  "background_color": "#f5f3ff",
+  "categories": [
+    "education",
+    "productivity"
+  ],
+  "description": "Premium study materials for MSBTE and DBATU students: notes, PYQs, micro projects, daily quiz and student doubts.",
+  "dir": "ltr",
+  "display": "standalone",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ],
+  "id": "/",
+  "lang": "en",
+  "name": "StudyHub",
+  "orientation": "portrait-primary",
+  "scope": "/",
+  "short_name": "StudyHub",
+  "shortcuts": [
+    {
+      "description": "Open StudyHub Daily Quiz",
+      "icons": [
+        {
+          "sizes": "192x192",
+          "src": "/icons/icon-192.png",
+          "type": "image/png"
+        }
+      ],
+      "name": "Daily Quiz",
+      "short_name": "Quiz",
+      "url": "/?source=pwa-quiz"
+    },
+    {
+      "description": "Open StudyHub PYQ Papers",
+      "icons": [
+        {
+          "sizes": "192x192",
+          "src": "/icons/icon-192.png",
+          "type": "image/png"
+        }
+      ],
+      "name": "PYQ Papers",
+      "short_name": "PYQs",
+      "url": "/?section=pyq&source=pwa"
+    }
+  ],
+  "start_url": "/?source=pwa",
+  "theme_color": "#6d28d9"
+}

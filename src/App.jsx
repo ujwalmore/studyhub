@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { supabase, isConfigured, ADMIN_EMAIL } from './lib/supabase.js';
 import { seedProducts, seedBundles, resourceSections } from './lib/seed.js';
 import { PAYMENT_QR_DATA_URI, PAYMENT_PAYEE } from './lib/paymentQr.js';
+import { QUIZ_DEPARTMENTS, QUIZ_CATALOG, DOUBT_SUBJECTS, seedQuizQuestions, expandedSeedQuizQuestions, expandQuizQuestionBank, randomQuizSet, readLastQuizSet, rememberQuizSet, QUIZ_QUESTIONS_PER_ATTEMPT, seedDoubts, quizStreak, makeReferralCode, quizSubjectsFor, quizQuestionMatches } from './lib/quizDoubts.js';
+import { isStandaloneApp, wasAppInstalled, isIosDevice, isIosSafari } from './lib/pwa.js';
 
 const inr = (n) => `₹${Number(n).toLocaleString('en-IN')}`;
 const TELEGRAM = 'https://t.me/StudyHubOwner';
@@ -88,9 +90,7 @@ function cleanDisplaySubject(subject, title) {
 }
 
 const SETTINGS_LABELS = {
-  en: { settings:'Settings & Support', account:'Account Settings', accountSub:'Update your student details', password:'Change Password', passwordSub:'Keep your account secure', notifications:'Notifications', dark:'Dark Mode', language:'App Language', help:'Help & Support', helpSub:'Get assistance or report an issue', feedback:'Send Feedback', feedbackSub:'Help us improve StudyHub', about:'About StudyHub', logout:'Logout', companion:'Your Study Companion' },
-  hi: { settings:'सेटिंग्स और सहायता', account:'खाता सेटिंग्स', accountSub:'अपनी छात्र जानकारी अपडेट करें', password:'पासवर्ड बदलें', passwordSub:'अपना खाता सुरक्षित रखें', notifications:'सूचनाएँ', dark:'डार्क मोड', language:'ऐप भाषा', help:'सहायता', helpSub:'मदद पाएँ या समस्या बताएँ', feedback:'फीडबैक भेजें', feedbackSub:'StudyHub को बेहतर बनाने में मदद करें', about:'StudyHub के बारे में', logout:'लॉगआउट', companion:'आपका अध्ययन साथी' },
-  mr: { settings:'सेटिंग्ज आणि मदत', account:'खाते सेटिंग्ज', accountSub:'तुमची विद्यार्थी माहिती अपडेट करा', password:'पासवर्ड बदला', passwordSub:'तुमचे खाते सुरक्षित ठेवा', notifications:'सूचना', dark:'डार्क मोड', language:'अॅप भाषा', help:'मदत', helpSub:'मदत मिळवा किंवा समस्या कळवा', feedback:'अभिप्राय पाठवा', feedbackSub:'StudyHub सुधारण्यास मदत करा', about:'StudyHub बद्दल', logout:'लॉगआउट', companion:'तुमचा अभ्यास साथी' },
+  settings:'Settings & Support', account:'Account Settings', accountSub:'Update your student details', password:'Change Password', passwordSub:'Keep your account secure', notifications:'Notifications', dark:'Dark Mode', language:'App Language', help:'Help & Support', helpSub:'Get assistance or report an issue', feedback:'Send Feedback', feedbackSub:'Help us improve StudyHub', about:'About StudyHub', logout:'Logout', companion:'Your Study Companion'
 };
 const fmtDate = (v) => v ? new Date(v).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
 const fmtDateTime = (v) => v ? new Date(v).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : '—';
@@ -185,7 +185,10 @@ export default function App() {
   const [cart, setCart] = useState(() => JSON.parse(localStorage.getItem('sh_cart') || '[]'));
   const [coupon, setCoupon] = useState('');
   const [user, setUser] = useState(null);
-  const [auth, setAuth] = useState({ email: '', password: '' });
+  const [auth, setAuth] = useState({ fullName: '', email: '', password: '', confirm: '', referral: '' });
+  const [authReady, setAuthReady] = useState(!supabase);
+  const [showPassword, setShowPassword] = useState(false);
+  const [authBusy, setAuthBusy] = useState(false);
   const [msg, setMsg] = useState('');
   const [viewer, setViewer] = useState(null);
   const [page, setPage] = useState(urlParams.get('section') ? 'library' : 'home');
@@ -237,7 +240,6 @@ export default function App() {
   const [showPasswordForm, setShowPasswordForm] = useState(false);
   const [passwordForm, setPasswordForm] = useState({ next: '', confirm: '' });
   const [changingPassword, setChangingPassword] = useState(false);
-  const [language, setLanguage] = useState(() => localStorage.getItem('sh_language') || 'en');
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileNeedsMigration, setProfileNeedsMigration] = useState(false);
   const [accountLoading, setAccountLoading] = useState(false);
@@ -250,6 +252,12 @@ export default function App() {
   const [downloadQuery, setDownloadQuery] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
   const [liveVisitors, setLiveVisitors] = useState(1);
+  // Install App (PWA): native prompt on Android/desktop Chrome/Edge,
+  // Add to Home Screen instructions on iPhone/iPad Safari.
+  const [installPrompt, setInstallPrompt] = useState(() => window.__studyhubInstallPrompt || null);
+  const [appInstalled, setAppInstalled] = useState(() => isStandaloneApp() || wasAppInstalled());
+  const [installHelpOpen, setInstallHelpOpen] = useState(false);
+  const [installBusy, setInstallBusy] = useState(false);
   const [notifItems, setNotifItems] = useState([]);
   const [notifReadIds, setNotifReadIds] = useState(() => new Set(JSON.parse(localStorage.getItem('sh_notif_read') || '[]')));
   const [notifOpen, setNotifOpen] = useState(false);
@@ -258,11 +266,46 @@ export default function App() {
   const [adminNotifLoading, setAdminNotifLoading] = useState(false);
   const [notifForm, setNotifForm] = useState({ title: '', body: '', link: '', recipient: 'all', studentSearch: '' });
   const [notifNeedsMigration, setNotifNeedsMigration] = useState(false);
+  // Daily Quiz / MCQ
+  const [quizQuestions, setQuizQuestions] = useState(expandedSeedQuizQuestions);
+  const [quizAttempts, setQuizAttempts] = useState(() => { try { return JSON.parse(localStorage.getItem('sh_quiz_attempts') || '[]'); } catch { return []; } });
+  const [quizLeaderboard, setQuizLeaderboard] = useState([]);
+  const [quizMode, setQuizMode] = useState('daily');
+  const [quizDepartment, setQuizDepartment] = useState('All');
+  const [quizSemester, setQuizSemester] = useState('All');
+  const [quizSubject, setQuizSubject] = useState('All');
+  const [quizSubjectSearch, setQuizSubjectSearch] = useState('');
+  const [currentQuizSet, setCurrentQuizSet] = useState(() => randomQuizSet(expandedSeedQuizQuestions, QUIZ_QUESTIONS_PER_ATTEMPT, readLastQuizSet('guest|daily|All|All|All')));
+  const [adminQuizSearch, setAdminQuizSearch] = useState('');
+  const [adminQuizDept, setAdminQuizDept] = useState('All');
+  const [adminQuizSem, setAdminQuizSem] = useState('All');
+  const [quizAnswers, setQuizAnswers] = useState({});
+  const [quizResult, setQuizResult] = useState(null);
+  const [quizTimerOn, setQuizTimerOn] = useState(false);
+  const [quizSecondsLeft, setQuizSecondsLeft] = useState(1200);
+  const [quizStartedAt, setQuizStartedAt] = useState(null);
+  const [quizNeedsMigration, setQuizNeedsMigration] = useState(false);
+  const emptyQuizForm = { id: '', department: 'CSE', subject: 'Data Structures & Algorithms', customSubject: '', board: 'Both', semester: 3, question: '', options: ['', '', '', ''], correct_index: 0, explanation: '', difficulty: 'medium', published: true };
+  const [quizForm, setQuizForm] = useState(emptyQuizForm);
+  // Student Doubts
+  const [doubts, setDoubts] = useState(() => { try { return JSON.parse(localStorage.getItem('sh_doubts_local') || 'null') || seedDoubts; } catch { return seedDoubts; } });
+  const [doubtForm, setDoubtForm] = useState({ title: '', body: '', subject: 'DSA', board: 'Both', semester: 3 });
+  const [doubtSearch, setDoubtSearch] = useState('');
+  const [doubtSubject, setDoubtSubject] = useState('All');
+  const [doubtBoard, setDoubtBoard] = useState('All');
+  const [doubtSem, setDoubtSem] = useState('All');
+  const [doubtStatus, setDoubtStatus] = useState('All');
+  const [openDoubtId, setOpenDoubtId] = useState(null);
+  const [answerDrafts, setAnswerDrafts] = useState({});
+  const [doubtsNeedsMigration, setDoubtsNeedsMigration] = useState(false);
   const pageStackRef = useRef([]);
   const pageRef = useRef(page);
   useEffect(() => { pageRef.current = page; }, [page]);
+  const PUBLIC_PAGES = ['login', 'signup', 'forgot', 'privacy', 'terms'];
   const navigate = (next) => {
-    if (!next || next === pageRef.current) { window.scrollTo({ top: 0 }); return; }
+    if (!next) { window.scrollTo({ top: 0 }); return; }
+    if (!user && !PUBLIC_PAGES.includes(next)) next = 'login'; // login-first gate
+    if (next === pageRef.current) { window.scrollTo({ top: 0 }); return; }
     pageStackRef.current = [...pageStackRef.current.slice(-30), pageRef.current];
     setPage(next); setMenuOpen(false);
     try { window.history.pushState({ studyhubPage: next }, '', window.location.href); } catch {}
@@ -270,7 +313,8 @@ export default function App() {
   };
   const goBack = () => {
     const stack = pageStackRef.current;
-    const prev = stack[stack.length - 1] || 'home';
+    let prev = stack[stack.length - 1] || 'home';
+    if (!user && !PUBLIC_PAGES.includes(prev)) prev = 'login';
     pageStackRef.current = stack.slice(0, -1);
     setPage(prev); setMenuOpen(false); setNotifOpen(false);
     window.scrollTo({ top: 0 });
@@ -291,7 +335,7 @@ export default function App() {
 
   useEffect(() => { localStorage.setItem('sh_cart', JSON.stringify(cart)); }, [cart]);
   useEffect(() => { localStorage.setItem('sh_dark', darkMode ? '1' : '0'); document.documentElement.dataset.theme = darkMode ? 'dark' : 'light'; }, [darkMode]);
-  useEffect(() => { localStorage.setItem('sh_language', language); }, [language]);
+  useEffect(() => { localStorage.removeItem('sh_language'); }, []);
   useEffect(() => { localStorage.setItem('sh_notifications', notifications ? '1' : '0'); }, [notifications]);
   useEffect(() => { localStorage.setItem('sh_saved_resources', JSON.stringify(savedResources)); }, [savedResources]);
   const toggleSavedResource = (r) => setSavedResources(prev => prev.some(x => x.id === r.id) ? prev.filter(x => x.id !== r.id) : [r, ...prev]);
@@ -299,10 +343,117 @@ export default function App() {
   const displayName = profile?.full_name?.split(' ')[0] || user?.email?.split('@')[0] || 'Student';
   const unreadNotifications = notifItems.filter(n => !notifReadIds.has(n.id)).length;
 
+  useEffect(() => {
+    const syncInstalled = () => setAppInstalled(isStandaloneApp() || wasAppInstalled());
+    const onAvailable = () => {
+      const prompt = window.__studyhubInstallPrompt || null;
+      setInstallPrompt(prompt);
+      // If the browser offers installation again (for example after the
+      // app was removed), do not keep showing a stale installed state.
+      if (prompt && !isStandaloneApp()) {
+        try { localStorage.removeItem('sh_app_installed'); } catch {}
+        setAppInstalled(false);
+      }
+    };
+    const onInstalled = () => { setInstallPrompt(null); setAppInstalled(true); setInstallHelpOpen(false); setMsg('StudyHub app installed. Open it from your home screen.'); };
+    const media = window.matchMedia?.('(display-mode: standalone)');
+    syncInstalled(); onAvailable();
+    window.addEventListener('studyhub:install-available', onAvailable);
+    window.addEventListener('studyhub:app-installed', onInstalled);
+    window.addEventListener('appinstalled', onInstalled);
+    media?.addEventListener?.('change', syncInstalled);
+    return () => {
+      window.removeEventListener('studyhub:install-available', onAvailable);
+      window.removeEventListener('studyhub:app-installed', onInstalled);
+      window.removeEventListener('appinstalled', onInstalled);
+      media?.removeEventListener?.('change', syncInstalled);
+    };
+  }, []);
+
+  async function handleInstallApp() {
+    if (appInstalled || installBusy) return;
+    const promptEvent = installPrompt || window.__studyhubInstallPrompt;
+    if (!promptEvent) { setInstallHelpOpen(true); return; }
+    setInstallBusy(true);
+    try {
+      await promptEvent.prompt();
+      const choice = await promptEvent.userChoice;
+      window.__studyhubInstallPrompt = null;
+      setInstallPrompt(null);
+      if (choice?.outcome === 'accepted') {
+        try { localStorage.setItem('sh_app_installed', '1'); } catch {}
+        setAppInstalled(true);
+        setMsg('StudyHub app installed. Open it from your home screen.');
+      } else {
+        setMsg('Install cancelled. You can install StudyHub anytime from Home, Profile or Settings.');
+      }
+    } catch (error) {
+      console.error('[StudyHub] Install prompt failed', error);
+      setInstallHelpOpen(true);
+    } finally { setInstallBusy(false); }
+  }
+
+  const InstallAppButton = ({ variant = 'card', className = '' }) => {
+    if (variant === 'header' && appInstalled) return null;
+    const label = appInstalled ? 'App Installed' : installBusy ? 'Installing...' : 'Install App';
+    if (variant === 'header') return (
+      <button type="button" onClick={handleInstallApp} disabled={installBusy} aria-label="Install StudyHub app" title="Install StudyHub app"
+        className={`shrink-0 px-2.5 sm:px-3 py-2 rounded-full bg-violet-700 text-white text-xs sm:text-sm font-extrabold shadow-soft disabled:opacity-50 ${className}`}>
+        <span aria-hidden="true">⬇️</span><span className="hidden sm:inline"> {label}</span>
+      </button>
+    );
+    if (variant === 'row') return (
+      <button type="button" onClick={handleInstallApp} disabled={appInstalled || installBusy}
+        className={`w-full flex items-center gap-4 p-5 text-left min-w-0 disabled:opacity-70 ${className}`}>
+        <span className="text-xl" aria-hidden="true">{appInstalled ? '✅' : '📲'}</span>
+        <span className="flex-1 min-w-0"><b className="block">{label}</b><span className="text-sm text-slate-500">{appInstalled ? 'StudyHub is on your home screen' : 'Add StudyHub to your home screen for quick access'}</span></span>
+        {!appInstalled && <span className="font-black text-slate-400" aria-hidden="true">›</span>}
+      </button>
+    );
+    return (
+      <button type="button" onClick={handleInstallApp} disabled={appInstalled || installBusy}
+        className={`px-5 py-3 rounded-2xl font-extrabold text-left disabled:opacity-70 ${appInstalled ? 'bg-emerald-100 text-emerald-800' : 'bg-violet-700 text-white shadow-soft'} ${className}`}>
+        {appInstalled ? '✅ App Installed' : installBusy ? 'Installing...' : '📲 Install App'}
+      </button>
+    );
+  };
+
+  const installHelpModal = installHelpOpen && (
+    <div className="fixed inset-0 z-[70] bg-violet-950/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-3" role="dialog" aria-modal="true" aria-labelledby="install-app-title" onClick={() => setInstallHelpOpen(false)}>
+      <div className="w-full max-w-md bg-white rounded-[2rem] shadow-2xl p-6 max-h-[92vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
+        <div className="flex items-start gap-4">
+          <img src="/icons/icon-192.png" alt="StudyHub" className="w-16 h-16 rounded-3xl shadow-soft" />
+          <div className="min-w-0 flex-1">
+            <h2 id="install-app-title" className="text-2xl font-black text-violet-950">Install StudyHub</h2>
+            <p className="text-sm text-slate-500 font-semibold mt-1">Add StudyHub to your home screen for quick, app-like access.</p>
+          </div>
+          <button type="button" aria-label="Close install instructions" onClick={() => setInstallHelpOpen(false)} className="w-9 h-9 shrink-0 rounded-full bg-violet-50 font-black">✕</button>
+        </div>
+        {isIosDevice() ? (
+          <ol className="mt-5 space-y-3 text-[15px] font-semibold text-slate-700">
+            {!isIosSafari() && <li className="bg-amber-50 border border-amber-200 rounded-2xl p-4">First open this website in <b>Safari</b> on your iPhone or iPad.</li>}
+            <li className="bg-violet-50 rounded-2xl p-4"><b>1.</b> Tap the <b>Share</b> button <span aria-hidden="true">⬆️</span> in Safari.</li>
+            <li className="bg-violet-50 rounded-2xl p-4"><b>2.</b> Scroll down and tap <b>Add to Home Screen</b>.</li>
+            <li className="bg-violet-50 rounded-2xl p-4"><b>3.</b> Keep the name <b>StudyHub</b> and tap <b>Add</b>.</li>
+            <li className="bg-emerald-50 rounded-2xl p-4"><b>4.</b> Open StudyHub from your home screen like an app.</li>
+          </ol>
+        ) : (
+          <ol className="mt-5 space-y-3 text-[15px] font-semibold text-slate-700">
+            <li className="bg-violet-50 rounded-2xl p-4"><b>1.</b> Open your browser menu.</li>
+            <li className="bg-violet-50 rounded-2xl p-4"><b>2.</b> Tap <b>Install app</b> or <b>Add to Home screen</b>.</li>
+            <li className="bg-violet-50 rounded-2xl p-4"><b>3.</b> Tap <b>Install</b> or <b>Add</b> to confirm.</li>
+            <li className="bg-emerald-50 rounded-2xl p-4"><b>4.</b> Open StudyHub from your home screen like an app.</li>
+          </ol>
+        )}
+        <button type="button" onClick={() => setInstallHelpOpen(false)} className="w-full mt-5 bg-gradient-to-r from-violet-800 to-violet-600 text-white py-3.5 rounded-full font-black shadow-soft">Got It</button>
+      </div>
+    </div>
+  );
+
   // Live visitors: Supabase Realtime presence, with heartbeat-table fallback
   // (migration 0008) so the count still works if Realtime is unavailable.
   useEffect(() => {
-    if (!supabase) { setLiveVisitors(1); return; }
+    if (!supabase || !user) { setLiveVisitors(1); return; }
     let visitorId = localStorage.getItem('sh_visitor_id');
     if (!visitorId) { visitorId = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random()); localStorage.setItem('sh_visitor_id', visitorId); }
     let channel = null; let stopped = false;
@@ -364,7 +515,7 @@ export default function App() {
     } finally { setAdminNotifLoading(false); }
   }
   async function loadNotifications() {
-    if (!supabase) { setNotifItems([]); return; }
+    if (!supabase || !user) { setNotifItems([]); return; }
     let { data, error } = await supabase.from('notifications')
       .select('*').order('created_at', { ascending: false }).limit(50);
     if (error) { // older schema without created_at ordering
@@ -449,9 +600,16 @@ export default function App() {
   }
 
   useEffect(() => {
-    if (!supabase) return;
-    supabase.auth.getSession().then(({ data }) => setUser(data.session?.user || null));
-    const { data: sub } = supabase.auth.onAuthStateChange((_e, s) => setUser(s?.user || null));
+    if (!supabase) { setAuthReady(true); return; }
+    supabase.auth.getSession().then(({ data }) => { setUser(data.session?.user || null); setAuthReady(true); })
+      .catch(() => setAuthReady(true));
+    const { data: sub } = supabase.auth.onAuthStateChange((_e, s) => { setUser(s?.user || null); setAuthReady(true); });
+    return () => sub.subscription.unsubscribe();
+  }, []);
+
+  // Catalogue loads only after login (login-first gate).
+  useEffect(() => {
+    if (!supabase || !user) return;
     // Paid catalogue must always be visible: live published rows when they
     // exist, otherwise the seed catalogue (never an empty Premium section).
     supabase.from('products').select('*').eq('published', true).then(({ data, error }) => {
@@ -465,13 +623,12 @@ export default function App() {
     supabase.from('coupons').select('*').eq('active', true).then(({ data }) => {
       if (data?.length) setCoupons(data);
     });
-    return () => sub.subscription.unsubscribe();
-  }, []);
+  }, [user?.id]);
 
   // Live tab counts only (head-only count queries, no rows downloaded).
   // Headings show '…' until the real count arrives — never a hardcoded number.
   useEffect(() => {
-    if (!supabase) { setResCounts(Object.fromEntries(resourceSections.map(x => [x.key, 0]))); return; }
+    if (!supabase || !user) return;
     let cancelled = false;
     (async () => {
       const pairs = await Promise.all(resourceSections.map(async (sec) => {
@@ -491,13 +648,13 @@ export default function App() {
         return next;
       });
     })();
-    return () => { cancelled = true; };
-  }, []);
+      return () => { cancelled = true; };
+  }, [user?.id]);
 
   // Server-side search/filter/sort with 50-per-page pagination — students
   // never download every row; Supabase does the filtering.
   async function loadResources(offset = 0) {
-    if (!supabase) { setResources([]); setResTotal(0); return; }
+    if (!supabase || !user) { setResources([]); setResTotal(0); return; }
     setResLoading(true);
     let q = supabase.from('resources').select('*', { count: 'exact' })
       .eq('section', section).eq('published', true);
@@ -542,7 +699,7 @@ export default function App() {
   useEffect(() => {
     const t = setTimeout(() => loadResources(0), 350); // debounce typing
     return () => clearTimeout(t);
-  }, [section, query, resBoard, resSem, resSession, resYear, resSort]);
+  }, [section, query, resBoard, resSem, resSession, resYear, resSort, user?.id]);
 
   // Keep the address bar shareable while browsing the free library.
   useEffect(() => {
@@ -581,7 +738,7 @@ export default function App() {
     if (!supabase || !user) { setProfile(null); return null; }
     const localExtra = (() => { try { return JSON.parse(localStorage.getItem('sh_profile_extra_' + user.id) || '{}'); } catch { return {}; } })();
     let { data, error } = await supabase.from('profiles')
-      .select('id, email, role, suspended, created_at, full_name, phone, course, university, avatar_url')
+      .select('id, email, role, suspended, created_at, full_name, phone, course, university, avatar_url, referral_code, referred_by_code')
       .eq('id', user.id).maybeSingle();
     if (error) {
       // Migration 0006 not run yet: course/university/avatar fall back to
@@ -598,8 +755,11 @@ export default function App() {
       } else setProfileNeedsMigration(false);
     } else { setProfileExtraNeedsMigration(false); setProfileNeedsMigration(false); }
     const prof = { ...(data || { email: user.email, role: isAdmin ? 'admin' : 'student', created_at: user.created_at }),
+      full_name: data?.full_name || user.user_metadata?.full_name || '',
       course: data?.course || localExtra.course || '', university: data?.university || localExtra.university || '',
-      avatar_url: data?.avatar_url || localExtra.avatarUrl || '' };
+      avatar_url: data?.avatar_url || localExtra.avatarUrl || '',
+      referral_code: data?.referral_code || makeReferralCode(data?.full_name || user.user_metadata?.full_name || user.email, user.id),
+      referred_by_code: data?.referred_by_code || user.user_metadata?.referral_code_used || '' };
     setProfile(prof);
     setProfileForm({ fullName: prof.full_name || '', phone: prof.phone || '', course: prof.course || '', university: prof.university || '', avatarUrl: prof.avatar_url || '' });
     if (prof.full_name || prof.phone) {
@@ -650,7 +810,7 @@ export default function App() {
     }
     setSavingProfile(false);
     if (error) { setMsg(friendlyError(error, 'Could not save your profile.', isAdmin)); return; }
-    setProfile(data);
+    setProfile(prev => ({ ...(prev || {}), ...data }));
     setProfileForm({ fullName: data.full_name || '', phone: data.phone || '', course: data.course || '', university: data.university || '', avatarUrl: data.avatar_url || '' });
     setPayForm(prev => ({ ...prev, payerName: data.full_name || prev.payerName, payerPhone: data.phone || prev.payerPhone }));
     setMsg('✅ Profile saved.');
@@ -761,6 +921,7 @@ export default function App() {
   useEffect(() => { if (user) loadProfile(); else { setProfile(null); setMyOrders([]); setMyPurchases([]); } }, [user?.id]);
   useEffect(() => { if (page === 'admin' && isAdmin) loadAdminDashboard(); }, [page, user?.id]);
   useEffect(() => { if (page === 'admin' && adminTab === 'notifications' && isAdmin) loadAdminNotifications(); }, [page, adminTab, user?.id]);
+  useEffect(() => { if (user && ['login', 'signup', 'forgot'].includes(page)) setPage('home'); }, [user?.id, page]);
 
   const paidProducts = products.filter(p => p.published !== false && Number(p.price) > 0);
   const paidBundles = bundles.filter(b => b.published !== false && Number(b.price) > 0);
@@ -795,22 +956,321 @@ export default function App() {
     setCart([...cart, id]); setMsg('Added to cart');
   };
 
+
+  // ---------- Daily Quiz / MCQ ----------
+  const quizPool = useMemo(() => quizQuestions.filter(q => q.published !== false
+    && quizQuestionMatches(q, quizDepartment, quizSemester, quizSubject)),
+  [quizQuestions, quizDepartment, quizSemester, quizSubject]);
+  const quizSetKey = (mode, department, semester, subject) =>
+    `${user?.id || 'guest'}|${mode}|${department}|${semester}|${subject}`;
+  const previousQuizIds = (mode, department, semester, subject) => {
+    const stored = readLastQuizSet(quizSetKey(mode, department, semester, subject));
+    const lastAttempt = quizAttempts.find(a =>
+      (a.mode || 'daily') === mode
+      && (a.department || 'All') === department
+      && String(a.semester || 'All') === String(semester)
+      && (mode === 'daily' || subject === 'All' || a.subject === subject));
+    const attemptIds = (lastAttempt?.answers || []).map(a => a.question_id).filter(Boolean);
+    return [...new Set([...stored, ...attemptIds].map(String))];
+  };
+  const buildRandomQuizSet = ({ mode, department, semester, subject, questions = quizQuestions }) => {
+    const pool = questions.filter(q => q.published !== false
+      && quizQuestionMatches(q, department, semester, subject));
+    const set = randomQuizSet(
+      pool,
+      QUIZ_QUESTIONS_PER_ATTEMPT,
+      previousQuizIds(mode, department, semester, subject),
+    );
+    rememberQuizSet(quizSetKey(mode, department, semester, subject), set);
+    return set;
+  };
+  const myQuizStreak = quizStreak(quizAttempts);
+  async function loadQuiz() {
+    if (!user) return;
+    if (!supabase) { setQuizQuestions(expandedSeedQuizQuestions); return; }
+    const [{ data: qs, error: qErr }, { data: attempts }, { data: board }] = await Promise.all([
+      supabase.from('quiz_questions').select('*').order('subject').order('created_at'),
+      supabase.from('quiz_attempts').select('*').eq('user_id', user.id).order('created_at', { ascending: false }).limit(100),
+      supabase.rpc('quiz_leaderboard', { p_limit: 20 }),
+    ]);
+    if (qErr || !qs?.length) { setQuizQuestions(expandedSeedQuizQuestions); setQuizNeedsMigration(!!qErr); }
+    else {
+      // Merge real DB/admin questions with the local generated sample bank.
+      // expandQuizQuestionBank dedupes by question text and tops every
+      // subject up to 40 questions, so subject quizzes always have 20 MCQs
+      // and a requiz can avoid the previous set. No huge SQL seed needed.
+      const rows = qs.map(x => ({ ...x, options: Array.isArray(x.options) ? x.options : [] }));
+      setQuizQuestions(expandQuizQuestionBank([...rows, ...seedQuizQuestions]));
+      setQuizNeedsMigration(false);
+    }
+    if (attempts?.length) {
+      setQuizAttempts(attempts);
+      localStorage.setItem('sh_quiz_attempts', JSON.stringify(attempts));
+    }
+    if (Array.isArray(board)) setQuizLeaderboard(board);
+  }
+  function startQuiz(mode = quizMode, subject = quizSubject, overrides = {}) {
+    const nextMode = mode || 'daily';
+    const department = overrides.department ?? quizDepartment;
+    const semester = overrides.semester ?? quizSemester;
+    // Daily Mixed Quiz is mixed across the chosen department/semester.
+    const nextSubject = nextMode === 'daily' ? 'All' : (subject ?? quizSubject);
+    setQuizMode(nextMode);
+    setQuizDepartment(department);
+    setQuizSemester(semester);
+    setQuizSubject(nextSubject);
+    setCurrentQuizSet(buildRandomQuizSet({
+      mode: nextMode, department, semester, subject: nextSubject,
+    }));
+    setQuizAnswers({}); setQuizResult(null); setQuizSecondsLeft(1200); setQuizStartedAt(Date.now());
+  }
+  function changeQuizFilter(patch) {
+    const department = patch.department !== undefined ? patch.department : quizDepartment;
+    const semester = patch.semester !== undefined ? patch.semester : quizSemester;
+    let subject = patch.subject !== undefined ? patch.subject : quizSubject;
+    if ((patch.department !== undefined || patch.semester !== undefined) && patch.subject === undefined) subject = 'All';
+    const mode = patch.mode || (patch.subject !== undefined && patch.subject !== 'All' ? 'subject' : quizMode);
+    setQuizMode(mode);
+    setQuizDepartment(department);
+    setQuizSemester(semester);
+    setQuizSubject(subject);
+    setCurrentQuizSet(buildRandomQuizSet({ mode, department, semester, subject }));
+    setQuizAnswers({}); setQuizResult(null); setQuizSecondsLeft(1200); setQuizStartedAt(null);
+  }
+  async function submitQuiz() {
+    if (!currentQuizSet.length) return;
+    const unanswered = currentQuizSet.filter(q => quizAnswers[q.id] == null).length;
+    if (unanswered && !window.confirm(`${unanswered} question(s) unanswered. Submit anyway?`)) return;
+    const score = currentQuizSet.reduce((sum, q) => sum + (Number(quizAnswers[q.id]) === Number(q.correct_index) ? 1 : 0), 0);
+    const attempt = {
+      id: `local-${Date.now()}`, user_id: user?.id, mode: quizMode,
+      subject: quizMode === 'subject' && quizSubject !== 'All' ? quizSubject : quizMode === 'subject' ? 'Mixed Subjects' : 'Daily Mix',
+      department: quizDepartment === 'All' ? null : quizDepartment,
+      semester: quizSemester === 'All' ? null : Number(quizSemester),
+      quiz_date: new Date().toISOString().slice(0, 10),
+      total: currentQuizSet.length, score,
+      answers: currentQuizSet.map(q => ({ question_id: q.original_id || q.id, selected: quizAnswers[q.id] ?? null, correct_index: q.correct_index })),
+      question_ids: currentQuizSet.map(q => String(q.original_id || q.id)),
+      is_random: true,
+      time_taken_seconds: quizStartedAt ? Math.round((Date.now() - quizStartedAt) / 1000) : null,
+      created_at: new Date().toISOString(),
+    };
+    setQuizResult(attempt);
+    setQuizAttempts(prev => {
+      const next = [attempt, ...prev];
+      localStorage.setItem('sh_quiz_attempts', JSON.stringify(next));
+      return next;
+    });
+    if (supabase && user) {
+      const { id, ...row } = attempt;
+      let { data, error } = await supabase.from('quiz_attempts').insert(row).select('*').single();
+      if (error && /department|semester|question_ids|is_random/.test(error.message || '')) {
+        // Migrations 0011/0012 not run yet: retry without the new columns.
+        const { department, semester, question_ids, is_random, ...legacy } = row;
+        ({ data, error } = await supabase.from('quiz_attempts').insert(legacy).select('*').single());
+        if (!error && isAdmin) setQuizNeedsMigration(true);
+      }
+      if (!error && data) {
+        setQuizAttempts(prev => {
+          const next = prev.map(a => a.id === attempt.id ? data : a);
+          localStorage.setItem('sh_quiz_attempts', JSON.stringify(next));
+          return next;
+        });
+        loadQuiz();
+      } else if (error && isAdmin) setQuizNeedsMigration(true);
+    }
+    setMsg(`🎯 Quiz submitted — you scored ${score}/${currentQuizSet.length}.`);
+    window.scrollTo({ top: 0 });
+  }
+  async function saveQuizQuestion(e) {
+    e.preventDefault();
+    if (!isAdmin) return;
+    const options = quizForm.options.map(x => x.trim()).filter(Boolean);
+    if (quizForm.question.trim().length < 5 || options.length < 2) { setMsg('Question and at least 2 options are required.'); return; }
+    const row = {
+      department: quizForm.department || 'All',
+      subject: (quizForm.customSubject || '').trim() || quizForm.subject,
+      board: quizForm.board, semester: Number(quizForm.semester) || null,
+      question: quizForm.question.trim(), options,
+      correct_index: Math.min(Number(quizForm.correct_index) || 0, options.length - 1),
+      explanation: quizForm.explanation.trim(), difficulty: quizForm.difficulty, published: !!quizForm.published,
+    };
+    if (supabase && !/^(seed|sample)-/.test(String(quizForm.id))) {
+      const runQuery = (r) => quizForm.id
+        ? supabase.from('quiz_questions').update(r).eq('id', quizForm.id)
+        : supabase.from('quiz_questions').insert({ ...r, created_by: user.id });
+      let { error } = await runQuery(row);
+      if (error && /department|is_sample/.test(error.message || '')) {
+        const { department, ...legacy } = row;
+        ({ error } = await runQuery(legacy));
+        if (!error) setQuizNeedsMigration(true);
+      }
+      if (error) { setQuizNeedsMigration(true); setMsg(friendlyError(error, 'Could not save quiz question. Run migrations 0010 + 0011 first.', true)); return; }
+      await loadQuiz();
+    } else {
+      setQuizQuestions(prev => expandQuizQuestionBank(quizForm.id
+        ? prev.map(q => q.id === quizForm.id ? { ...q, ...row } : q)
+        : [{ id: `seed-${Date.now()}`, ...row }, ...prev]));
+    }
+    setQuizForm(emptyQuizForm); setMsg('✅ Quiz question saved.');
+  }
+  async function deleteQuizQuestion(q) {
+    if (!isAdmin || !window.confirm(`Delete this ${q.subject} question?`)) return;
+    if (supabase && !/^(seed|sample)-/.test(String(q.id))) {
+      const { error } = await supabase.from('quiz_questions').delete().eq('id', q.id);
+      if (error) { setMsg(friendlyError(error, 'Could not delete quiz question.', true)); return; }
+      await loadQuiz();
+    } else setQuizQuestions(prev => expandQuizQuestionBank(prev.filter(x => x.id !== q.id)));
+    setMsg('Quiz question deleted.');
+  }
+  useEffect(() => { if (user && (page === 'quiz' || (page === 'admin' && adminTab === 'quiz'))) loadQuiz(); }, [page, adminTab, user?.id]);
+  useEffect(() => {
+    if (page !== 'quiz' || !quizTimerOn || quizResult) return;
+    const t = setInterval(() => setQuizSecondsLeft(v => {
+      if (v <= 1) { clearInterval(t); setTimeout(() => submitQuiz(), 0); return 0; }
+      return v - 1;
+    }), 1000);
+    return () => clearInterval(t);
+  }, [page, quizTimerOn, quizResult, quizAnswers, currentQuizSet]);
+
+  // ---------- Student Doubts ----------
+  const saveLocalDoubts = (rows) => { setDoubts(rows); localStorage.setItem('sh_doubts_local', JSON.stringify(rows)); };
+  async function loadDoubts() {
+    if (!user || !supabase) return;
+    const { data, error } = await supabase.from('doubts')
+      .select('*, doubt_answers(*)')
+      .order('pinned', { ascending: false }).order('created_at', { ascending: false }).limit(200);
+    if (error) { setDoubtsNeedsMigration(true); return; }
+    setDoubtsNeedsMigration(false);
+    setDoubts((data || []).map(d => ({ ...d, answers: (d.doubt_answers || []).filter(a => !a.hidden || isAdmin || a.user_id === user.id) })));
+  }
+  useEffect(() => { if (user && (page === 'doubts' || (page === 'admin' && adminTab === 'doubts'))) loadDoubts(); }, [page, adminTab, user?.id]);
+  async function askDoubt(e) {
+    e.preventDefault();
+    if (!user) { navigate('login'); return; }
+    if (doubtForm.title.trim().length < 5 || doubtForm.body.trim().length < 5) { setMsg('Please write a clear doubt title and details (at least 5 characters).'); return; }
+    const row = {
+      user_id: user.id, author_name: profile?.full_name || displayName,
+      title: doubtForm.title.trim(), body: doubtForm.body.trim(), subject: doubtForm.subject,
+      board: doubtForm.board, semester: Number(doubtForm.semester) || null,
+    };
+    if (supabase && !doubtsNeedsMigration) {
+      const { error } = await supabase.from('doubts').insert(row);
+      if (!error) { setDoubtForm({ title: '', body: '', subject: 'DSA', board: 'Both', semester: 3 }); setMsg('✅ Doubt posted. Students/admin can answer now.'); loadDoubts(); return; }
+      setDoubtsNeedsMigration(true);
+      if (isAdmin) { setMsg(friendlyError(error, 'Could not post doubt. Run migration 0010 first.', true)); return; }
+    }
+    saveLocalDoubts([{ id: `local-${Date.now()}`, ...row, status: 'open', pinned: false, hidden: false, reports_count: 0, created_at: new Date().toISOString(), answers: [] }, ...doubts]);
+    setDoubtForm({ title: '', body: '', subject: 'DSA', board: 'Both', semester: 3 });
+    setMsg('✅ Doubt saved on this device. It will sync for all students after migration 0010 is run.');
+  }
+  async function answerDoubt(doubt) {
+    const body = (answerDrafts[doubt.id] || '').trim();
+    if (body.length < 2) { setMsg('Please write an answer first.'); return; }
+    const row = { doubt_id: doubt.id, user_id: user.id, author_name: profile?.full_name || displayName, body, is_admin_answer: !!isAdmin };
+    if (supabase && !doubtsNeedsMigration && !String(doubt.id).startsWith('local-') && !String(doubt.id).startsWith('seed-')) {
+      const { error } = await supabase.from('doubt_answers').insert(row);
+      if (!error) { setAnswerDrafts(prev => ({ ...prev, [doubt.id]: '' })); setMsg('✅ Answer posted.'); loadDoubts(); return; }
+      setDoubtsNeedsMigration(true);
+    }
+    saveLocalDoubts(doubts.map(d => d.id === doubt.id
+      ? { ...d, answers: [...(d.answers || []), { id: `local-a-${Date.now()}`, ...row, hidden: false, created_at: new Date().toISOString() }] } : d));
+    setAnswerDrafts(prev => ({ ...prev, [doubt.id]: '' }));
+    setMsg('✅ Answer saved on this device.');
+  }
+  async function updateDoubt(doubt, patch, label) {
+    if (supabase && !doubtsNeedsMigration && !String(doubt.id).startsWith('local-') && !String(doubt.id).startsWith('seed-')) {
+      const { error } = await supabase.from('doubts').update({ ...patch, updated_at: new Date().toISOString() }).eq('id', doubt.id);
+      if (error) { setMsg(friendlyError(error, `Could not ${label} doubt.`, isAdmin)); return; }
+      loadDoubts();
+    } else saveLocalDoubts(doubts.map(d => d.id === doubt.id ? { ...d, ...patch } : d));
+    setMsg(`✅ Doubt ${label}.`);
+  }
+  async function deleteDoubt(doubt) {
+    if (!window.confirm('Delete this doubt and its answers?')) return;
+    if (supabase && !doubtsNeedsMigration && !String(doubt.id).startsWith('local-') && !String(doubt.id).startsWith('seed-')) {
+      const { error } = await supabase.from('doubts').delete().eq('id', doubt.id);
+      if (error) { setMsg(friendlyError(error, 'Could not delete doubt.', isAdmin)); return; }
+      loadDoubts();
+    } else saveLocalDoubts(doubts.filter(d => d.id !== doubt.id));
+    setMsg('Doubt deleted.');
+  }
+  async function reportDoubt(doubt) {
+    if (supabase && !doubtsNeedsMigration && !String(doubt.id).startsWith('local-') && !String(doubt.id).startsWith('seed-')) {
+      const { error } = await supabase.rpc('report_doubt', { p_doubt_id: doubt.id, p_reason: 'Reported from StudyHub' });
+      if (!error) { setMsg('🚩 Reported. Admin will review it.'); loadDoubts(); return; }
+    }
+    saveLocalDoubts(doubts.map(d => d.id === doubt.id ? { ...d, reports_count: (d.reports_count || 0) + 1 } : d));
+    setMsg('🚩 Reported. Admin will review it.');
+  }
+  const filteredDoubts = doubts.filter(d => {
+    if (d.hidden && !isAdmin && d.user_id !== user?.id) return false;
+    const q = doubtSearch.trim().toLowerCase();
+    return (doubtSubject === 'All' || d.subject === doubtSubject)
+      && (doubtBoard === 'All' || d.board === doubtBoard || d.board === 'Both')
+      && (doubtSem === 'All' || String(d.semester) === doubtSem)
+      && (doubtStatus === 'All' || d.status === doubtStatus)
+      && (!q || `${d.title} ${d.body} ${d.subject} ${d.author_name || ''}`.toLowerCase().includes(q));
+  });
+
   async function signIn(e) {
     e.preventDefault();
-    if (!supabase) { setMsg(isAdmin ? 'Demo mode: add Supabase keys in .env to enable login.' : `Login is temporarily unavailable. ${SUPPORT}`); return; }
-    const { error } = await supabase.auth.signInWithPassword(auth);
-    setMsg(error ? friendlyError(error, 'Could not log in.', isAdmin) : 'Welcome back!');
+    if (!supabase) { setMsg(`Login is temporarily unavailable. ${SUPPORT}`); return; }
+    setAuthBusy(true);
+    const { data, error } = await supabase.auth.signInWithPassword({
+      email: auth.email.trim().toLowerCase(), password: auth.password,
+    });
+    setAuthBusy(false);
+    if (error) { setMsg(friendlyError(error, 'Could not log in.')); return; }
+    setUser(data.user || null);
+    setMsg('Welcome back! 👋');
+    pageStackRef.current = [];
+    setPage('home');
+    window.scrollTo({ top: 0 });
   }
-  async function forgotPassword() {
-    if (!auth.email) { setMsg('Enter your email first, then tap Forgot Password.'); return; }
+  async function forgotPassword(e) {
+    e?.preventDefault?.();
+    if (!auth.email.trim()) { setMsg('Enter your email first, then tap Forgot Password.'); return; }
     if (!supabase) { setMsg(`Password help is temporarily unavailable. ${SUPPORT}`); return; }
-    const { error } = await supabase.auth.resetPasswordForEmail(auth.email, { redirectTo: window.location.origin });
-    setMsg(error ? friendlyError(error, 'Could not send password reset email.', isAdmin) : 'Password reset email sent — please check your inbox.');
+    setAuthBusy(true);
+    const { error } = await supabase.auth.resetPasswordForEmail(auth.email.trim().toLowerCase(), {
+      redirectTo: window.location.origin,
+    });
+    setAuthBusy(false);
+    setMsg(error ? friendlyError(error, 'Could not send password reset email.')
+      : '✅ Password reset email sent — please check your inbox and spam folder.');
   }
-  async function signUp() {
-    if (!supabase) { setMsg(isAdmin ? 'Demo mode: add Supabase keys in .env to enable sign-up.' : `Sign-up is temporarily unavailable. ${SUPPORT}`); return; }
-    const { error } = await supabase.auth.signUp(auth);
-    setMsg(error ? friendlyError(error, 'Could not create your account.', isAdmin) : 'Account created — you can now log in.');
+  async function signUp(e) {
+    e?.preventDefault?.();
+    const fullName = cleanName(auth.fullName);
+    const email = auth.email.trim().toLowerCase();
+    const referral = auth.referral.trim().toUpperCase();
+    if (fullName.length < 2) { setMsg('Please enter your full name.'); return; }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { setMsg('Please enter a valid email address.'); return; }
+    if (auth.password.length < 6) { setMsg('Password must be at least 6 characters.'); return; }
+    if (auth.password !== auth.confirm) { setMsg('Password and confirm password do not match.'); return; }
+    if (!supabase) { setMsg(`Sign-up is temporarily unavailable. ${SUPPORT}`); return; }
+    setAuthBusy(true);
+    const { data, error } = await supabase.auth.signUp({
+      email, password: auth.password,
+      options: { data: { full_name: fullName, referral_code_used: referral || null } },
+    });
+    setAuthBusy(false);
+    if (error) { setMsg(friendlyError(error, 'Could not create your account.')); return; }
+    if (data.session?.user) {
+      // Email confirmation OFF: logged in immediately. Save name/referral.
+      setUser(data.session.user);
+      await supabase.from('profiles')
+        .update({ full_name: fullName, ...(referral ? { referred_by_code: referral } : {}) })
+        .eq('id', data.session.user.id);
+      setMsg(`🎉 Account created. Welcome to StudyHub, ${fullName.split(' ')[0]}!`);
+      pageStackRef.current = [];
+      setPage('home');
+    } else {
+      setMsg('✅ Account created — please check your email to confirm, then log in.');
+      setPage('login');
+    }
+    window.scrollTo({ top: 0 });
   }
 
   // Manual UPI checkout (current): student pays the PhonePe QR, submits
@@ -1237,9 +1697,133 @@ export default function App() {
     ['🏆', 'Study Champion', '25 downloads / saved resources', downloadsCount >= 25],
     ['👑', 'Premium Learner', '3 premium purchases', myPurchases.length >= 3],
   ];
-  const L = SETTINGS_LABELS[language] || SETTINGS_LABELS.en;
+  const L = SETTINGS_LABELS;
   const totalSpent = myOrders.filter(o => o.status === 'paid')
     .reduce((sum, o) => sum + Number(o.amount_paise || 0) / 100, 0);
+
+
+  // ---------- Login-first gate ----------
+  // Logged-out visitors see only Login / Sign Up / Forgot Password /
+  // Privacy / Terms. Home, material, paid/free library, quiz and doubts
+  // open only after login.
+  if (!authReady) {
+    return (
+      <div className="min-h-screen w-full flex flex-col items-center justify-center bg-[linear-gradient(160deg,#f5f3ff,#ede9fe_55%,#ddd6fe)] px-4">
+        <div className="text-7xl">🎓</div>
+        <div className="text-4xl font-black text-violet-950 mt-3">Study<span className="text-violet-600">Hub</span></div>
+        <p role="status" aria-live="polite" className="text-slate-500 font-semibold mt-2">Loading your learning space…</p>
+      </div>
+    );
+  }
+  if (!user) {
+    const authPage = PUBLIC_PAGES.includes(page) ? page : 'login';
+    const inputCls = "w-full border border-violet-100 rounded-2xl pl-12 pr-12 py-4 bg-white/80 outline-none focus:ring-4 focus:ring-violet-200 font-semibold";
+    return (
+      <div className="min-h-screen w-full overflow-x-hidden bg-[linear-gradient(165deg,#ffffff_0%,#f5f3ff_45%,#e9e4ff_100%)] relative">
+        <div aria-hidden="true" className="absolute -top-24 -right-24 w-72 h-72 rounded-full bg-gradient-to-br from-violet-300/70 to-fuchsia-300/50 blur-2xl" />
+        <div aria-hidden="true" className="absolute -bottom-32 -left-24 w-80 h-80 rounded-full bg-gradient-to-tr from-indigo-200/70 to-violet-300/40 blur-2xl" />
+        <main id="main-content" className="relative w-full max-w-md mx-auto px-5 pt-6 pb-10 min-h-screen flex flex-col">
+          <button aria-label="Back" onClick={() => authPage === 'login' ? setMsg('Please log in or create an account to access StudyHub material.') : navigate('login')}
+            className="w-11 h-11 rounded-full bg-white shadow-sm font-black text-xl self-start">←</button>
+
+          {(authPage === 'privacy' || authPage === 'terms') ? (
+            <section className="bg-white/90 rounded-[2rem] shadow-soft p-6 mt-8">
+              <h1 className="text-2xl font-black text-violet-950">{authPage === 'privacy' ? 'Privacy Policy' : 'Terms of Service'}</h1>
+              <div className="text-sm text-slate-600 space-y-3 mt-4 leading-relaxed">
+                {authPage === 'privacy' ? <>
+                  <p>StudyHub stores your account email, profile details, purchases, quiz attempts and doubts so your library and progress stay with your account.</p>
+                  <p>Payment screenshots and paid files are private. Paid files open view-only inside StudyHub after admin approval.</p>
+                  <p>We do not sell your personal data. For privacy questions, contact studyhubowner@gmail.com or Telegram @StudyHubOwner.</p>
+                </> : <>
+                  <p>StudyHub material is for your personal study use. Please do not share paid notes, screenshots or account access with others.</p>
+                  <p>Free PYQs, notes and micro projects are provided for student learning. Paid access unlocks after payment verification and admin approval.</p>
+                  <p>Abusive doubts, spam or misuse may lead to account suspension. Support: Telegram @StudyHubOwner.</p>
+                </>}
+              </div>
+              <button onClick={() => navigate('login')} className="w-full mt-6 bg-gradient-to-r from-violet-800 to-violet-600 text-white py-3.5 rounded-full font-black shadow-soft">Back to Login →</button>
+            </section>
+          ) : (<>
+            <div className="text-center mt-4">
+              <div className="text-[64px] leading-none">🎓</div>
+              <h1 className="text-[42px] leading-tight font-black tracking-tight text-violet-950">Study<span className="text-violet-600">Hub</span></h1>
+              <h2 className="text-[26px] font-black text-violet-950 mt-3">
+                {authPage === 'signup' ? 'Create Account ✨' : authPage === 'forgot' ? 'Forgot Password? 🔐' : 'Welcome Back 👋'}
+              </h2>
+              <p className="text-slate-500 font-semibold mt-1">
+                {authPage === 'signup' ? 'Sign up to access notes, PYQs, projects, quiz & doubts'
+                  : authPage === 'forgot' ? 'Enter your email and we will send a reset link'
+                  : 'Login to continue your learning'}
+              </p>
+            </div>
+
+            {msg && <div role="status" aria-live="polite" className="mt-5 bg-violet-50 border border-violet-200 rounded-2xl px-4 py-3 font-semibold text-sm break-words [overflow-wrap:anywhere]">{msg}<button type="button" aria-label="Dismiss message" className="float-right font-black" onClick={() => setMsg('')}>✕</button></div>}
+
+            <form onSubmit={authPage === 'signup' ? signUp : authPage === 'forgot' ? forgotPassword : signIn} className="mt-6 space-y-4">
+              {authPage === 'signup' && (
+                <div className="relative">
+                  <span className="absolute left-4 top-1/2 -translate-y-1/2">👤</span>
+                  <input required aria-label="Full name" placeholder="Full Name" autoComplete="name" value={auth.fullName}
+                    onChange={e => setAuth({ ...auth, fullName: e.target.value })} className={inputCls} />
+                </div>
+              )}
+              <div className="relative">
+                <span className="absolute left-4 top-1/2 -translate-y-1/2">✉️</span>
+                <input required aria-label="Email address" type="email" placeholder="Email Address" autoComplete="email" value={auth.email}
+                  onChange={e => setAuth({ ...auth, email: e.target.value })} className={inputCls} />
+              </div>
+              {authPage !== 'forgot' && (
+                <div className="relative">
+                  <span className="absolute left-4 top-1/2 -translate-y-1/2">🔒</span>
+                  <input required aria-label="Password" type={showPassword ? 'text' : 'password'} placeholder="Password"
+                    autoComplete={authPage === 'signup' ? 'new-password' : 'current-password'} value={auth.password}
+                    onChange={e => setAuth({ ...auth, password: e.target.value })} className={inputCls} />
+                  <button type="button" aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    onClick={() => setShowPassword(v => !v)} className="absolute right-4 top-1/2 -translate-y-1/2 text-lg">{showPassword ? '🙈' : '👁️'}</button>
+                </div>
+              )}
+              {authPage === 'signup' && (<>
+                <div className="relative">
+                  <span className="absolute left-4 top-1/2 -translate-y-1/2">🔐</span>
+                  <input required aria-label="Confirm password" type={showPassword ? 'text' : 'password'} placeholder="Confirm Password" autoComplete="new-password"
+                    value={auth.confirm} onChange={e => setAuth({ ...auth, confirm: e.target.value })} className={inputCls} />
+                </div>
+                <div className="relative">
+                  <span className="absolute left-4 top-1/2 -translate-y-1/2">🎁</span>
+                  <input aria-label="Referral code (optional)" placeholder="Referral Code (optional)" autoComplete="off" value={auth.referral}
+                    onChange={e => setAuth({ ...auth, referral: e.target.value.toUpperCase() })} className={inputCls} />
+                </div>
+              </>)}
+              {authPage === 'login' && (
+                <button type="button" onClick={() => navigate('forgot')} className="block ml-auto text-sm font-black text-violet-700">Forgot Password?</button>
+              )}
+              <button disabled={authBusy} className="w-full bg-gradient-to-r from-violet-800 via-violet-600 to-indigo-600 text-white py-4 rounded-full font-black text-lg shadow-soft disabled:opacity-50">
+                {authBusy ? 'Please wait…' : authPage === 'signup' ? 'Create Account →' : authPage === 'forgot' ? 'Send Reset Link →' : 'Login →'}
+              </button>
+            </form>
+
+            <p className="text-center text-sm text-slate-500 font-semibold mt-6">
+              {authPage === 'signup'
+                ? <>Already have an account? <button onClick={() => navigate('login')} className="font-black text-violet-700">Login</button></>
+                : <>New to StudyHub? <button onClick={() => navigate('signup')} className="font-black text-violet-700">Sign Up</button></>}
+            </p>
+            <div className="mt-5 bg-white/80 border border-violet-100 rounded-3xl p-4 flex items-center gap-3 shadow-sm">
+              <img src="/icons/icon-192.png" alt="" className="w-12 h-12 rounded-2xl shrink-0" />
+              <div className="min-w-0 flex-1"><b className="block text-violet-950">StudyHub App</b><span className="text-xs text-slate-500 font-semibold">Install for quick access from your home screen.</span></div>
+              <InstallAppButton className="shrink-0 !px-4 !py-2.5 text-sm" />
+            </div>
+            <p className="text-center text-xs text-slate-400 font-semibold mt-auto pt-8">
+              <button onClick={() => navigate('privacy')} className="hover:text-violet-700">Privacy Policy</button>
+              {' · '}
+              <button onClick={() => navigate('terms')} className="hover:text-violet-700">Terms of Service</button>
+              {' · '}
+              <a href={TELEGRAM} target="_blank" rel="noreferrer" className="hover:text-violet-700">Telegram Support</a>
+            </p>
+          </>)}
+        </main>
+        {installHelpModal}
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen app-shell w-full max-w-none overflow-x-hidden">
@@ -1249,22 +1833,24 @@ export default function App() {
           <img src="/icon.svg" alt="StudyHub" className="w-10 h-10 rounded-2xl shadow-soft" />
           <button onClick={() => navigate('home')} className="text-[22px] sm:text-2xl font-black tracking-tight text-violet-950">Study<span className="text-violet-600">Hub</span></button>
           <nav className="ml-auto hidden lg:flex gap-1 font-bold text-sm text-slate-600">
-            {[['home','Home'],['browse','Premium'],['library','Free Library'],['downloads','My Library'],['account','Profile'],['settings','Settings']].map(([key,label]) => <button key={key} onClick={() => key==='library' ? goLibrary(section) : navigate(key)} className={`px-3 py-2 rounded-full ${page===key?'bg-violet-100 text-violet-700':'hover:bg-violet-50'}`}>{label}</button>)}
+            {[['home','Home'],['browse','Premium'],['library','Free Library'],['quiz','Daily Quiz'],['doubts','Doubts'],['downloads','My Library'],['account','Profile'],['settings','Settings']].map(([key,label]) => <button key={key} onClick={() => key==='library' ? goLibrary(section) : navigate(key)} className={`px-3 py-2 rounded-full ${page===key?'bg-violet-100 text-violet-700':'hover:bg-violet-50'}`}>{label}</button>)}
             {isAdmin && <button onClick={() => navigate('admin')} className="px-3 py-2 rounded-full hover:bg-violet-50">Admin{adminOverview.pending ? ` (${adminOverview.pending})` : ''}</button>}
           </nav>
           <span title="Students online now" className="ml-auto lg:ml-2 shrink-0 px-2.5 py-1.5 rounded-full bg-emerald-50 text-emerald-700 text-xs font-black">🟢 {liveVisitors.toLocaleString('en-IN')} live</span>
+          <InstallAppButton variant="header" />
           <button aria-label="Notifications" onClick={() => { setNotifOpen(v => !v); loadNotifications(); }} className="relative shrink-0 w-10 h-10 rounded-full bg-violet-50 text-lg">🔔{unreadNotifications > 0 && <span className="absolute -top-1 -right-1 min-w-5 h-5 px-1 rounded-full bg-pink-600 text-white text-[11px] font-black flex items-center justify-center">{unreadNotifications > 99 ? '99+' : unreadNotifications}</span>}</button>
           <button onClick={() => navigate('cart')} className="bg-violet-600 text-white px-3 sm:px-4 py-2 rounded-full font-extrabold shadow-soft">🛒 {cart.length}</button>
           <button onClick={() => navigate(user ? 'account' : 'login')} className="hidden sm:block border border-violet-200 bg-white px-4 py-2 rounded-full font-extrabold text-violet-800">{user ? '👤 Profile' : 'Login'}</button>
         </div>
       </header>
+      {installHelpModal}
 
       {menuOpen && (
         <div className="fixed inset-0 z-50 bg-violet-950/50" onClick={() => setMenuOpen(false)}>
           <aside className="h-full w-[82%] max-w-xs bg-white p-5 shadow-2xl overflow-y-auto" onClick={e => e.stopPropagation()}>
             <div className="flex items-center gap-3"><img src="/icon.svg" alt="" className="w-11 h-11 rounded-2xl" /><div><b className="text-xl">StudyHub</b><div className="text-xs font-bold text-emerald-600">🟢 {liveVisitors.toLocaleString('en-IN')} live visitors</div></div><button aria-label="Close menu" onClick={() => setMenuOpen(false)} className="ml-auto w-9 h-9 rounded-full bg-violet-50 font-black">✕</button></div>
             <nav className="mt-6 space-y-1 font-extrabold">
-              {[['🏠 Home', () => navigate('home')], ['📝 PYQs', () => goLibrary('pyq')], ['📚 Notes', () => goLibrary('notes')], ['💻 Micro Projects', () => goLibrary('micro')], ['👑 Premium Paid Notes', () => navigate('browse')], ['🔖 My Library', () => navigate(user ? 'downloads' : 'login')], ['🛒 Cart', () => navigate('cart')], ['👤 Profile', () => navigate(user ? 'account' : 'login')], ['⚙️ Settings & Support', () => navigate('settings')], ...(isAdmin ? [['👑 Admin Dashboard', () => navigate('admin')]] : [])].map(([label, action]) => (
+              {[['🏠 Home', () => navigate('home')], ['📝 PYQs', () => goLibrary('pyq')], ['📚 Notes', () => goLibrary('notes')], ['💻 Micro Projects', () => goLibrary('micro')], ['👑 Premium Paid Notes', () => navigate('browse')], ['🎯 Daily Quiz / MCQ', () => navigate('quiz')], ['🙋 Student Doubts', () => navigate('doubts')], ['🔖 My Library', () => navigate(user ? 'downloads' : 'login')], ['🛒 Cart', () => navigate('cart')], ['👤 Profile', () => navigate(user ? 'account' : 'login')], ['⚙️ Settings & Support', () => navigate('settings')], ...(isAdmin ? [['👑 Admin Dashboard', () => navigate('admin')]] : [])].map(([label, action]) => (
                 <button key={label} onClick={action} className="w-full text-left px-4 py-3 rounded-2xl hover:bg-violet-50">{label}</button>
               ))}
             </nav>
@@ -1289,20 +1875,20 @@ export default function App() {
                   </div>
                 </article>
               ))}
-              {!notifItems.length && <p className="text-slate-500 text-center py-8">No notifications yet. New uploads and admin announcements will appear here.</p>}
+              {!notifItems.length && <p className="empty-state mt-3">No notifications yet. New uploads and admin announcements will appear here.</p>}
             </div>
           </section>
         </div>
       )}
 
-      {msg && <div className="w-full max-w-none lg:max-w-6xl mx-auto px-4 mt-4"><div className="max-w-full min-w-0 break-words [overflow-wrap:anywhere] bg-violet-50 border border-violet-200 rounded-2xl px-4 py-3 font-semibold">{msg}<button className="float-right" onClick={() => setMsg('')}>✕</button></div></div>}
+      {msg && <div className="w-full max-w-none lg:max-w-6xl mx-auto px-4 mt-4"><div role="status" aria-live="polite" className="max-w-full min-w-0 break-words [overflow-wrap:anywhere] bg-violet-50 border border-violet-200 rounded-2xl px-4 py-3 font-semibold">{msg}<button type="button" aria-label="Dismiss message" className="float-right" onClick={() => setMsg('')}>✕</button></div></div>}
       {isAdmin && !isConfigured && <div className="w-full max-w-none lg:max-w-6xl mx-auto px-4 mt-3 text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-2xl px-4 py-2">Demo mode — seed catalog shown. Add Supabase keys (see README) for live data, login and payments.</div>}
 
-      <main className="w-full max-w-none lg:max-w-6xl min-w-0 mx-auto px-4 pb-28 md:pb-16 overflow-x-hidden">
+      <main id="main-content" className="w-full max-w-none lg:max-w-6xl min-w-0 mx-auto px-4 pb-28 md:pb-16 overflow-x-hidden">
         {page !== 'home' && (
           <div className="flex items-center gap-3 pt-4">
             <button onClick={goBack} aria-label="Back" className="w-10 h-10 shrink-0 rounded-full bg-white shadow-sm font-black text-lg">←</button>
-            <span className="font-black text-violet-950 capitalize">{({ browse: 'Premium Paid Notes', library: section === 'pyq' ? 'PYQ Explorer' : section === 'notes' ? 'Notes Library' : 'Micro Projects', cart: 'Your Cart', login: 'Welcome Back', account: 'My Profile', downloads: 'My Downloads', settings: 'Settings & Support', admin: 'Admin Dashboard' })[page] || page}</span>
+            <span className="font-black text-violet-950 capitalize">{({ browse: 'Premium Paid Notes', library: section === 'pyq' ? 'PYQ Explorer' : section === 'notes' ? 'Notes Library' : 'Micro Projects', cart: 'Your Cart', login: 'Welcome Back', account: 'My Profile', downloads: 'My Downloads', settings: 'Settings & Support', admin: 'Admin Dashboard', quiz: 'Daily Quiz', doubts: 'Student Doubts', privacy: 'Privacy Policy', terms: 'Terms of Service' })[page] || page}</span>
             <span className="ml-auto shrink-0 px-2.5 py-1.5 rounded-full bg-emerald-50 text-emerald-700 text-xs font-black">🟢 {liveVisitors.toLocaleString('en-IN')} live</span>
           </div>
         )}
@@ -1315,12 +1901,20 @@ export default function App() {
               <div className="min-w-0"><h2 className="text-xl sm:text-2xl font-black truncate">Hi, {displayName}! 👋</h2><p className="text-sm text-slate-500">Keep Learning, Keep Growing!</p><p className="text-xs font-black text-emerald-600 mt-0.5">🟢 {liveVisitors.toLocaleString('en-IN')} live visitors</p></div>
               <button onClick={() => { setNotifOpen(true); loadNotifications(); }} aria-label="Notifications" className="relative ml-auto w-11 h-11 rounded-full bg-white shadow-sm text-xl">🔔{unreadNotifications > 0 && <span className="absolute -top-1 -right-1 min-w-5 h-5 px-1 rounded-full bg-pink-600 text-white text-[11px] font-black flex items-center justify-center">{unreadNotifications}</span>}</button>
             </div>
-            <div className="relative mt-4"><span className="absolute left-5 top-1/2 -translate-y-1/2">🔍</span><input value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>{if(e.key==='Enter') goLibrary(section);}} placeholder="Search for notes, PYQs, projects…" className="w-full bg-white border border-violet-100 rounded-full pl-12 pr-5 py-4 shadow-sm outline-none focus:ring-4 focus:ring-violet-100" /></div>
+            <div className="relative mt-4"><span className="absolute left-5 top-1/2 -translate-y-1/2">🔍</span><input aria-label="Search notes, PYQs and projects" value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>{if(e.key==='Enter') goLibrary(section);}} placeholder="Search for notes, PYQs, projects…" className="w-full bg-white border border-violet-100 rounded-full pl-12 pr-5 py-4 shadow-sm outline-none focus:ring-4 focus:ring-violet-100" /></div>
+            <div className="w-full mt-4 bg-white rounded-3xl p-4 shadow-sm border border-violet-100 flex items-center gap-3 min-w-0">
+              <img src="/icons/icon-192.png" alt="" className="w-14 h-14 rounded-3xl shrink-0 shadow-soft" />
+              <div className="min-w-0 flex-1">
+                <b className="block text-violet-950">Install StudyHub App</b>
+                <span className="block text-sm text-slate-500">{appInstalled ? 'StudyHub is already on your home screen.' : 'Open notes, PYQs, quiz and doubts faster from your home screen.'}</span>
+              </div>
+              <InstallAppButton className="shrink-0" />
+            </div>
             <button onClick={() => navigate('browse')} className="w-full mt-4 text-left rounded-3xl p-5 text-white bg-gradient-to-r from-violet-800 via-violet-600 to-fuchsia-600 shadow-soft flex items-center gap-4">
               <span className="text-3xl">👑</span><span className="flex-1"><b className="text-lg block">StudyHub Premium</b><span className="text-sm text-violet-100">Ad-free · Early Access · More Resources</span></span><span className="text-2xl">›</span>
             </button>
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mt-4">
-              {[['📝','PYQs','Previous Year Question Papers',()=>goLibrary('pyq')],['📚','Notes','Subject-wise Study Notes',()=>goLibrary('notes')],['💻','Micro Projects','Mini & Academic Project Ideas',()=>goLibrary('micro')],['🔖','My Library','Saved & Downloaded Resources',()=>navigate(user?'downloads':'login')]].map(([icon,title,desc,action])=>(
+              {[['📝','PYQs','Previous Year Question Papers',()=>goLibrary('pyq')],['📚','Notes','Subject-wise Study Notes',()=>goLibrary('notes')],['💻','Micro Projects','Mini & Academic Project Ideas',()=>goLibrary('micro')],['🔖','My Library','Saved & Downloaded Resources',()=>navigate('downloads')],['🎯','Daily Quiz','MCQ Practice · Streak & Leaderboard',()=>navigate('quiz')],['🙋','Student Doubts','Ask & Answer Doubts',()=>navigate('doubts')]].map(([icon,title,desc,action])=>(
                 <button key={title} onClick={action} className="text-left bg-white rounded-3xl p-4 sm:p-5 shadow-sm border border-violet-50 hover:-translate-y-0.5 transition"><span className="w-11 h-11 rounded-2xl bg-violet-100 flex items-center justify-center text-2xl">{icon}</span><b className="block mt-3">{title}</b><span className="text-xs sm:text-sm text-slate-500">{desc}</span></button>
               ))}
             </div>
@@ -1337,7 +1931,7 @@ export default function App() {
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
             {paidProducts.map(p => <ProductCard key={p.id} p={p} onAdd={addToCart} onView={openViewer} />)}
           </div>
-          {!paidProducts.length && <p className="bg-white rounded-3xl p-6 text-center text-slate-500 shadow-sm">Premium paid notes are being added. Please check back shortly.</p>}
+          {!paidProducts.length && <p className="empty-state">Premium paid notes are being added. Please check back shortly.</p>}
           <div className="grid md:grid-cols-3 gap-4 mt-4">
             {paidBundles.map(b => (
               <div key={b.id} className="bg-white rounded-3xl p-4 shadow-soft">
@@ -1385,7 +1979,7 @@ export default function App() {
 
         {page === 'browse' && (<>
           <h2 className="text-3xl font-extrabold pt-4 pb-2">👑 Premium Paid Notes</h2><p className="text-slate-500 mb-4">All published paid notes, IMP questions, projects and bundles. Search by subject, semester or year.</p>
-          <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search subject, board, semester…" className="w-full border rounded-full px-5 py-3 bg-white" />
+          <input aria-label="Search premium notes" value={query} onChange={e => setQuery(e.target.value)} placeholder="Search subject, board, semester…" className="w-full border rounded-full px-5 py-3 bg-white" />
           <div className="flex flex-wrap gap-2 mt-3">
             {[['Board', board, setBoard, ['All', 'MSBTE', 'DBATU']], ['Type', type, setType, ['All', 'Notes', 'IMP Questions', 'Mini Project', 'Micro Project']], ['Semester', sem, setSem, ['All', '1', '2', '3', '4', '5', '6', '7', '8']], ['Sort', sort, setSort, ['popular', 'price-low', 'price-high']]].map(([label, val, setter, opts]) => (
               <select key={label} aria-label={label} value={val} onChange={e => setter(e.target.value)} className="border rounded-full px-4 py-2 bg-white font-semibold">
@@ -1414,10 +2008,10 @@ export default function App() {
           <div className="flex flex-wrap items-center gap-3 pt-6">
             <button onClick={()=>navigate('home')} aria-label="Back" className="w-10 h-10 rounded-full bg-white shadow-sm font-black">←</button>
             <h2 className="text-2xl sm:text-3xl font-black">{section==='pyq'?'PYQ Explorer':section==='notes'?'Notes Library':'Micro Projects'}</h2>
-            <span className="text-sm font-bold text-emerald-600 bg-emerald-50 px-3 py-1 rounded-full">Free · No login needed</span>
+            <span className="text-sm font-bold text-emerald-600 bg-emerald-50 px-3 py-1 rounded-full">Free for logged-in students</span>
             <button onClick={() => shareResources()} className="ml-auto px-5 py-2.5 rounded-full bg-gradient-to-r from-pink-500 to-violet-600 text-white font-extrabold">🔗 Share</button>
           </div>
-          <p className="text-slate-600 mt-2">Preview or download PYQ papers, notes and micro projects — free for every student.</p>
+          <p className="text-slate-600 mt-2">Preview or download PYQ papers, notes and micro projects — free for every logged-in student.</p>
           {section === 'notes' && (
             <section className="mt-5 bg-gradient-to-r from-violet-800 via-violet-600 to-fuchsia-600 rounded-3xl p-4 sm:p-5 text-white shadow-soft">
               <div className="flex items-center gap-2"><h3 className="text-lg sm:text-xl font-black">👑 Premium Paid Notes</h3><button onClick={() => navigate('browse')} className="ml-auto text-sm font-extrabold bg-white/15 px-3 py-1.5 rounded-full">View All →</button></div>
@@ -1443,7 +2037,7 @@ export default function App() {
           {section==='notes' && <div className="grid grid-cols-2 gap-1 bg-violet-100 p-1 rounded-full mt-4 w-full max-w-none sm:max-w-md">{[['subject','Subject-wise'],['unit','Unit-wise']].map(([k,label])=><button key={k} onClick={()=>{setNotesMode(k); if(k==='unit') setResSort('sem');}} className={`py-2.5 rounded-full font-extrabold text-sm ${notesMode===k?'bg-violet-700 text-white shadow':'text-violet-800'}`}>{label}</button>)}</div>}
           {section==='notes' && notesMode==='unit' && <div className="flex gap-2 overflow-x-auto no-scrollbar mt-3 pb-1">{['All Units','Unit 1','Unit 2','Unit 3','Unit 4','Unit 5','Unit 6'].map(u=><button key={u} onClick={()=>setQuery(u==='All Units'?'':u)} className={`shrink-0 px-4 py-2 rounded-full font-bold text-sm ${query===u?'bg-violet-700 text-white':'bg-white border border-violet-100'}`}>{u}</button>)}</div>}
           {section==='micro' && <div className="flex gap-2 overflow-x-auto no-scrollbar mt-4 pb-1">{['All','CSE','IT','AIML','EXTC'].map(b=><button key={b} onClick={()=>{setMicroBranch(b); setQuery(b==='All'?'':b==='CSE'?'Computer':b==='IT'?'Information Technology':b);}} className={`shrink-0 px-5 py-2.5 rounded-full font-extrabold text-sm ${microBranch===b?'bg-violet-700 text-white':'bg-white border border-violet-100'}`}>{b}</button>)}</div>}
-          <input value={query} onChange={e => setQuery(e.target.value)} placeholder={section==='notes'?'🔍 Search subjects or notes…':section==='micro'?'🔍 Search projects…':'🔍 Search subject, paper, year… e.g. DSA, Summer 2024'} className="w-full border border-violet-100 rounded-full px-5 py-3.5 bg-white mt-4 shadow-sm outline-none focus:ring-4 focus:ring-violet-100" />
+          <input aria-label="Search free resources" value={query} onChange={e => setQuery(e.target.value)} placeholder={section==='notes'?'🔍 Search subjects or notes…':section==='micro'?'🔍 Search projects…':'🔍 Search subject, paper, year… e.g. DSA, Summer 2024'} className="w-full border border-violet-100 rounded-full px-5 py-3.5 bg-white mt-4 shadow-sm outline-none focus:ring-4 focus:ring-violet-100" />
           <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2 mt-3 w-full max-w-none">
             {[['Board', resBoard, setResBoard, ['DBATU', 'MSBTE', ...resOptions.board]],
               ['Semester', resSem, setResSem, ['1', '2', '3', '4', '5', '6', '7', '8']],
@@ -1510,7 +2104,7 @@ export default function App() {
             ))}
             {!cartItems.length && <p className="text-slate-500">Cart is empty.</p>}
             <div className="flex gap-2 mt-4">
-              <input value={coupon} onChange={e => setCoupon(e.target.value)} placeholder="Coupon code (try STUDY20)" className="flex-1 border rounded-full px-4 py-2.5 bg-white" />
+              <input aria-label="Coupon code" value={coupon} onChange={e => setCoupon(e.target.value)} placeholder="Coupon code (try STUDY20)" className="flex-1 border rounded-full px-4 py-2.5 bg-white" />
             </div>
             <div className="bg-white rounded-3xl p-5 mt-4 shadow-soft space-y-1 font-semibold">
               <div className="flex justify-between"><span>Subtotal</span><span>{inr(subtotal)}</span></div>
@@ -1536,17 +2130,17 @@ export default function App() {
                   <li>After approval, files unlock in My Profile (view-only).</li>
                 </ol>
                 <label className="block mt-4 font-bold text-sm">UTR / Transaction ID *</label>
-                <input required value={payForm.utr} onChange={e => setPayForm({ ...payForm, utr: e.target.value })} placeholder="e.g. 412345678901" className="w-full border rounded-full px-4 py-3 mt-1" autoComplete="off" />
+                <input required aria-label="UTR or transaction ID" value={payForm.utr} onChange={e => setPayForm({ ...payForm, utr: e.target.value })} placeholder="e.g. 412345678901" className="w-full border rounded-full px-4 py-3 mt-1" autoComplete="off" />
                 <label className="block mt-3 font-bold text-sm">Payment screenshot (optional, max 5 MB)</label>
-                <input type="file" accept="image/*" onChange={e => setProofFile(e.target.files?.[0] || null)} className="w-full border rounded-full px-4 py-2.5 mt-1 bg-white" />
+                <input aria-label="Upload payment screenshot" type="file" accept="image/*" onChange={e => setProofFile(e.target.files?.[0] || null)} className="w-full border rounded-full px-4 py-2.5 mt-1 bg-white" />
                 <div className="grid md:grid-cols-2 gap-3 mt-3">
                   <div>
                     <label className="block font-bold text-sm mb-1">Your name *</label>
-                    <input required minLength={2} value={payForm.payerName} onChange={e => setPayForm({ ...payForm, payerName: e.target.value })} placeholder="Full name" autoComplete="name" className="w-full border rounded-full px-4 py-3" />
+                    <input required aria-label="Payer full name" minLength={2} value={payForm.payerName} onChange={e => setPayForm({ ...payForm, payerName: e.target.value })} placeholder="Full name" autoComplete="name" className="w-full border rounded-full px-4 py-3" />
                   </div>
                   <div>
                     <label className="block font-bold text-sm mb-1">Phone / WhatsApp *</label>
-                    <input required type="tel" inputMode="tel" value={payForm.payerPhone} onChange={e => setPayForm({ ...payForm, payerPhone: e.target.value })} placeholder="10-digit mobile number" autoComplete="tel" className="w-full border rounded-full px-4 py-3" />
+                    <input required aria-label="Payer phone or WhatsApp number" type="tel" inputMode="tel" value={payForm.payerPhone} onChange={e => setPayForm({ ...payForm, payerPhone: e.target.value })} placeholder="10-digit mobile number" autoComplete="tel" className="w-full border rounded-full px-4 py-3" />
                   </div>
                 </div>
                 <button disabled={submitting} className="w-full mt-4 bg-gradient-to-r from-pink-500 to-violet-600 text-white py-3 rounded-full font-extrabold disabled:opacity-40">
@@ -1558,19 +2152,294 @@ export default function App() {
           </section>
         )}
 
-        {page === 'login' && (
-          <form onSubmit={signIn} className="w-full max-w-none sm:max-w-md mx-auto bg-white rounded-[2rem] p-6 sm:p-8 shadow-soft mt-6 relative overflow-hidden">
-            <div className="absolute -top-16 -right-16 w-44 h-44 bg-violet-200/60 rounded-full blur-2xl" />
-            <div className="relative text-center"><div className="text-6xl">🎓</div><div className="text-3xl font-black mt-1">Study<span className="text-violet-600">Hub</span></div>
-            <h2 className="text-2xl font-black mt-5">Welcome Back 👋</h2><p className="text-slate-500 text-sm mt-1">Login to continue your learning</p></div>
-            <label className="block font-bold text-sm mt-6 mb-1">Email Address</label>
-            <input required type="email" placeholder="✉️  you@example.com" autoComplete="email" value={auth.email} onChange={e => setAuth({ ...auth, email: e.target.value })} className="w-full border border-violet-100 rounded-2xl px-4 py-3.5 bg-violet-50/50 outline-none focus:ring-4 focus:ring-violet-100" />
-            <label className="block font-bold text-sm mt-4 mb-1">Password</label>
-            <input required type="password" placeholder="🔒  Your password" autoComplete="current-password" value={auth.password} onChange={e => setAuth({ ...auth, password: e.target.value })} className="w-full border border-violet-100 rounded-2xl px-4 py-3.5 bg-violet-50/50 outline-none focus:ring-4 focus:ring-violet-100" />
-            <button type="button" onClick={forgotPassword} className="block ml-auto mt-2 text-sm font-bold text-violet-700">Forgot Password?</button>
-            <button className="w-full mt-4 bg-gradient-to-r from-violet-800 to-violet-600 text-white py-3.5 rounded-full font-black shadow-soft">Login →</button>
-            <p className="text-center text-sm text-slate-500 mt-5">New to StudyHub? <button type="button" onClick={signUp} className="font-black text-violet-700">Sign Up</button></p>
-          </form>
+        {(page === 'privacy' || page === 'terms') && (
+          <section className="py-6 w-full max-w-none sm:max-w-2xl mx-auto">
+            <div className="bg-white rounded-[2rem] shadow-soft p-6 sm:p-8">
+              <h2 className="text-2xl sm:text-3xl font-black text-violet-950">{page === 'privacy' ? 'Privacy Policy' : 'Terms of Service'}</h2>
+              <div className="text-sm sm:text-base text-slate-600 space-y-3 mt-4 leading-relaxed">
+                {page === 'privacy' ? <>
+                  <p>StudyHub stores your account email, profile details, purchases, quiz attempts and doubts so your library and progress stay with your account.</p>
+                  <p>Payment screenshots and paid files are private. Paid files open view-only inside StudyHub after admin approval.</p>
+                  <p>We do not sell your personal data. For privacy questions, contact studyhubowner@gmail.com or Telegram @StudyHubOwner.</p>
+                </> : <>
+                  <p>StudyHub material is for your personal study use. Please do not share paid notes, screenshots or account access with others.</p>
+                  <p>Free PYQs, notes and micro projects are provided for student learning. Paid access unlocks after payment verification and admin approval.</p>
+                  <p>Abusive doubts, spam or misuse may lead to account suspension. Support: Telegram @StudyHubOwner.</p>
+                </>}
+              </div>
+            </div>
+          </section>
+        )}
+
+        {page === 'quiz' && (
+          <section className="py-6 w-full max-w-none min-w-0 overflow-x-hidden">
+            <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-3 w-full min-w-0">
+              <div className="min-w-0 flex-1">
+                <h2 className="text-3xl sm:text-4xl font-black text-violet-950">🎯 Daily Quiz / MCQ Practice</h2>
+                <p className="text-sm text-slate-600 mt-1">Choose a department, semester and subject. Every attempt has 20 random MCQs with shuffled options. Requiz avoids the previous set when possible.</p>
+              </div>
+              <div className="flex flex-wrap gap-2 min-w-0">
+                <span className="px-4 py-2 rounded-full bg-orange-100 text-orange-800 font-black">🔥 {myQuizStreak} day streak</span>
+                <span className="px-4 py-2 rounded-full bg-violet-100 text-violet-800 font-black">🏆 {quizAttempts.reduce((a, x) => a + Number(x.score || 0), 0)} pts</span>
+              </div>
+            </div>
+            {quizNeedsMigration && isAdmin && <p className="mt-4 bg-amber-50 border border-amber-200 text-amber-900 rounded-3xl p-4 text-sm font-semibold">Admin: run <code>0010_quiz_doubts_auth.sql</code> + <code>0011_quiz_departments.sql</code> + <code>0012_quiz_random_20.sql</code> to save quiz catalogue/questions/attempts in Supabase. The local sample bank is shown meanwhile.</p>}
+
+            <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_320px] gap-4 mt-5 items-start w-full min-w-0">
+              <div className="bg-white rounded-[2rem] shadow-soft p-3 sm:p-6 w-full min-w-0 overflow-hidden">
+                <div className="grid grid-cols-2 gap-2 w-full min-w-0">
+                  <button onClick={() => startQuiz('daily')} className={`min-w-0 px-3 py-3 rounded-full font-black text-sm sm:text-base break-words ${quizMode === 'daily' ? 'bg-gradient-to-r from-violet-800 to-fuchsia-600 text-white' : 'bg-violet-50 text-violet-800'}`}>📅 Daily Mixed Quiz</button>
+                  <button onClick={() => startQuiz('subject', quizSubject)} className={`min-w-0 px-3 py-3 rounded-full font-black text-sm sm:text-base break-words ${quizMode === 'subject' ? 'bg-gradient-to-r from-violet-800 to-fuchsia-600 text-white' : 'bg-violet-50 text-violet-800'}`}>📚 Subject Practice</button>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 mt-3 w-full min-w-0">
+                  <label className="flex items-center gap-2 font-bold text-sm bg-violet-50 px-4 py-2.5 rounded-full min-w-0">
+                    <input type="checkbox" checked={quizTimerOn} onChange={e => { setQuizTimerOn(e.target.checked); setQuizSecondsLeft(1200); setQuizStartedAt(Date.now()); }} />
+                    ⏱️ Timer {quizTimerOn && !quizResult ? `${Math.floor(quizSecondsLeft / 60)}:${String(quizSecondsLeft % 60).padStart(2, '0')}` : '(20 min)'}
+                  </label>
+                  <button onClick={() => startQuiz(quizMode, quizSubject)} className="px-4 py-2.5 rounded-full bg-violet-100 text-violet-800 font-black text-sm">↻ New Random 20</button>
+                </div>
+
+                <div className="mt-6 w-full min-w-0">
+                  <h3 className="text-lg sm:text-xl font-black text-violet-950">1. Choose your department</h3>
+                  <p className="text-sm text-slate-500 mt-0.5">10 departments · Semester 1–8 · 20 MCQs in every quiz</p>
+                  <button onClick={() => changeQuizFilter({ department: 'All' })}
+                    className={`mt-3 w-full min-w-0 px-4 py-3 rounded-3xl border-2 font-black text-left break-words ${quizDepartment === 'All' ? 'border-violet-700 bg-violet-50 text-violet-800' : 'border-violet-100 bg-white text-violet-950'}`}>
+                    🎓 All Departments
+                  </button>
+                  <div className="quiz-department-grid grid grid-cols-2 gap-2.5 mt-2.5 w-full min-w-0">
+                    {QUIZ_DEPARTMENTS.map(d => (
+                      <button key={d} onClick={() => changeQuizFilter({ department: d })} aria-pressed={quizDepartment === d}
+                        className={`w-full min-w-0 max-w-full flex items-center gap-2.5 p-3 rounded-3xl border-2 text-left overflow-hidden ${quizDepartment === d ? 'border-violet-700 bg-violet-50 text-violet-900' : 'border-violet-100 bg-white text-violet-950'}`}>
+                        <span className="w-11 h-11 shrink-0 rounded-2xl bg-gradient-to-br from-violet-700 to-fuchsia-600 text-white grid place-items-center font-black text-[11px] leading-none px-0.5 text-center break-words">{d}</span>
+                        <span className="flex-1 min-w-0">
+                          <b className="block text-sm sm:text-base leading-tight break-words">{d === 'CSE' ? 'Computer' : d === 'IT' ? 'IT' : d === 'AIML' ? 'AI & ML' : d === 'AI-DS' ? 'AI & DS' : QUIZ_CATALOG[d].name.replace(' Engineering', '')}</b>
+                          <span className="block text-[11px] sm:text-xs font-semibold text-slate-500 leading-tight break-words">{QUIZ_CATALOG[d].name}</span>
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="mt-6 w-full min-w-0">
+                  <h3 className="text-lg sm:text-xl font-black text-violet-950">2. Choose your semester</h3>
+                  <p className="text-sm text-slate-500 mt-0.5">{quizDepartment === 'All' ? 'All departments' : QUIZ_CATALOG[quizDepartment].name}{quizSemester !== 'All' ? ` · Semester ${quizSemester}` : ''}</p>
+                  <button onClick={() => changeQuizFilter({ semester: 'All' })}
+                    className={`mt-3 w-full min-w-0 px-4 py-3 rounded-3xl border-2 font-black text-left ${quizSemester === 'All' ? 'border-violet-700 bg-violet-50 text-violet-800' : 'border-violet-100 bg-white text-violet-950'}`}>
+                    All Semesters (1–8)
+                  </button>
+                  <div className="quiz-semester-grid grid grid-cols-4 gap-2 mt-2.5 w-full min-w-0">
+                    {[1,2,3,4,5,6,7,8].map(x => (
+                      <button key={x} onClick={() => changeQuizFilter({ semester: String(x) })} aria-pressed={String(quizSemester) === String(x)}
+                        className={`w-full min-w-0 px-1 py-3 rounded-3xl border-2 font-black text-sm sm:text-base ${String(quizSemester) === String(x) ? 'border-violet-700 bg-gradient-to-r from-violet-800 to-fuchsia-600 text-white' : 'border-violet-100 bg-white text-violet-950'}`}>
+                        Sem {x}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="mt-6 w-full min-w-0">
+                  <h3 className="text-lg sm:text-xl font-black text-violet-950">3. Choose your subject</h3>
+                  <p className="text-sm text-slate-500 mt-0.5">Each subject quiz has 20 random MCQs. Questions and options shuffle on every attempt.</p>
+                  <input value={quizSubjectSearch} onChange={e => setQuizSubjectSearch(e.target.value)}
+                    placeholder="Search subject…" aria-label="Search quiz subject"
+                    className="w-full min-w-0 border border-violet-100 rounded-full px-5 py-3.5 bg-violet-50/60 mt-3 font-semibold" />
+                  <button onClick={() => changeQuizFilter({ subject: 'All' })}
+                    className={`mt-2.5 w-full min-w-0 px-4 py-3 rounded-3xl border-2 font-black text-left break-words ${quizSubject === 'All' ? 'border-violet-700 bg-violet-50 text-violet-800' : 'border-violet-100 bg-white text-violet-950'}`}>
+                    All Subjects — Mixed 20 MCQs
+                  </button>
+                  {(() => {
+                    const allSubjects = quizSubjectsFor(quizDepartment, quizSemester);
+                    const query = quizSubjectSearch.trim().toLowerCase();
+                    const filtered = query ? allSubjects.filter(sub => sub.toLowerCase().includes(query)) : allSubjects;
+                    const visible = filtered.slice(0, quizDepartment !== 'All' && quizSemester !== 'All' ? filtered.length : 12);
+                    return (<>
+                      <div className="grid grid-cols-1 min-[430px]:grid-cols-2 gap-2.5 mt-2.5 w-full min-w-0">
+                        {visible.map(sub => (
+                          <button key={sub} onClick={() => changeQuizFilter({ subject: sub, mode: 'subject' })} aria-pressed={quizSubject === sub}
+                            className={`w-full min-w-0 max-w-full px-4 py-3.5 rounded-3xl border-2 text-left overflow-hidden ${quizSubject === sub ? 'border-violet-700 bg-violet-50 text-violet-900' : 'border-violet-100 bg-white text-violet-950'}`}>
+                            <b className="block text-sm sm:text-base leading-snug break-words [overflow-wrap:anywhere]">{sub}</b>
+                            <span className="block text-xs font-bold text-slate-500 mt-1">20 random MCQs · Requiz changes</span>
+                          </button>
+                        ))}
+                      </div>
+                      {!visible.length && <p className="text-sm font-semibold text-slate-500 mt-3">No subject found. Try another search, department or semester.</p>}
+                      {filtered.length > visible.length && <p className="text-xs font-bold text-slate-500 mt-3">Showing {visible.length} of {filtered.length} subjects. Search a subject, or choose a department and semester to see its subjects.</p>}
+                    </>);
+                  })()}
+                </div>
+
+                <p className="text-sm font-bold text-slate-500 mt-5 break-words">{quizMode === 'daily' ? 'Daily Mixed Quiz · random set' : 'Subject practice · random set'} · {quizDepartment === 'All' ? 'All departments' : quizDepartment}{quizSemester !== 'All' ? ` · Sem ${quizSemester}` : ''}{quizSubject !== 'All' ? ` · ${quizSubject}` : ''} · {currentQuizSet.length} questions ({quizPool.length} in question bank)</p>
+
+                {quizResult && (
+                  <div className="mt-4 rounded-3xl bg-gradient-to-r from-violet-800 to-fuchsia-600 text-white p-5 text-center">
+                    <div className="text-4xl">{quizResult.score >= quizResult.total * 0.8 ? '🏆' : quizResult.score >= quizResult.total * 0.5 ? '🎉' : '💪'}</div>
+                    <div className="text-2xl font-black mt-1">You scored {quizResult.score}/{quizResult.total}</div>
+                    <p className="text-violet-100 text-sm">Check explanations below. Requiz gives a new random set and avoids these questions when possible.</p>
+                    <button onClick={() => startQuiz(quizMode, quizSubject)} className="mt-3 bg-white text-violet-800 px-6 py-2.5 rounded-full font-black">↻ Requiz — New Random 20</button>
+                  </div>
+                )}
+
+                <div className="space-y-4 mt-5">
+                  {currentQuizSet.map((q, qi) => (
+                    <div key={q.id} className="border border-violet-100 rounded-3xl p-3.5 sm:p-5 w-full min-w-0 max-w-full overflow-hidden">
+                      <div className="flex flex-wrap gap-2 text-xs font-black">
+                        {q.department && q.department !== 'All' && <span className="px-2.5 py-1 rounded-full bg-fuchsia-100 text-fuchsia-800">{q.department}</span>}
+                        <span className="px-2.5 py-1 rounded-full bg-violet-100 text-violet-800">{q.subject}</span>
+                        {q.semester && <span className="px-2.5 py-1 rounded-full bg-slate-100">Sem {q.semester}</span>}
+                        {(q.is_sample || /^(seed|sample)-/.test(String(q.id))) && <span className="px-2.5 py-1 rounded-full bg-sky-100 text-sky-800">Sample</span>}
+                        <span className="px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 capitalize">{q.difficulty || 'medium'}</span>
+                      </div>
+                      <p className="font-extrabold text-base sm:text-lg mt-3 break-words [overflow-wrap:anywhere]">Q{qi + 1}. {q.question}</p>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-3 w-full min-w-0">
+                        {(q.options || []).map((opt, oi) => {
+                          const selected = Number(quizAnswers[q.id]) === oi;
+                          const correct = quizResult && Number(q.correct_index) === oi;
+                          const wrong = quizResult && selected && !correct;
+                          return (
+                            <button key={oi} disabled={!!quizResult} onClick={() => { if (!quizStartedAt) setQuizStartedAt(Date.now()); setQuizAnswers(prev => ({ ...prev, [q.id]: oi })); }}
+                              className={`w-full min-w-0 max-w-full text-left px-4 py-3 rounded-2xl font-bold border break-words [overflow-wrap:anywhere] ${correct ? 'bg-emerald-100 border-emerald-300 text-emerald-900' : wrong ? 'bg-pink-100 border-pink-300 text-pink-900' : selected ? 'bg-violet-700 border-violet-700 text-white' : 'bg-violet-50/60 border-violet-100 hover:bg-violet-100'}`}>
+                              {String.fromCharCode(65 + oi)}. {opt}{correct ? ' ✓' : wrong ? ' ✕' : ''}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      {quizResult && q.explanation && <p className="mt-3 text-sm bg-emerald-50 border border-emerald-100 rounded-2xl px-4 py-3"><b>Explanation:</b> {q.explanation}</p>}
+                    </div>
+                  ))}
+                  {!currentQuizSet.length && <p className="text-slate-500 font-semibold">No questions for this department/semester/subject yet. Try All Departments or another semester — admin can add questions from Admin → Quiz.</p>}
+                </div>
+                {!quizResult && currentQuizSet.length > 0 && (
+                  <button onClick={submitQuiz} className="w-full mt-5 bg-gradient-to-r from-violet-800 to-fuchsia-600 text-white py-4 rounded-full font-black text-lg shadow-soft">Submit Quiz →</button>
+                )}
+              </div>
+
+              <aside className="space-y-4 w-full min-w-0 max-w-full overflow-hidden">
+                <div className="bg-white rounded-[2rem] shadow-soft p-4 sm:p-5 w-full min-w-0 overflow-hidden">
+                  <h3 className="text-xl font-black">🏆 Leaderboard</h3>
+                  <div className="space-y-2 mt-3">
+                    {(quizLeaderboard.length ? quizLeaderboard : [{ display_name: displayName, total_score: quizAttempts.reduce((a, x) => a + Number(x.score || 0), 0), attempts: quizAttempts.length }]).map((row, i) => (
+                      <div key={i} className="flex items-center gap-3 bg-violet-50/70 rounded-2xl px-4 py-3 min-w-0">
+                        <b className="w-7 shrink-0">{['🥇', '🥈', '🥉'][i] || `#${i + 1}`}</b>
+                        <span className="flex-1 min-w-0 font-bold truncate">{row.display_name}</span>
+                        <span className="text-xs font-bold text-slate-500">{row.attempts} attempt(s)</span>
+                        <b className="text-violet-700">{row.total_score} pts</b>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+                <div className="bg-white rounded-[2rem] shadow-soft p-4 sm:p-5 w-full min-w-0 overflow-hidden">
+                  <h3 className="text-xl font-black">📈 My Recent Attempts</h3>
+                  <div className="space-y-2 mt-3">
+                    {quizAttempts.slice(0, 8).map(a => (
+                      <div key={a.id} className="flex items-center gap-2 text-sm font-semibold bg-slate-50 rounded-2xl px-4 py-2.5">
+                        <span className="flex-1 min-w-0 truncate">{[a.department, a.semester ? `Sem ${a.semester}` : '', a.subject || a.mode].filter(Boolean).join(' · ')}</span>
+                        <span className="text-slate-400">{fmtDate(a.quiz_date || a.created_at)}</span>
+                        <b className="text-violet-700">{a.score}/{a.total}</b>
+                      </div>
+                    ))}
+                    {!quizAttempts.length && <p className="text-sm text-slate-500">No attempts yet — play today's quiz to start your streak 🔥</p>}
+                  </div>
+                </div>
+              </aside>
+            </div>
+          </section>
+        )}
+
+        {page === 'doubts' && (
+          <section className="py-6 w-full max-w-none min-w-0 overflow-x-hidden">
+            <h2 className="text-3xl sm:text-4xl font-black text-violet-950">🙋 Student Doubts</h2>
+            <p className="text-sm text-slate-600 mt-1">Ask a doubt, answer other students, admin can pin/resolve important doubts.</p>
+            {doubtsNeedsMigration && isAdmin && <p className="mt-4 bg-amber-50 border border-amber-200 text-amber-900 rounded-3xl p-4 text-sm font-semibold">Admin: run <code>supabase/migrations/0010_quiz_doubts_auth.sql</code> so doubts/answers sync for all students. Local saving is active meanwhile.</p>}
+
+            <form onSubmit={askDoubt} className="bg-white rounded-[2rem] shadow-soft p-4 sm:p-6 mt-5">
+              <h3 className="text-xl font-black">Ask a Doubt</h3>
+              <input required value={doubtForm.title} onChange={e => setDoubtForm({ ...doubtForm, title: e.target.value })}
+                placeholder="Doubt title — e.g. Difference between stack and queue?" className="w-full border border-violet-100 rounded-2xl px-4 py-3.5 bg-violet-50/50 mt-3 font-semibold" />
+              <textarea required rows={3} value={doubtForm.body} onChange={e => setDoubtForm({ ...doubtForm, body: e.target.value })}
+                placeholder="Explain your doubt in detail…" className="w-full border border-violet-100 rounded-2xl px-4 py-3.5 bg-violet-50/50 mt-3 font-semibold" />
+              <div className="flex flex-wrap gap-2 mt-3">
+                <select aria-label="Subject" value={doubtForm.subject} onChange={e => setDoubtForm({ ...doubtForm, subject: e.target.value })} className="border rounded-full px-4 py-2.5 bg-white font-bold">
+                  {DOUBT_SUBJECTS.map(x => <option key={x}>{x}</option>)}
+                </select>
+                <select aria-label="Board" value={doubtForm.board} onChange={e => setDoubtForm({ ...doubtForm, board: e.target.value })} className="border rounded-full px-4 py-2.5 bg-white font-bold">
+                  {['Both', 'MSBTE', 'DBATU'].map(x => <option key={x}>{x}</option>)}
+                </select>
+                <select aria-label="Semester" value={doubtForm.semester} onChange={e => setDoubtForm({ ...doubtForm, semester: e.target.value })} className="border rounded-full px-4 py-2.5 bg-white font-bold">
+                  {[1, 2, 3, 4, 5, 6, 7, 8].map(x => <option key={x} value={x}>Semester {x}</option>)}
+                </select>
+                <button className="ml-auto bg-gradient-to-r from-violet-800 to-fuchsia-600 text-white px-7 py-2.5 rounded-full font-black shadow-soft">Post Doubt →</button>
+              </div>
+            </form>
+
+            <div className="flex flex-wrap gap-2 mt-5">
+              <input aria-label="Search student doubts" value={doubtSearch} onChange={e => setDoubtSearch(e.target.value)} placeholder="🔍 Search doubts…"
+                className="flex-1 min-w-[200px] border border-violet-100 rounded-full px-5 py-3 bg-white shadow-sm font-semibold" />
+              {[['Subject', doubtSubject, setDoubtSubject, ['All', ...DOUBT_SUBJECTS]],
+                ['Board', doubtBoard, setDoubtBoard, ['All', 'MSBTE', 'DBATU', 'Both']],
+                ['Semester', doubtSem, setDoubtSem, ['All', '1', '2', '3', '4', '5', '6', '7', '8']],
+                ['Status', doubtStatus, setDoubtStatus, ['All', 'open', 'resolved']]].map(([label, val, setter, opts]) => (
+                <select key={label} aria-label={label} value={val} onChange={e => setter(e.target.value)} className="border rounded-full px-4 py-3 bg-white font-bold">
+                  {opts.map(o => <option key={o} value={o}>{label}: {o}</option>)}
+                </select>
+              ))}
+            </div>
+            <p className="text-sm font-bold text-slate-500 mt-3">Showing {filteredDoubts.length} doubt(s)</p>
+
+            <div className="space-y-3 mt-3">
+              {filteredDoubts.map(d => (
+                <article key={d.id} className={`bg-white rounded-[2rem] shadow-soft p-4 sm:p-6 min-w-0 overflow-hidden ${d.pinned ? 'ring-2 ring-amber-300' : ''} ${d.hidden ? 'opacity-70' : ''}`}>
+                  <div className="flex flex-wrap items-center gap-2 text-xs font-black">
+                    {d.pinned && <span className="px-2.5 py-1 rounded-full bg-amber-100 text-amber-800">📌 PINNED</span>}
+                    <span className={`px-2.5 py-1 rounded-full ${d.status === 'resolved' ? 'bg-emerald-100 text-emerald-800' : 'bg-violet-100 text-violet-800'}`}>{d.status === 'resolved' ? '✅ Resolved' : '🟣 Open'}</span>
+                    {d.subject && <span className="px-2.5 py-1 rounded-full bg-slate-100">{d.subject}</span>}
+                    {d.board && <span className="px-2.5 py-1 rounded-full bg-slate-100">{d.board}</span>}
+                    {d.semester && <span className="px-2.5 py-1 rounded-full bg-slate-100">Sem {d.semester}</span>}
+                    {d.hidden && <span className="px-2.5 py-1 rounded-full bg-pink-100 text-pink-700">HIDDEN</span>}
+                    {(d.reports_count || 0) > 0 && isAdmin && <span className="px-2.5 py-1 rounded-full bg-pink-100 text-pink-700">🚩 {d.reports_count} report(s)</span>}
+                    <span className="ml-auto text-slate-400 font-bold">{fmtDate(d.created_at)}</span>
+                  </div>
+                  <h3 className="text-lg sm:text-xl font-black mt-3 break-words [overflow-wrap:anywhere]">{d.title}</h3>
+                  <p className="text-slate-600 mt-1 whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{d.body}</p>
+                  <p className="text-xs font-bold text-slate-400 mt-2">Asked by {d.author_name || 'Student'} · {(d.answers || []).length} answer(s)</p>
+
+                  <div className="flex flex-wrap gap-2 mt-4">
+                    <button onClick={() => setOpenDoubtId(openDoubtId === d.id ? null : d.id)} className="px-4 py-2 rounded-full bg-violet-700 text-white font-extrabold text-sm">
+                      {openDoubtId === d.id ? 'Hide Answers' : `💬 Answers (${(d.answers || []).length})`}
+                    </button>
+                    {(d.user_id === user?.id || isAdmin) && (
+                      <button onClick={() => updateDoubt(d, { status: d.status === 'resolved' ? 'open' : 'resolved' }, d.status === 'resolved' ? 'reopened' : 'marked resolved')}
+                        className="px-4 py-2 rounded-full bg-emerald-100 text-emerald-800 font-extrabold text-sm">{d.status === 'resolved' ? 'Reopen' : '✅ Mark Resolved'}</button>
+                    )}
+                    {isAdmin && <button onClick={() => updateDoubt(d, { pinned: !d.pinned }, d.pinned ? 'unpinned' : 'pinned')} className="px-4 py-2 rounded-full bg-amber-100 font-extrabold text-sm">{d.pinned ? 'Unpin' : '📌 Pin'}</button>}
+                    {isAdmin && <button onClick={() => updateDoubt(d, { hidden: !d.hidden }, d.hidden ? 'unhidden' : 'hidden')} className="px-4 py-2 rounded-full bg-slate-200 font-extrabold text-sm">{d.hidden ? 'Unhide' : 'Hide'}</button>}
+                    {(d.user_id === user?.id || isAdmin) && <button onClick={() => deleteDoubt(d)} className="px-4 py-2 rounded-full bg-pink-100 text-pink-700 font-extrabold text-sm">🗑️ Delete</button>}
+                    {d.user_id !== user?.id && <button onClick={() => reportDoubt(d)} className="px-4 py-2 rounded-full bg-white border border-pink-200 text-pink-600 font-extrabold text-sm">🚩 Report</button>}
+                  </div>
+
+                  {openDoubtId === d.id && (
+                    <div className="mt-4 space-y-3">
+                      {(d.answers || []).map(a => (
+                        <div key={a.id} className={`rounded-3xl p-4 ${a.is_admin_answer ? 'bg-violet-50 border border-violet-200' : 'bg-slate-50'}`}>
+                          <div className="flex flex-wrap items-center gap-2 text-xs font-black">
+                            <span>{a.is_admin_answer ? '👑 Admin' : '🎓'} {a.author_name || 'Student'}</span>
+                            <span className="ml-auto text-slate-400">{fmtDate(a.created_at)}</span>
+                          </div>
+                          <p className="mt-2 whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-slate-700">{a.body}</p>
+                        </div>
+                      ))}
+                      {!(d.answers || []).length && <p className="text-sm text-slate-500 font-semibold">No answers yet — be the first to help 🙌</p>}
+                      <div className="flex flex-col sm:flex-row gap-2">
+                        <textarea rows={2} value={answerDrafts[d.id] || ''} onChange={e => setAnswerDrafts(prev => ({ ...prev, [d.id]: e.target.value }))}
+                          placeholder="Write your answer…" className="flex-1 border border-violet-100 rounded-3xl px-4 py-3 bg-violet-50/50 font-semibold min-w-0" />
+                        <button onClick={() => answerDoubt(d)} className="bg-gradient-to-r from-violet-800 to-fuchsia-600 text-white px-7 py-3 rounded-full font-black shadow-soft self-end">Answer →</button>
+                      </div>
+                    </div>
+                  )}
+                </article>
+              ))}
+              {!filteredDoubts.length && <p className="bg-white rounded-3xl p-6 shadow-soft text-slate-500 font-semibold">No doubts match. Ask the first doubt above 🙋</p>}
+            </div>
+          </section>
         )}
 
         {page === 'account' && (!user ? (
@@ -1608,6 +2477,17 @@ export default function App() {
               </div>
               {profile?.suspended && <p className="mt-3 text-sm font-semibold bg-pink-50 rounded-2xl px-4 py-2">Your account is suspended. Please contact support on Telegram @StudyHubOwner.</p>}
               {isAdmin && <button onClick={() => navigate('admin')} className="mt-4 px-5 py-2.5 rounded-full bg-violet-100 text-violet-800 font-extrabold">Open Admin Dashboard</button>}
+              <div className="mt-4 bg-gradient-to-r from-violet-800 to-fuchsia-600 text-white rounded-3xl p-4 text-left">
+                <div className="font-black">🎁 My Referral Code</div>
+                <div className="flex flex-wrap items-center gap-2 mt-2">
+                  <code className="bg-white/15 px-4 py-2 rounded-full font-black tracking-wide break-all">{profile?.referral_code || makeReferralCode(profile?.full_name || user.email, user.id)}</code>
+                  <button onClick={async () => { const code = profile?.referral_code || makeReferralCode(profile?.full_name || user.email, user.id); try { await navigator.clipboard.writeText(code); setMsg('🎁 Referral code copied: ' + code); } catch { setMsg('Your referral code: ' + code); } }}
+                    className="bg-white text-violet-800 px-4 py-2 rounded-full font-black text-sm">Copy</button>
+                  <button onClick={async () => { const code = profile?.referral_code || makeReferralCode(profile?.full_name || user.email, user.id); const text = `Join StudyHub for notes, PYQs, projects, daily quiz & doubts. Use my referral code ${code} while signing up: ${window.location.origin}`; try { if (navigator.share) await navigator.share({ title: 'StudyHub', text }); else { await navigator.clipboard.writeText(text); setMsg('🎁 Referral invite copied — share it with friends.'); } } catch {} }}
+                    className="bg-white/15 px-4 py-2 rounded-full font-black text-sm">Share Invite</button>
+                </div>
+                <p className="text-xs text-violet-100 mt-2">Friends enter this code in the optional Referral Code field while creating their account.{profile?.referred_by_code ? ` You joined with code ${profile.referred_by_code}.` : ''}</p>
+              </div>
             </div>
 
             {/* Stats — Downloads / Saved / Projects */}
@@ -1696,7 +2576,7 @@ export default function App() {
 
             {/* Purchased notes & projects */}
             <h3 className="text-xl font-extrabold mt-8 mb-2">📚 My Purchased Notes &amp; Projects</h3>
-            {accountLoading && !myPurchases.length ? <p className="bg-white rounded-3xl p-5 shadow-soft text-slate-500">Loading your purchases…</p>
+            {accountLoading && !myPurchases.length ? <p role="status" aria-live="polite" className="loading-state">Loading your purchases…</p>
             : myPurchases.length ? myPurchases.map(pr => {
               const item = products.find(x => x.id === pr.product_id);
               return (
@@ -1722,7 +2602,7 @@ export default function App() {
 
             {/* Orders & payments history */}
             <h3 className="text-xl font-extrabold mt-8 mb-2">🧾 My Orders &amp; Payments</h3>
-            {accountLoading && !myOrders.length ? <p className="bg-white rounded-3xl p-5 shadow-soft text-slate-500">Loading your orders…</p>
+            {accountLoading && !myOrders.length ? <p role="status" aria-live="polite" className="loading-state">Loading your orders…</p>
             : myOrders.length ? myOrders.map(o => {
               const mp = Array.isArray(o.manual_payments) ? o.manual_payments[0] : o.manual_payments;
               const label = o.status === 'paid' ? '✅ Approved — unlocked'
@@ -1755,13 +2635,14 @@ export default function App() {
               </div>
             )}
 
-            <div className="grid sm:grid-cols-3 gap-2 mt-5">
+            <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-2 mt-5">
               <button onClick={()=>navigate('downloads')} className="px-5 py-3 rounded-2xl bg-white shadow-sm font-extrabold text-left">⬇️ My Downloads <span className="float-right">›</span></button>
+              <InstallAppButton className="w-full" />
               <button onClick={()=>navigate('settings')} className="px-5 py-3 rounded-2xl bg-white shadow-sm font-extrabold text-left">⚙️ Settings &amp; Support <span className="float-right">›</span></button>
               <button onClick={loadAccountData} className="px-5 py-3 rounded-2xl bg-violet-100 font-extrabold">↻ Refresh</button>
             </div>
             <div className="flex flex-wrap gap-2 mt-3">
-              <button onClick={async () => { await supabase?.auth.signOut(); setUser(null); setProfile(null); navigate('home'); setMsg('Logged out. See you soon!'); }} className="px-5 py-2.5 rounded-full bg-pink-100 text-pink-700 font-extrabold">Logout</button>
+              <button onClick={async () => { await supabase?.auth.signOut(); setUser(null); setProfile(null); navigate('login'); setMsg('Logged out. See you soon!'); }} className="px-5 py-2.5 rounded-full bg-pink-100 text-pink-700 font-extrabold">Logout</button>
             </div>
           </section>
         ))}
@@ -1770,7 +2651,7 @@ export default function App() {
           <section className="py-6 w-full max-w-none md:max-w-3xl mx-auto">
             <div className="flex items-center gap-3"><button onClick={()=>navigate('home')} className="w-10 h-10 rounded-full bg-white shadow-sm font-black">←</button><h2 className="text-2xl sm:text-3xl font-black">My Downloads</h2></div>
             <div className="grid grid-cols-2 gap-1 bg-violet-100 p-1 rounded-full mt-5"><span className="py-2.5 rounded-full bg-violet-700 text-white text-center font-extrabold text-sm">Downloaded / Purchased</span><span className="py-2.5 rounded-full text-center font-extrabold text-sm text-violet-800">Saved / Bookmarks ({savedResources.length})</span></div>
-            <input value={downloadQuery} onChange={e=>setDownloadQuery(e.target.value)} placeholder="🔍 Search in downloads…" className="w-full border border-violet-100 rounded-full px-5 py-3.5 bg-white mt-4 shadow-sm" />
+            <input aria-label="Search downloads" value={downloadQuery} onChange={e=>setDownloadQuery(e.target.value)} placeholder="🔍 Search in downloads…" className="w-full border border-violet-100 rounded-full px-5 py-3.5 bg-white mt-4 shadow-sm" />
             {!user ? <div className="bg-white rounded-3xl p-6 mt-4 text-center shadow-sm"><p className="font-bold">Log in to see purchased notes &amp; projects.</p><button onClick={()=>navigate('login')} className="mt-4 bg-violet-700 text-white px-7 py-3 rounded-full font-black">Login</button></div> : <>
               <h3 className="font-black mt-6 mb-2">Purchased Notes &amp; Projects</h3>
               {myPurchases.filter(pr=>{const item=products.find(x=>x.id===pr.product_id); return (item?.title||pr.product_id).toLowerCase().includes(downloadQuery.toLowerCase());}).map(pr=>{const item=products.find(x=>x.id===pr.product_id); return <div key={pr.product_id} className="bg-white rounded-3xl p-4 mb-2 shadow-sm flex items-center gap-3 max-w-full min-w-0 overflow-hidden"><span className="w-11 h-14 shrink-0 rounded-2xl bg-red-50 text-red-600 font-black text-xs flex items-center justify-center">PDF</span><div className="flex-1 min-w-0"><b className="block max-w-full break-words [overflow-wrap:anywhere] line-clamp-2">{cleanDisplayTitle(item?.title||pr.product_id)}</b><span className="block max-w-full break-words [overflow-wrap:anywhere] text-xs text-slate-500">Purchased {fmtDate(pr.created_at)} · View-only</span></div><button onClick={()=>item&&openViewer(item)} className="px-4 py-2 rounded-full bg-violet-700 text-white font-bold text-sm">View</button></div>;})}
@@ -1803,10 +2684,8 @@ export default function App() {
               )}
               <div className="flex items-center gap-4 p-5 min-w-0"><span className="text-xl">🔔</span><span className="flex-1 min-w-0"><b className="block">{L.notifications}</b><span className="text-sm text-slate-500">Uploads &amp; payment updates on this device</span></span><button role="switch" aria-checked={notifications} aria-label="Notifications" onClick={() => setNotifications(!notifications)} className={`w-14 h-8 shrink-0 rounded-full p-1 transition ${notifications ? 'bg-violet-700' : 'bg-slate-300'}`}><span className={`block w-6 h-6 rounded-full bg-white transition ${notifications ? 'translate-x-6' : ''}`} /></button></div>
               <div className="flex items-center gap-4 p-5 min-w-0"><span className="text-xl">🌙</span><span className="flex-1 min-w-0"><b className="block">{L.dark}</b><span className="text-sm text-slate-500">Deep purple night theme</span></span><button role="switch" aria-checked={darkMode} aria-label="Dark mode" onClick={() => setDarkMode(!darkMode)} className={`w-14 h-8 shrink-0 rounded-full p-1 transition ${darkMode ? 'bg-violet-700' : 'bg-slate-300'}`}><span className={`block w-6 h-6 rounded-full bg-white transition ${darkMode ? 'translate-x-6' : ''}`} /></button></div>
-              <div className="flex items-center gap-4 p-5 min-w-0"><span className="text-xl">🌐</span><span className="flex-1 min-w-0"><b className="block">{L.language}</b><span className="text-sm text-slate-500">{language === 'hi' ? 'हिन्दी' : language === 'mr' ? 'मराठी' : 'English'}</span></span>
-                <select aria-label="App language" value={language} onChange={e => setLanguage(e.target.value)} className="border border-violet-100 rounded-full px-3 py-2 bg-violet-50 font-bold">
-                  <option value="en">English</option><option value="hi">हिन्दी</option><option value="mr">मराठी</option>
-                </select></div>
+              <div className="flex items-center gap-4 p-5 min-w-0"><span className="text-xl">🌐</span><span className="flex-1 min-w-0"><b className="block">{L.language}</b><span className="text-sm text-slate-500">English only</span></span><span className="shrink-0 px-3 py-2 rounded-full bg-violet-50 font-bold">English</span></div>
+              <InstallAppButton variant="row" />
             </div>
 
             <div className="bg-white rounded-[2rem] shadow-soft mt-4 overflow-hidden divide-y divide-violet-50 w-full max-w-none">
@@ -1824,7 +2703,7 @@ export default function App() {
                 </form>
               )}
               <div className="flex items-center gap-4 p-5 min-w-0"><span className="text-xl">ℹ️</span><span className="flex-1 min-w-0"><b className="block">{L.about}</b><span className="text-sm text-slate-500">Notes • PYQs • Projects · App version 1.0.0</span></span><span className="font-black text-slate-400">›</span></div>
-              {user && <button onClick={async () => { await supabase?.auth.signOut(); setUser(null); setProfile(null); navigate('home'); setMsg('Logged out. See you soon!'); }} className="w-full flex items-center gap-4 p-5 text-left text-red-600 min-w-0"><span className="text-xl">↩️</span><b>{L.logout}</b></button>}
+              {user && <button onClick={async () => { await supabase?.auth.signOut(); setUser(null); setProfile(null); navigate('login'); setMsg('Logged out. See you soon!'); }} className="w-full flex items-center gap-4 p-5 text-left text-red-600 min-w-0"><span className="text-xl">↩️</span><b>{L.logout}</b></button>}
             </div>
 
             <div className="mt-6 rounded-[2rem] overflow-hidden bg-[linear-gradient(180deg,#ede9fe,#c4b5fd)] text-center pt-8 pb-6 px-4 w-full">
@@ -1859,7 +2738,7 @@ export default function App() {
                 {[
                   ['overview', '📊 Overview'], ['payments', `💸 Payments${adminOverview.pending ? ` (${adminOverview.pending})` : ''}`],
                   ['products', '📦 Products'], ['bundles', '🎒 Bundles'], ['coupons', '🏷️ Coupons'],
-                  ['students', '🎓 Students'], ['resources', '📚 Resources'], ['notifications', '🔔 Notifications'], ['messages', `✉️ Messages${adminOverview.unread ? ` (${adminOverview.unread})` : ''}`],
+                  ['students', '🎓 Students'], ['resources', '📚 Resources'], ['quiz', '🎯 Quiz'], ['doubts', '🙋 Doubts'], ['notifications', '🔔 Notifications'], ['messages', `✉️ Messages${adminOverview.unread ? ` (${adminOverview.unread})` : ''}`],
                 ].map(([key, label]) => (
                   <button key={key} role="tab" aria-selected={adminTab === key} onClick={() => setAdminTab(key)}
                     className={`shrink-0 px-4 sm:px-5 py-2.5 rounded-full font-extrabold text-sm shadow-sm ${adminTab === key ? 'bg-gradient-to-r from-violet-800 to-fuchsia-600 text-white' : 'bg-white text-violet-900 border border-violet-100'}`}>
@@ -1868,7 +2747,7 @@ export default function App() {
                 ))}
               </div>
 
-              {adminLoading && <p className="mt-4 bg-white rounded-3xl p-5 shadow-soft font-bold text-violet-800">Loading admin data…</p>}
+              {adminLoading && <p role="status" aria-live="polite" className="loading-state mt-4">Loading admin data…</p>}
 
               {adminTab === 'overview' && (<>
                 <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mt-4">
@@ -1944,7 +2823,7 @@ export default function App() {
                 </div>
                 <p className="text-sm text-slate-600 mt-1">Verify the UTR + exact amount in your PhonePe/UPI app first, then Approve to unlock the student library. Reject fake/wrong payments.</p>
                 <div className="grid sm:grid-cols-[1fr_auto] gap-2 mt-4">
-                  <input value={paymentSearch} onChange={e => setPaymentSearch(e.target.value)} placeholder="🔍 Search student, email, phone, UTR, item or amount…" className="w-full border border-violet-100 rounded-full px-5 py-3 bg-white shadow-sm" />
+                  <input aria-label="Search payments" value={paymentSearch} onChange={e => setPaymentSearch(e.target.value)} placeholder="🔍 Search student, email, phone, UTR, item or amount…" className="w-full border border-violet-100 rounded-full px-5 py-3 bg-white shadow-sm" />
                   <select aria-label="Payment status" value={paymentStatus} onChange={e => setPaymentStatus(e.target.value)} className="border border-violet-100 rounded-full px-4 py-3 bg-white font-bold">
                     <option value="all">All statuses</option><option value="pending">Pending</option><option value="approved">Approved</option><option value="rejected">Rejected</option>
                   </select>
@@ -2013,7 +2892,7 @@ export default function App() {
                   <button disabled={adminBusy === 'product-save'} className="w-full sm:w-auto mt-5 bg-gradient-to-r from-violet-800 to-fuchsia-600 text-white px-8 py-3.5 rounded-full font-black disabled:opacity-40">{adminBusy === 'product-save' ? 'Saving…' : editingProductId ? 'Save Product' : 'Add Product'}</button>
                 </form>
 
-                <input value={productSearch} onChange={e => setProductSearch(e.target.value)} placeholder="🔍 Search products by title, board, semester, type or file…" className="w-full border border-violet-100 rounded-full px-5 py-3 bg-white shadow-sm mt-5" />
+                <input aria-label="Search products" value={productSearch} onChange={e => setProductSearch(e.target.value)} placeholder="🔍 Search products by title, board, semester, type or file…" className="w-full border border-violet-100 rounded-full px-5 py-3 bg-white shadow-sm mt-5" />
                 <p className="text-sm font-semibold text-slate-500 mt-3">Showing {filteredAdminProducts.length} of {adminProducts.length} product(s) · {productsWithoutFile.length} published without file</p>
                 <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4 mt-3">
                   {filteredAdminProducts.map(product => (
@@ -2231,6 +3110,133 @@ export default function App() {
                 </div>
               </>)}
 
+
+              {adminTab === 'quiz' && (<>
+                <div className="flex flex-wrap items-center gap-3 mt-4">
+                  <h3 className="text-2xl font-black">🎯 Quiz Questions</h3>
+                  <span className="px-3 py-1 rounded-full bg-violet-100 font-bold text-sm">{quizQuestions.length.toLocaleString('en-IN')} question(s) including local sample bank</span>
+                  <button onClick={loadQuiz} className="ml-auto px-4 py-2 rounded-full bg-white border border-violet-200 font-extrabold text-sm">↻ Refresh</button>
+                </div>
+                {quizNeedsMigration && <p className="mt-3 bg-amber-50 border border-amber-200 text-amber-900 rounded-3xl p-4 text-sm font-semibold">Run migrations <code>0010_quiz_doubts_auth.sql</code> + <code>0011_quiz_departments.sql</code> + <code>0012_quiz_random_20.sql</code> to save catalogue/questions/attempts in Supabase. Generated sample questions stay local and merge with admin questions.</p>}
+                <form onSubmit={saveQuizQuestion} className="bg-white rounded-[2rem] shadow-soft p-4 sm:p-6 mt-4">
+                  <h4 className="font-black text-lg">{quizForm.id ? 'Edit Question' : 'Add Question'}</h4>
+                  <div className="flex flex-wrap gap-2 mt-3">
+                    <select aria-label="Department" value={quizForm.department} onChange={e => { const department = e.target.value; const subs = quizSubjectsFor(department, quizForm.semester); setQuizForm({ ...quizForm, department, subject: subs[0] || quizForm.subject }); }} className="border rounded-full px-4 py-2.5 font-bold bg-white">
+                      <option value="All">🎓 All Departments</option>
+                      {QUIZ_DEPARTMENTS.map(d => <option key={d} value={d}>{QUIZ_CATALOG[d].icon} {d} — {QUIZ_CATALOG[d].name}</option>)}
+                    </select>
+                    <select aria-label="Semester" value={quizForm.semester} onChange={e => { const semester = e.target.value; const subs = quizSubjectsFor(quizForm.department, semester); setQuizForm({ ...quizForm, semester, subject: subs.includes(quizForm.subject) ? quizForm.subject : (subs[0] || quizForm.subject) }); }} className="border rounded-full px-4 py-2.5 font-bold bg-white">
+                      {[1,2,3,4,5,6,7,8].map(x => <option key={x} value={x}>Semester {x}</option>)}
+                    </select>
+                    <select aria-label="Subject" value={quizForm.subject} onChange={e => setQuizForm({ ...quizForm, subject: e.target.value })} className="border rounded-full px-4 py-2.5 font-bold bg-white max-w-full">
+                      {[...new Set([quizForm.subject, ...quizSubjectsFor(quizForm.department, quizForm.semester)])].map(x => <option key={x} value={x}>{x}</option>)}
+                    </select>
+                    <input aria-label="Custom subject" value={quizForm.customSubject || ''} onChange={e => setQuizForm({ ...quizForm, customSubject: e.target.value })} placeholder="Custom subject (optional)" className="border rounded-full px-4 py-2.5 font-bold bg-white" />
+                    <select aria-label="Board" value={quizForm.board} onChange={e => setQuizForm({ ...quizForm, board: e.target.value })} className="border rounded-full px-4 py-2.5 font-bold bg-white">
+                      {['Both', 'MSBTE', 'DBATU'].map(x => <option key={x}>{x}</option>)}
+                    </select>
+                    <select aria-label="Difficulty" value={quizForm.difficulty} onChange={e => setQuizForm({ ...quizForm, difficulty: e.target.value })} className="border rounded-full px-4 py-2.5 font-bold bg-white">
+                      {['easy','medium','hard'].map(x => <option key={x}>{x}</option>)}
+                    </select>
+                    <label className="flex items-center gap-2 font-bold bg-violet-50 px-4 py-2.5 rounded-full">
+                      <input type="checkbox" checked={quizForm.published} onChange={e => setQuizForm({ ...quizForm, published: e.target.checked })} /> Published
+                    </label>
+                  </div>
+                  <textarea required rows={2} value={quizForm.question} onChange={e => setQuizForm({ ...quizForm, question: e.target.value })}
+                    placeholder="Question…" className="w-full border border-violet-100 rounded-2xl px-4 py-3.5 bg-violet-50/50 mt-3 font-semibold" />
+                  <div className="grid sm:grid-cols-2 gap-2 mt-3">
+                    {quizForm.options.map((opt, i) => (
+                      <label key={i} className="flex items-center gap-2 border border-violet-100 rounded-2xl px-3 py-2 bg-violet-50/50 min-w-0">
+                        <input type="radio" name="correct-option" checked={Number(quizForm.correct_index) === i}
+                          onChange={() => setQuizForm({ ...quizForm, correct_index: i })} aria-label={`Correct option ${String.fromCharCode(65+i)}`} />
+                        <b>{String.fromCharCode(65+i)}.</b>
+                        <input value={opt} onChange={e => setQuizForm({ ...quizForm, options: quizForm.options.map((x, xi) => xi === i ? e.target.value : x) })}
+                          placeholder={`Option ${String.fromCharCode(65+i)}`} className="flex-1 min-w-0 bg-transparent outline-none font-semibold py-1.5" />
+                      </label>
+                    ))}
+                  </div>
+                  <p className="text-xs font-bold text-slate-500 mt-2">Select the radio button of the correct option.</p>
+                  <textarea rows={2} value={quizForm.explanation} onChange={e => setQuizForm({ ...quizForm, explanation: e.target.value })}
+                    placeholder="Explanation (shown after submit)…" className="w-full border border-violet-100 rounded-2xl px-4 py-3.5 bg-violet-50/50 mt-3 font-semibold" />
+                  <div className="flex flex-wrap gap-2 mt-4">
+                    <button className="bg-gradient-to-r from-violet-800 to-fuchsia-600 text-white px-7 py-3 rounded-full font-black shadow-soft">{quizForm.id ? 'Save Changes' : 'Add Question'} →</button>
+                    {quizForm.id && <button type="button" onClick={() => setQuizForm(emptyQuizForm)} className="px-6 py-3 rounded-full bg-slate-100 font-extrabold">Cancel Edit</button>}
+                    <button type="button" onClick={() => navigate('quiz')} className="px-6 py-3 rounded-full bg-violet-100 font-extrabold">Preview Quiz</button>
+                  </div>
+                </form>
+                <div className="flex flex-wrap gap-2 mt-4">
+                  <input value={adminQuizSearch} onChange={e => setAdminQuizSearch(e.target.value)} placeholder="🔍 Search question / subject…" className="flex-1 min-w-[200px] border border-violet-100 rounded-full px-5 py-2.5 bg-white font-semibold" />
+                  <select aria-label="Filter department" value={adminQuizDept} onChange={e => setAdminQuizDept(e.target.value)} className="border rounded-full px-4 py-2.5 font-bold bg-white">
+                    <option value="All">All Departments</option>
+                    {QUIZ_DEPARTMENTS.map(d => <option key={d} value={d}>{d}</option>)}
+                  </select>
+                  <select aria-label="Filter semester" value={adminQuizSem} onChange={e => setAdminQuizSem(e.target.value)} className="border rounded-full px-4 py-2.5 font-bold bg-white">
+                    <option value="All">Semester: All</option>
+                    {[1,2,3,4,5,6,7,8].map(x => <option key={x} value={x}>Semester {x}</option>)}
+                  </select>
+                </div>
+                {(() => { const filtered = quizQuestions.filter(q => quizQuestionMatches(q, adminQuizDept, adminQuizSem, 'All') && (!adminQuizSearch.trim() || `${q.subject} ${q.question}`.toLowerCase().includes(adminQuizSearch.trim().toLowerCase()))); return (<>
+                <p className="text-sm font-bold text-slate-500 mt-3">Showing {Math.min(filtered.length, 100)} of {filtered.length} question(s){filtered.length > 100 ? ' — use search/filters to narrow down' : ''}</p>
+                <div className="space-y-3 mt-3">
+                  {filtered.slice(0, 100).map(q => (
+                    <div key={q.id} className="bg-white rounded-3xl p-4 sm:p-5 shadow-soft min-w-0">
+                      <div className="flex flex-wrap gap-2 text-xs font-black">
+                        {q.department && q.department !== 'All' && <span className="px-2.5 py-1 rounded-full bg-fuchsia-100 text-fuchsia-800">{q.department}</span>}
+                        <span className="px-2.5 py-1 rounded-full bg-violet-100 text-violet-800">{q.subject}</span>
+                        {q.semester && <span className="px-2.5 py-1 rounded-full bg-slate-100">Sem {q.semester}</span>}
+                        {(q.is_sample || /^(seed|sample)-/.test(String(q.id))) && <span className="px-2.5 py-1 rounded-full bg-sky-100 text-sky-800">Sample</span>}
+                        <span className="px-2.5 py-1 rounded-full bg-amber-100 capitalize">{q.difficulty || 'medium'}</span>
+                        <span className={`px-2.5 py-1 rounded-full ${q.published === false ? 'bg-pink-100 text-pink-700' : 'bg-emerald-100 text-emerald-800'}`}>{q.published === false ? 'Unpublished' : 'Published'}</span>
+                      </div>
+                      <p className="font-extrabold mt-2 break-words [overflow-wrap:anywhere]">{q.question}</p>
+                      <p className="text-sm text-slate-500 mt-1 break-words [overflow-wrap:anywhere]">Correct: <b>{(q.options || [])[q.correct_index] || '—'}</b></p>
+                      <div className="flex flex-wrap gap-2 mt-3">
+                        <button onClick={() => { setQuizForm({ id: q.id, department: q.department || 'All', subject: q.subject, customSubject: '', board: q.board || 'Both', semester: q.semester || 3, question: q.question, options: [...(q.options || []), '', '', '', ''].slice(0, 4), correct_index: q.correct_index || 0, explanation: q.explanation || '', difficulty: q.difficulty || 'medium', published: q.published !== false }); window.scrollTo({ top: 0 }); }}
+                          className="px-4 py-2 rounded-full bg-violet-100 font-extrabold text-sm">✏️ Edit</button>
+                        <button onClick={() => deleteQuizQuestion(q)} className="px-4 py-2 rounded-full bg-pink-100 text-pink-700 font-extrabold text-sm">🗑️ Delete</button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                </>); })()}
+              </>)}
+
+              {adminTab === 'doubts' && (<>
+                <div className="flex flex-wrap items-center gap-3 mt-4">
+                  <h3 className="text-2xl font-black">🙋 Student Doubts</h3>
+                  <span className="px-3 py-1 rounded-full bg-violet-100 font-bold text-sm">{doubts.length} doubt(s)</span>
+                  <span className="px-3 py-1 rounded-full bg-pink-100 text-pink-700 font-bold text-sm">🚩 {doubts.reduce((a, d) => a + Number(d.reports_count || 0), 0)} report(s)</span>
+                  <button onClick={loadDoubts} className="ml-auto px-4 py-2 rounded-full bg-white border border-violet-200 font-extrabold text-sm">↻ Refresh</button>
+                  <button onClick={() => navigate('doubts')} className="px-4 py-2 rounded-full bg-violet-700 text-white font-extrabold text-sm">Open Doubts Page</button>
+                </div>
+                {doubtsNeedsMigration && <p className="mt-3 bg-amber-50 border border-amber-200 text-amber-900 rounded-3xl p-4 text-sm font-semibold">Run migration <code>0010_quiz_doubts_auth.sql</code> so doubts sync for all students.</p>}
+                <div className="space-y-3 mt-4">
+                  {[...doubts].sort((a, b) => Number(b.reports_count || 0) - Number(a.reports_count || 0)).map(d => (
+                    <div key={d.id} className="bg-white rounded-3xl p-4 sm:p-5 shadow-soft min-w-0">
+                      <div className="flex flex-wrap gap-2 text-xs font-black">
+                        {d.pinned && <span className="px-2.5 py-1 rounded-full bg-amber-100">📌 PINNED</span>}
+                        <span className={`px-2.5 py-1 rounded-full ${d.status === 'resolved' ? 'bg-emerald-100' : 'bg-violet-100'}`}>{d.status}</span>
+                        {d.subject && <span className="px-2.5 py-1 rounded-full bg-slate-100">{d.subject}</span>}
+                        {d.hidden && <span className="px-2.5 py-1 rounded-full bg-pink-100 text-pink-700">HIDDEN</span>}
+                        {(d.reports_count || 0) > 0 && <span className="px-2.5 py-1 rounded-full bg-pink-100 text-pink-700">🚩 {d.reports_count}</span>}
+                        <span className="ml-auto text-slate-400">{fmtDate(d.created_at)}</span>
+                      </div>
+                      <p className="font-extrabold mt-2 break-words [overflow-wrap:anywhere]">{d.title}</p>
+                      <p className="text-sm text-slate-600 mt-1 break-words [overflow-wrap:anywhere]">{d.body}</p>
+                      <p className="text-xs font-bold text-slate-400 mt-2">By {d.author_name || 'Student'} · {(d.answers || []).length} answer(s)</p>
+                      <div className="flex flex-wrap gap-2 mt-3">
+                        <button onClick={() => { navigate('doubts'); setOpenDoubtId(d.id); }} className="px-4 py-2 rounded-full bg-violet-700 text-white font-extrabold text-sm">💬 Answer</button>
+                        <button onClick={() => updateDoubt(d, { pinned: !d.pinned }, d.pinned ? 'unpinned' : 'pinned')} className="px-4 py-2 rounded-full bg-amber-100 font-extrabold text-sm">{d.pinned ? 'Unpin' : '📌 Pin'}</button>
+                        <button onClick={() => updateDoubt(d, { status: d.status === 'resolved' ? 'open' : 'resolved' }, d.status === 'resolved' ? 'reopened' : 'marked resolved')} className="px-4 py-2 rounded-full bg-emerald-100 font-extrabold text-sm">{d.status === 'resolved' ? 'Reopen' : '✅ Resolve'}</button>
+                        <button onClick={() => updateDoubt(d, { hidden: !d.hidden }, d.hidden ? 'unhidden' : 'hidden')} className="px-4 py-2 rounded-full bg-slate-200 font-extrabold text-sm">{d.hidden ? 'Unhide' : 'Hide'}</button>
+                        <button onClick={() => deleteDoubt(d)} className="px-4 py-2 rounded-full bg-pink-100 text-pink-700 font-extrabold text-sm">🗑️ Delete</button>
+                      </div>
+                    </div>
+                  ))}
+                  {!doubts.length && <p className="bg-white rounded-3xl p-6 shadow-soft text-slate-500">No student doubts yet.</p>}
+                </div>
+              </>)}
+
               {adminTab === 'messages' && (<>
                 <div className="flex flex-wrap items-center gap-3 mt-4"><h3 className="text-2xl font-black">✉️ Messages</h3><span className="px-3 py-1 rounded-full bg-amber-100 font-bold text-sm">{adminOverview.unread} unread</span></div>
                 <input value={messageSearch} onChange={e => setMessageSearch(e.target.value)} placeholder="🔍 Search name, email or message…" className="w-full border border-violet-100 rounded-full px-5 py-3 bg-white shadow-sm mt-4" />
@@ -2272,7 +3278,7 @@ export default function App() {
             <a href={TELEGRAM} target="_blank" rel="noreferrer">✈️ Telegram @StudyHubOwner</a>
           </span>
         </div>
-        <div className="text-center text-xs text-slate-400 pb-5">© {new Date().getFullYear()} StudyHub · Privacy · Terms · Refund</div>
+        <div className="text-center text-xs text-slate-400 pb-5">© {new Date().getFullYear()} StudyHub · <button onClick={() => navigate('privacy')} className="hover:text-violet-700">Privacy</button> · <button onClick={() => navigate('terms')} className="hover:text-violet-700">Terms</button> · Refund</div>
       </footer>
 
       <a href={TELEGRAM} target="_blank" rel="noreferrer" aria-label="Telegram support" className="fixed bottom-24 md:bottom-5 right-4 md:right-5 w-12 h-12 md:w-14 md:h-14 rounded-full bg-sky-500 text-white text-xl md:text-2xl flex items-center justify-center shadow-soft z-50">✈️</a>
