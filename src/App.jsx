@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { supabase, isConfigured, ADMIN_EMAIL } from './lib/supabase.js';
 import { seedProducts, seedBundles, resourceSections } from './lib/seed.js';
+import { PAYMENT_QR_DATA_URI, PAYMENT_PAYEE } from './lib/paymentQr.js';
 
 const inr = (n) => `₹${Number(n).toLocaleString('en-IN')}`;
 const TELEGRAM = 'https://t.me/StudyHubOwner';
@@ -34,6 +35,13 @@ export default function App() {
   const [msg, setMsg] = useState('');
   const [viewer, setViewer] = useState(null);
   const [page, setPage] = useState('home');
+  const [payForm, setPayForm] = useState({ utr: '', payerName: '', payerPhone: '' });
+  const [proofFile, setProofFile] = useState(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [myOrders, setMyOrders] = useState([]);
+  const [myPurchases, setMyPurchases] = useState([]);
+  const [adminPayments, setAdminPayments] = useState([]);
+  const [reviewing, setReviewing] = useState(null);
 
   const isAdmin = user?.email?.toLowerCase() === ADMIN_EMAIL;
 
@@ -55,6 +63,27 @@ export default function App() {
       .order('semester').order('subject').limit(200)
       .then(({ data }) => setResources(data || []));
   }, [section]);
+
+  async function loadAccountData() {
+    if (!supabase || !user) { setMyOrders([]); setMyPurchases([]); return; }
+    const [{ data: orders }, { data: purchases }] = await Promise.all([
+      supabase.from('orders').select('*, order_items(item_id,item_kind,price), manual_payments(utr,status,amount,created_at)')
+        .eq('user_id', user.id).order('created_at', { ascending: false }),
+      supabase.from('purchases').select('product_id, created_at').eq('user_id', user.id),
+    ]);
+    setMyOrders(orders || []);
+    setMyPurchases(purchases || []);
+  }
+  async function loadAdminPayments() {
+    if (!supabase || !isAdmin) { setAdminPayments([]); return; }
+    const { data, error } = await supabase.from('manual_payments')
+      .select('*, orders(email, amount_paise, status, coupon, order_items(item_id,item_kind,price))')
+      .order('created_at', { ascending: false }).limit(100);
+    if (error) { setMsg('Could not load payments: ' + error.message + ' (Did you run migration 0003?)'); return; }
+    setAdminPayments(data || []);
+  }
+  useEffect(() => { if (page === 'account') loadAccountData(); }, [page, user]);
+  useEffect(() => { if (page === 'admin') loadAdminPayments(); }, [page, user]);
 
   const filtered = useMemo(() => {
     let list = products.filter(p =>
@@ -91,7 +120,67 @@ export default function App() {
     setMsg(error ? error.message : 'Account created — check your email to confirm, then log in.');
   }
 
-  async function checkout() {
+  // Manual UPI checkout (current): student pays the PhonePe QR, submits
+  // UTR (+ optional screenshot), admin approves -> library unlocks.
+  // Amount is recomputed server-side in submit_manual_payment RPC.
+  async function submitManualPayment(e) {
+    e.preventDefault();
+    if (!supabase) { setMsg('Demo mode: configure Supabase keys to take payments. Cart total ' + inr(total)); return; }
+    if (!user) { setPage('login'); setMsg('Please log in first so purchases bind to your account.'); return; }
+    const utr = payForm.utr.trim().toUpperCase();
+    if (!/^[A-Z0-9]{6,30}$/.test(utr)) { setMsg('Enter a valid UTR / transaction ID from your UPI app (6–30 letters or numbers).'); return; }
+    if (proofFile && proofFile.size > 5 * 1024 * 1024) { setMsg('Screenshot is too large — please upload an image under 5 MB.'); return; }
+    setSubmitting(true);
+    try {
+      let screenshotPath = null;
+      if (proofFile) {
+        const ext = (proofFile.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '') || 'jpg';
+        screenshotPath = `${user.id}/${Date.now()}-${utr}.${ext}`;
+        const { error: upErr } = await supabase.storage.from('payment-proofs')
+          .upload(screenshotPath, proofFile, { contentType: proofFile.type || 'image/jpeg' });
+        if (upErr) { setMsg('Screenshot upload failed: ' + upErr.message); return; }
+      }
+      const { data, error } = await supabase.rpc('submit_manual_payment', {
+        p_item_ids: cart,
+        p_coupon: coupon.trim().toUpperCase() || null,
+        p_utr: utr,
+        p_screenshot_path: screenshotPath,
+        p_payer_name: payForm.payerName.trim(),
+        p_payer_phone: payForm.payerPhone.trim(),
+      });
+      if (error) {
+        if (screenshotPath) supabase.storage.from('payment-proofs').remove([screenshotPath]);
+        setMsg('Could not submit payment: ' + error.message);
+        return;
+      }
+      setCart([]); setCoupon(''); setProofFile(null);
+      setPayForm({ utr: '', payerName: '', payerPhone: '' });
+      setMsg(`Payment submitted — waiting admin approval. Amount ${inr(data?.amount ?? total)}, UTR ${utr}. Your files unlock in My Library after approval.`);
+      setPage('account');
+    } finally { setSubmitting(false); }
+  }
+
+  async function reviewPayment(payment, approve) {
+    if (!supabase || reviewing) return;
+    if (!window.confirm(`${approve ? 'Approve' : 'Reject'} payment of ${inr(payment.amount)} (UTR ${payment.utr})?`)) return;
+    setReviewing(payment.id);
+    const { error } = await supabase.rpc('review_manual_payment', { p_payment_id: payment.id, p_approve: approve });
+    setReviewing(null);
+    if (error) { setMsg('Review failed: ' + error.message); return; }
+    setMsg(approve ? 'Payment approved — student library unlocked.' : 'Payment rejected.');
+    loadAdminPayments();
+  }
+
+  async function viewProof(payment) {
+    if (!payment.screenshot_path) return;
+    const { data, error } = await supabase.storage.from('payment-proofs')
+      .createSignedUrl(payment.screenshot_path, 300);
+    if (error || !data?.signedUrl) { setMsg('Could not open screenshot: ' + (error?.message || '')); return; }
+    window.open(data.signedUrl, '_blank', 'noopener,noreferrer');
+  }
+
+  // Razorpay checkout kept dormant for later re-enable (no UI button).
+  async function razorpayCheckoutDormant() {
     if (!supabase) { setMsg('Demo mode: configure Supabase + Razorpay keys to take payments. Cart total ' + inr(total)); return; }
     if (!user) { setPage('login'); setMsg('Please log in first so purchases bind to your account.'); return; }
     // Server creates the Razorpay order from database prices — the client
@@ -244,9 +333,39 @@ export default function App() {
               <div className="flex justify-between"><span>Subtotal</span><span>{inr(subtotal)}</span></div>
               {discount > 0 && <div className="flex justify-between text-emerald-600"><span>STUDY20 (20% off bundles)</span><span>−{inr(discount)}</span></div>}
               <div className="flex justify-between text-xl font-extrabold"><span>Total</span><span>{inr(total)}</span></div>
-              <button onClick={checkout} disabled={!cartItems.length} className="w-full mt-3 bg-gradient-to-r from-pink-500 to-violet-600 text-white py-3 rounded-full font-extrabold disabled:opacity-40">Pay Securely with Razorpay</button>
-              <p className="text-xs text-slate-500 text-center">UPI · Cards · Netbanking. Paid files open view-only inside StudyHub.</p>
+              <p className="text-xs text-slate-500 text-center">Manual UPI payment · Admin approval · Paid files open view-only inside StudyHub.</p>
             </div>
+            {cartItems.length > 0 && (!user ? (
+              <div className="bg-white rounded-3xl p-5 mt-4 shadow-soft text-center">
+                <p className="font-bold mb-3">Please log in first so purchases bind to your account.</p>
+                <button onClick={() => setPage('login')} className="bg-violet-600 text-white px-8 py-3 rounded-full font-extrabold">Login to Pay</button>
+              </div>
+            ) : (
+              <form onSubmit={submitManualPayment} className="bg-white rounded-3xl p-5 mt-4 shadow-soft">
+                <h3 className="text-xl font-extrabold text-center">Pay {inr(total)} via UPI</h3>
+                <p className="text-sm text-slate-600 text-center mt-1">Scan with PhonePe, Google Pay, Paytm or any UPI app and pay the <b>exact amount {inr(total)}</b>.</p>
+                <img src={PAYMENT_QR_DATA_URI} alt={`PhonePe UPI QR — payee ${PAYMENT_PAYEE}`} className="w-64 max-w-full mx-auto mt-4 rounded-2xl" />
+                <p className="text-center font-bold mt-2">Payee: {PAYMENT_PAYEE}</p>
+                <ol className="text-sm text-slate-600 list-decimal ml-5 mt-3 space-y-1">
+                  <li>Pay {inr(total)} to the QR above.</li>
+                  <li>Copy the UTR / transaction ID from your UPI app.</li>
+                  <li>Submit it below — admin will verify and approve.</li>
+                  <li>After approval, files unlock in My Library (view-only).</li>
+                </ol>
+                <label className="block mt-4 font-bold text-sm">UTR / Transaction ID *</label>
+                <input required value={payForm.utr} onChange={e => setPayForm({ ...payForm, utr: e.target.value })} placeholder="e.g. 412345678901" className="w-full border rounded-full px-4 py-3 mt-1" autoComplete="off" />
+                <label className="block mt-3 font-bold text-sm">Payment screenshot (optional, max 5 MB)</label>
+                <input type="file" accept="image/*" onChange={e => setProofFile(e.target.files?.[0] || null)} className="w-full border rounded-full px-4 py-2.5 mt-1 bg-white" />
+                <div className="grid md:grid-cols-2 gap-3 mt-3">
+                  <input value={payForm.payerName} onChange={e => setPayForm({ ...payForm, payerName: e.target.value })} placeholder="Your name (optional)" className="border rounded-full px-4 py-3" />
+                  <input value={payForm.payerPhone} onChange={e => setPayForm({ ...payForm, payerPhone: e.target.value })} placeholder="Phone / WhatsApp (optional)" className="border rounded-full px-4 py-3" />
+                </div>
+                <button disabled={submitting} className="w-full mt-4 bg-gradient-to-r from-pink-500 to-violet-600 text-white py-3 rounded-full font-extrabold disabled:opacity-40">
+                  {submitting ? 'Submitting…' : `I Paid ${inr(total)} — Submit for Approval`}
+                </button>
+                <p className="text-xs text-slate-500 text-center mt-2">Wrong amount or fake UTR will be rejected. Help: Telegram @StudyHubOwner</p>
+              </form>
+            ))}
           </section>
         )}
 
@@ -264,22 +383,83 @@ export default function App() {
           <section className="py-10 max-w-2xl mx-auto">
             <h2 className="text-3xl font-extrabold">My Library</h2>
             <p className="text-slate-600 mt-1">{user?.email} {isAdmin && '· Admin'}</p>
-            <p className="mt-4 bg-white rounded-3xl p-5 shadow-soft">Purchased files appear here after verified Razorpay payment and open <b>view-only inside StudyHub</b> with your email watermarked. (Library rows load from the <code>purchases</code> table — see README.)</p>
-            <button onClick={async () => { await supabase?.auth.signOut(); setUser(null); setPage('home'); }} className="mt-4 px-5 py-2.5 rounded-full bg-pink-100 font-bold">Logout</button>
+            {isAdmin && <button onClick={() => setPage('admin')} className="mt-3 px-5 py-2.5 rounded-full bg-violet-600 text-white font-bold">Open Admin Dashboard</button>}
+
+            <h3 className="text-xl font-extrabold mt-6 mb-2">📚 Unlocked Files</h3>
+            {myPurchases.length ? myPurchases.map(pr => {
+              const item = products.find(x => x.id === pr.product_id);
+              return (
+                <div key={pr.product_id} className="bg-white rounded-2xl p-4 mb-2 flex items-center gap-3 shadow-sm">
+                  <span className="text-2xl">{item?.emoji || '📚'}</span>
+                  <span className="flex-1 font-bold">{item?.title || pr.product_id}</span>
+                  <button onClick={() => item && openViewer(item)} className="px-4 py-2 rounded-full bg-violet-600 text-white font-bold text-sm">👀 View</button>
+                </div>
+              );
+            }) : <p className="bg-white rounded-3xl p-5 shadow-soft">Nothing purchased yet — explore the catalog! Approved payments unlock files here, view-only inside StudyHub with your email watermarked.</p>}
+
+            <h3 className="text-xl font-extrabold mt-6 mb-2">🧾 My Orders &amp; Payments</h3>
+            {myOrders.length ? myOrders.map(o => {
+              const mp = Array.isArray(o.manual_payments) ? o.manual_payments[0] : o.manual_payments;
+              const label = o.status === 'paid' ? '✅ Approved — unlocked'
+                : o.status === 'pending_approval' ? '⏳ Payment submitted — waiting admin approval'
+                : o.status === 'rejected' ? '❌ Rejected — contact Telegram @StudyHubOwner'
+                : o.status;
+              return (
+                <div key={o.id} className="bg-white rounded-2xl p-4 mb-2 shadow-sm">
+                  <div className="flex flex-wrap gap-2 items-baseline"><b>{inr(o.amount_paise / 100)}</b><span className="font-semibold">{label}</span>
+                    <span className="text-xs text-slate-500 ml-auto">{new Date(o.created_at).toLocaleString('en-IN')}</span></div>
+                  <div className="text-sm text-slate-600 mt-1">{(o.order_items || []).map(i => [...products, ...bundles].find(x => x.id === i.item_id)?.title || i.item_id).join(', ')}</div>
+                  {mp?.utr && <div className="text-xs text-slate-500 mt-1">UTR: {mp.utr} · Payment: {mp.status}</div>}
+                </div>
+              );
+            }) : <p className="text-slate-500">No orders yet.</p>}
+            <button onClick={loadAccountData} className="mt-3 px-5 py-2.5 rounded-full bg-violet-100 font-bold">↻ Refresh Status</button>
+            <button onClick={async () => { await supabase?.auth.signOut(); setUser(null); setPage('home'); }} className="mt-3 ml-2 px-5 py-2.5 rounded-full bg-pink-100 font-bold">Logout</button>
           </section>
         )}
 
         {page === 'admin' && (
           <section className="py-10">
             <h2 className="text-3xl font-extrabold">Admin Dashboard</h2>
-            {isAdmin ? (
-              <div className="grid md:grid-cols-3 gap-4 mt-5">
-                {[['📦 Products', 'Add/edit products, prices, covers and private files (Supabase Table Editor + Storage, or extend this panel).'],
+            {isAdmin ? (<>
+              <div className="flex flex-wrap items-center gap-3 mt-4">
+                <h3 className="text-xl font-extrabold">💸 Manual UPI Payments</h3>
+                <span className="px-3 py-1 rounded-full bg-amber-100 font-bold text-sm">{adminPayments.filter(p => p.status === 'pending').length} pending</span>
+                <button onClick={loadAdminPayments} className="ml-auto px-4 py-2 rounded-full bg-violet-100 font-bold">↻ Refresh</button>
+              </div>
+              <p className="text-sm text-slate-600 mt-1">Verify the UTR + amount in your PhonePe/UPI app first, then Approve to unlock the student library. Reject fake/wrong payments.</p>
+              <div className="mt-4 space-y-3">
+                {adminPayments.map(p => (
+                  <div key={p.id} className="bg-white rounded-3xl p-5 shadow-soft">
+                    <div className="flex flex-wrap gap-2 items-baseline">
+                      <b className="text-xl">{inr(p.amount)}</b>
+                      <span className={`px-3 py-1 rounded-full text-xs font-extrabold ${p.status === 'pending' ? 'bg-amber-100' : p.status === 'approved' ? 'bg-emerald-100' : 'bg-pink-100'}`}>{p.status.toUpperCase()}</span>
+                      <span className="text-xs text-slate-500 ml-auto">{new Date(p.created_at).toLocaleString('en-IN')}</span>
+                    </div>
+                    <div className="text-sm mt-2 space-y-1">
+                      <div><b>Student:</b> {p.orders?.email || p.user_id}</div>
+                      <div><b>Items:</b> {(p.orders?.order_items || []).map(i => [...products, ...bundles].find(x => x.id === i.item_id)?.title || i.item_id).join(', ') || '—'}</div>
+                      <div><b>UTR:</b> <span className="font-mono font-bold">{p.utr}</span></div>
+                      {(p.payer_name || p.payer_phone) && <div><b>Payer:</b> {p.payer_name} {p.payer_phone}</div>}
+                    </div>
+                    <div className="flex flex-wrap gap-2 mt-3">
+                      {p.screenshot_path && <button onClick={() => viewProof(p)} className="px-4 py-2 rounded-full bg-violet-100 font-bold">🖼️ View Screenshot</button>}
+                      {p.status === 'pending' && <>
+                        <button disabled={reviewing === p.id} onClick={() => reviewPayment(p, true)} className="px-5 py-2 rounded-full bg-emerald-600 text-white font-extrabold disabled:opacity-40">✅ Approve &amp; Unlock</button>
+                        <button disabled={reviewing === p.id} onClick={() => reviewPayment(p, false)} className="px-5 py-2 rounded-full bg-pink-600 text-white font-extrabold disabled:opacity-40">❌ Reject</button>
+                      </>}
+                    </div>
+                  </div>
+                ))}
+                {!adminPayments.length && <p className="bg-white rounded-3xl p-6 shadow-soft text-slate-500">No manual payments yet. New UPI submissions will appear here for approval.</p>}
+              </div>
+              <div className="grid md:grid-cols-3 gap-4 mt-8">
+                {[['📦 Products', 'Add/edit products, prices, covers and private files (Supabase Table Editor + Storage).'],
                   ['🔄 Drive Sync', 'Run the drive-sync Edge Function / npm run drive:sync to import new PYQ, Notes and Micro Project files without duplicates.'],
-                  ['💳 Payments', 'Razorpay keys live in Supabase Edge Function secrets — never in the frontend or chat.']]
+                  ['💳 Payments', 'Manual UPI QR is active. Razorpay code is dormant until KYC/keys are ready.']]
                   .map(([t, d]) => <div key={t} className="bg-white rounded-3xl p-5 shadow-soft"><div className="font-extrabold text-lg">{t}</div><p className="text-slate-600 mt-1">{d}</p></div>)}
               </div>
-            ) : <p className="mt-4 bg-white rounded-3xl p-5 shadow-soft">Access denied. Only the owner admin account ({ADMIN_EMAIL}) can open the admin panel.</p>}
+            </>) : <p className="mt-4 bg-white rounded-3xl p-5 shadow-soft">Access denied. Only the owner admin account ({ADMIN_EMAIL}) can open the admin panel.</p>}
           </section>
         )}
       </main>

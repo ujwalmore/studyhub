@@ -2,7 +2,8 @@
 
 Premium study-materials store for MSBTE Diploma & DBATU BTech students:
 8 products, 3 bundles, STUDY20 coupon, student accounts, owner-only admin,
-view-only paid files with buyer-email watermark, Razorpay payments, and a
+view-only paid files with buyer-email watermark, manual UPI QR payments with
+admin approval (Razorpay code dormant for later), and a
 free library (PYQ 5,325 · Study Notes 243 · Micro Projects 259) synced from
 Google Drive. Support: studyhubowner@gmail.com · Telegram @StudyHubOwner.
 
@@ -30,6 +31,9 @@ settings yourself. **Never send secret keys in chat or commit them to GitHub.**
    (tables, RLS, admin guard, storage buckets `covers` + private `product-files`).
 3. **SQL Editor** → paste and run `supabase/migrations/0002_seed.sql`
    (8 products, 3 bundles, STUDY20).
+3b. **SQL Editor** → paste and run `supabase/migrations/0003_manual_payments.sql`
+   (manual UPI payments: `manual_payments` table, private `payment-proofs`
+   bucket, submit/review RPCs). Required for the current checkout.
 4. **Authentication → Providers → Email**: enable. Keep “Confirm email” ON.
 5. **Project Settings → API**: copy **Project URL** and **anon public key**
    (frontend) and **service_role key** (server secret — never expose).
@@ -59,7 +63,29 @@ to functions automatically.)
 `x-sync-secret: <your SYNC_SECRET>`. Or just run `npm run drive:sync`
 manually / trigger it from the admin panel.
 
-## 3. Razorpay — keys + webhook
+## 3A. Manual UPI payments (current checkout)
+Razorpay is paused. Checkout is manual:
+1. Logged-in student sees the PhonePe QR (payee **UJWAL NAMDEO MORE**,
+   `public/payment-qr.jpg`, embedded via `src/lib/paymentQr.js`) and pays the
+   exact cart total from any UPI app.
+2. Student submits the **UTR / transaction ID** (required, unique) plus an
+   optional payment screenshot (private `payment-proofs` bucket) and optional
+   payer name/phone. The `submit_manual_payment` RPC recomputes the amount
+   from database prices (STUDY20 = 20% off bundles) and creates the order as
+   `pending_approval`.
+3. Student sees “Payment submitted — waiting admin approval” and the order
+   status under **My Library → My Orders & Payments**.
+4. Admin (only `studyhubowner@gmail.com`) opens **Admin → Manual UPI
+   Payments**, verifies UTR + amount in the PhonePe/UPI app, views the
+   screenshot (signed URL), then **Approve & Unlock** or **Reject**.
+   `review_manual_payment` is atomic and double-approve-proof; approval
+   inserts `purchases` rows (bundles expand to products), rejection unlocks
+   nothing.
+5. To change the QR later: replace `public/payment-qr.jpg` and regenerate
+   `src/lib/paymentQr.js` with the new image as a base64 data URI, then push.
+
+
+## 3. Razorpay — keys + webhook (dormant, re-enable later)
 1. Razorpay Dashboard → switch to **Test Mode** → Settings → API Keys →
    **Generate Test Key**. Copy Key ID (`rzp_test_…`) and Key Secret into the
    Supabase secrets above. Test UPI: `success@razorpay`.
