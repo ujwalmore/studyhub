@@ -31,7 +31,7 @@ settings yourself. **Never send secret keys in chat or commit them to GitHub.**
    (tables, RLS, admin guard, storage buckets `covers` + private `product-files`).
 3. **SQL Editor** → paste and run `supabase/migrations/0002_seed.sql`
    (8 products, 3 bundles, STUDY20).
-3b. **SQL Editor** → paste and run `supabase/migrations/0003_manual_payments.sql`
+3b. **SQL Editor** → paste and run `supabase/migrations/0003_manual_payments.sql`, then `supabase/migrations/0004_name_phone_required.sql` (compulsory payer name/phone; also run 0004 alone on a database where 0003 already ran)
    (manual UPI payments: `manual_payments` table, private `payment-proofs`
    bucket, submit/review RPCs). Required for the current checkout.
 4. **Authentication → Providers → Email**: enable. Keep “Confirm email” ON.
@@ -68,9 +68,11 @@ Razorpay is paused. Checkout is manual:
 1. Logged-in student sees the PhonePe QR (payee **UJWAL NAMDEO MORE**,
    `public/payment-qr.jpg`, embedded via `src/lib/paymentQr.js`) and pays the
    exact cart total from any UPI app.
-2. Student submits the **UTR / transaction ID** (required, unique) plus an
-   optional payment screenshot (private `payment-proofs` bucket) and optional
-   payer name/phone. The `submit_manual_payment` RPC recomputes the amount
+2. Student submits the **UTR / transaction ID** (required, unique),
+   **payer name and 10-digit Indian mobile/WhatsApp number (both
+   compulsory**, validated in the form and again server-side in the RPC;
+   `+91`/spaces accepted, stored as `+91XXXXXXXXXX`) plus an optional
+   payment screenshot (private `payment-proofs` bucket). The `submit_manual_payment` RPC recomputes the amount
    from database prices (STUDY20 = 20% off bundles) and creates the order as
    `pending_approval`.
 3. Student sees “Payment submitted — waiting admin approval” and the order

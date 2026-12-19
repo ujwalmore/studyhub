@@ -2,6 +2,9 @@
 -- Run AFTER 0001_schema.sql and 0002_seed.sql in Supabase SQL Editor
 -- (or `supabase db push`). Idempotent-ish: safe to re-run.
 -- Razorpay tables/functions are left dormant; nothing here deletes them.
+-- NOTE: payer name + phone are compulsory. Fresh installs get that
+-- validation here; databases that already ran 0003 must also run
+-- 0004_name_phone_required.sql, which redefines submit_manual_payment.
 
 -- 1) Allow manual-payment order statuses.
 alter table public.orders drop constraint if exists orders_status_check;
@@ -89,6 +92,8 @@ declare
   v_uid uuid := auth.uid();
   v_email text;
   v_utr text := upper(trim(coalesce(p_utr, '')));
+  v_payer_name text := trim(regexp_replace(coalesce(p_payer_name, ''), '\s+', ' ', 'g'));
+  v_payer_phone text := regexp_replace(coalesce(p_payer_phone, ''), '[\s-]', '', 'g');
   v_item text;
   v_kind text;
   v_price int;
@@ -106,6 +111,18 @@ begin
   if v_utr !~ '^[A-Z0-9]{6,30}$' then
     raise exception 'Enter a valid UTR / transaction ID (6-30 letters or numbers)';
   end if;
+  if length(v_payer_name) < 2 then
+    raise exception 'Payer name is compulsory (at least 2 characters)';
+  end if;
+  if v_payer_phone like '+91%' then
+    v_payer_phone := substring(v_payer_phone from 4);
+  elsif v_payer_phone ~ '^91[0-9]{10}$' then
+    v_payer_phone := substring(v_payer_phone from 3);
+  end if;
+  if v_payer_phone !~ '^[6-9][0-9]{9}$' then
+    raise exception 'Payer phone is compulsory: enter a valid 10-digit Indian mobile number';
+  end if;
+  v_payer_phone := '+91' || v_payer_phone;
   if p_item_ids is null or array_length(p_item_ids, 1) is null then
     raise exception 'Cart is empty';
   end if;
@@ -168,7 +185,7 @@ begin
     (order_id, user_id, amount, utr, screenshot_path, payer_name, payer_phone)
   values
     (v_order_id, v_uid, v_total, v_utr, p_screenshot_path,
-     coalesce(p_payer_name, ''), coalesce(p_payer_phone, ''))
+     v_payer_name, v_payer_phone)
   returning id into v_payment_id;
 
   return jsonb_build_object(

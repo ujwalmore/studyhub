@@ -121,7 +121,8 @@ export default function App() {
   }
 
   // Manual UPI checkout (current): student pays the PhonePe QR, submits
-  // UTR (+ optional screenshot), admin approves -> library unlocks.
+  // UTR + compulsory payer name/phone (+ optional screenshot),
+  // admin approves -> library unlocks.
   // Amount is recomputed server-side in submit_manual_payment RPC.
   async function submitManualPayment(e) {
     e.preventDefault();
@@ -129,6 +130,13 @@ export default function App() {
     if (!user) { setPage('login'); setMsg('Please log in first so purchases bind to your account.'); return; }
     const utr = payForm.utr.trim().toUpperCase();
     if (!/^[A-Z0-9]{6,30}$/.test(utr)) { setMsg('Enter a valid UTR / transaction ID from your UPI app (6–30 letters or numbers).'); return; }
+    const payerName = payForm.payerName.trim().replace(/\s+/g, ' ');
+    if (payerName.length < 2) { setMsg('Please enter your full name (at least 2 characters). Name is compulsory.'); return; }
+    let payerPhone = payForm.payerPhone.replace(/[\s-]/g, '');
+    if (payerPhone.startsWith('+91')) payerPhone = payerPhone.slice(3);
+    else if (/^91\d{10}$/.test(payerPhone)) payerPhone = payerPhone.slice(2);
+    if (!/^[6-9]\d{9}$/.test(payerPhone)) { setMsg('Please enter a valid 10-digit Indian mobile / WhatsApp number. Phone is compulsory.'); return; }
+    payerPhone = '+91' + payerPhone;
     if (proofFile && proofFile.size > 5 * 1024 * 1024) { setMsg('Screenshot is too large — please upload an image under 5 MB.'); return; }
     setSubmitting(true);
     try {
@@ -145,8 +153,8 @@ export default function App() {
         p_coupon: coupon.trim().toUpperCase() || null,
         p_utr: utr,
         p_screenshot_path: screenshotPath,
-        p_payer_name: payForm.payerName.trim(),
-        p_payer_phone: payForm.payerPhone.trim(),
+        p_payer_name: payerName,
+        p_payer_phone: payerPhone,
       });
       if (error) {
         if (screenshotPath) supabase.storage.from('payment-proofs').remove([screenshotPath]);
@@ -357,8 +365,14 @@ export default function App() {
                 <label className="block mt-3 font-bold text-sm">Payment screenshot (optional, max 5 MB)</label>
                 <input type="file" accept="image/*" onChange={e => setProofFile(e.target.files?.[0] || null)} className="w-full border rounded-full px-4 py-2.5 mt-1 bg-white" />
                 <div className="grid md:grid-cols-2 gap-3 mt-3">
-                  <input value={payForm.payerName} onChange={e => setPayForm({ ...payForm, payerName: e.target.value })} placeholder="Your name (optional)" className="border rounded-full px-4 py-3" />
-                  <input value={payForm.payerPhone} onChange={e => setPayForm({ ...payForm, payerPhone: e.target.value })} placeholder="Phone / WhatsApp (optional)" className="border rounded-full px-4 py-3" />
+                  <div>
+                    <label className="block font-bold text-sm mb-1">Your name *</label>
+                    <input required minLength={2} value={payForm.payerName} onChange={e => setPayForm({ ...payForm, payerName: e.target.value })} placeholder="Full name" autoComplete="name" className="w-full border rounded-full px-4 py-3" />
+                  </div>
+                  <div>
+                    <label className="block font-bold text-sm mb-1">Phone / WhatsApp *</label>
+                    <input required type="tel" inputMode="tel" value={payForm.payerPhone} onChange={e => setPayForm({ ...payForm, payerPhone: e.target.value })} placeholder="10-digit mobile number" autoComplete="tel" className="w-full border rounded-full px-4 py-3" />
+                  </div>
                 </div>
                 <button disabled={submitting} className="w-full mt-4 bg-gradient-to-r from-pink-500 to-violet-600 text-white py-3 rounded-full font-extrabold disabled:opacity-40">
                   {submitting ? 'Submitting…' : `I Paid ${inr(total)} — Submit for Approval`}
