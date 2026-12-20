@@ -380,3 +380,25 @@ html[data-theme="dark"] .skeleton-card::after {
   .telegram-float:hover,.telegram-float:active,
   .bottom-nav > button:active,.site-header-logo:active { transform:none !important; }
 }
+
+/* ---------- Single-tap fix (Notes / Projects / resource actions) ----------
+   iOS Safari can spend the first tap applying :hover when hover moves or
+   repaints the target, making cards feel like they need a double click.
+   Touch devices get no hover motion, instant tap handling, and children
+   never intercept the tap meant for the button/link itself. */
+button, a, [role="button"] { touch-action:manipulation; }
+.single-tap { touch-action:manipulation; -webkit-tap-highlight-color:transparent; cursor:pointer; }
+.single-tap > * { pointer-events:none; }
+.page-enter, .stagger > * { pointer-events:auto; }
+@media (hover:none), (pointer:coarse) {
+  button:not(:disabled):hover,
+  .app-shell :where(div,article,button,a).bg-white.rounded-3xl:hover,
+  .app-shell :where(div,article,button,a).bg-white\/90.rounded-3xl:hover,
+  .app-shell :where(div,article,button,a).bg-white\/95.rounded-3xl:hover,
+  .telegram-float:hover {
+    transform:none !important;
+    filter:none !important;
+  }
+  /* Stagger entrance must not move tap targets under a finger. */
+  .stagger > :nth-child(-n+12) { animation-name:sh-fade; }
+}

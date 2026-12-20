@@ -310,6 +310,7 @@ export default function App() {
     if (!user && !PUBLIC_PAGES.includes(next)) next = 'login'; // login-first gate
     if (next === pageRef.current) { window.scrollTo({ top: 0 }); return; }
     pageStackRef.current = [...pageStackRef.current.slice(-30), pageRef.current];
+    pageRef.current = next; // sync immediately: one tap must navigate, no stale-ref second tap
     setPage(next); setMenuOpen(false);
     try { window.history.pushState({ studyhubPage: next }, '', window.location.href); } catch {}
     window.scrollTo({ top: 0 });
@@ -1939,7 +1940,7 @@ export default function App() {
             </button>
             <div className="stagger grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mt-4">
               {[['📝','PYQs','Previous Year Question Papers',()=>goLibrary('pyq')],['📚','Notes','Subject-wise Study Notes',()=>goLibrary('notes')],['💻','Micro Projects','Mini & Academic Project Ideas',()=>goLibrary('micro')],['🔖','My Library','Saved & Downloaded Resources',()=>navigate('downloads')],['🎯','Daily Quiz','MCQ Practice · Streak & Leaderboard',()=>navigate('quiz')],['🙋','Student Doubts','Ask & Answer Doubts',()=>navigate('doubts')]].map(([icon,title,desc,action])=>(
-                <button key={title} onClick={action} className="min-w-0 h-full text-left bg-white rounded-3xl p-4 sm:p-5 shadow-sm border border-violet-50 hover:-translate-y-0.5 transition"><span className="w-11 h-11 rounded-2xl bg-violet-100 flex items-center justify-center text-2xl">{icon}</span><b className="block mt-3">{title}</b><span className="text-xs sm:text-sm text-slate-500">{desc}</span></button>
+                <button key={title} onClick={action} type="button" className="single-tap min-w-0 h-full text-left bg-white rounded-3xl p-4 sm:p-5 shadow-sm border border-violet-50 transition active:scale-[.98]"><span className="w-11 h-11 rounded-2xl bg-violet-100 flex items-center justify-center text-2xl">{icon}</span><b className="block mt-3">{title}</b><span className="text-xs sm:text-sm text-slate-500">{desc}</span></button>
               ))}
             </div>
             <div className="flex items-center mt-7 mb-3"><h2 className="min-w-0 text-xl font-black">Recent Uploads</h2><button onClick={()=>goLibrary(section)} className="ml-auto shrink-0 whitespace-nowrap text-violet-700 font-extrabold text-sm">View All →</button></div>
@@ -2102,15 +2103,15 @@ export default function App() {
             ))}
             {visibleResources.map(r => (
               <div key={r.id} className="bg-white rounded-3xl p-4 shadow-sm border border-violet-50 flex gap-3 w-full max-w-none min-w-0 overflow-hidden">
-                <button onClick={()=>setResourceDetail(r)} className="w-12 h-14 shrink-0 rounded-2xl bg-red-50 text-red-600 font-black text-xs flex items-center justify-center">PDF</button>
+                <button type="button" onClick={()=>setResourceDetail(r)} className="single-tap w-12 h-14 shrink-0 rounded-2xl bg-red-50 text-red-600 font-black text-xs flex items-center justify-center">PDF</button>
                 <div className="flex-1 min-w-0 max-w-full">
-                  <button onClick={()=>setResourceDetail(r)} className="block max-w-full min-w-0 font-extrabold leading-snug text-left break-words [overflow-wrap:anywhere] line-clamp-3">{cleanDisplayTitle(r.title)}</button>
+                  <button type="button" onClick={()=>setResourceDetail(r)} className="single-tap block max-w-full min-w-0 font-extrabold leading-snug text-left break-words [overflow-wrap:anywhere] line-clamp-3">{cleanDisplayTitle(r.title)}</button>
                   <div className="max-w-full break-words [overflow-wrap:anywhere] line-clamp-3 text-sm text-slate-500 mt-1">{[cleanDisplaySubject(r.subject,r.title), r.board, r.semester ? `Sem ${r.semester}` : '', r.session, r.academic_year, r.unit, r.department, r.size_bytes ? `${(r.size_bytes/1048576).toFixed(1)} MB` : ''].filter(Boolean).join(' · ')}</div>
                   <div className="flex flex-wrap gap-2 mt-3">
-                    <a className="inline-flex flex-1 sm:flex-none items-center justify-center max-w-full px-4 py-2 rounded-full bg-violet-100 text-violet-800 font-bold text-sm text-center" href={`https://drive.google.com/file/d/${r.drive_file_id}/view`} target="_blank" rel="noreferrer">👀 Preview</a>
-                    <a className="inline-flex flex-1 sm:flex-none items-center justify-center max-w-full px-4 py-2 rounded-full bg-violet-700 text-white font-bold text-sm text-center" href={`https://drive.google.com/uc?export=download&id=${r.drive_file_id}`}>⬇️ Download</a>
-                    <button onClick={()=>toggleSavedResource(r)} className="flex-1 sm:flex-none max-w-full px-4 py-2 rounded-full bg-violet-50 font-bold text-sm text-center">{savedResources.some(x=>x.id===r.id)?'🔖 Saved':'🔖 Save'}</button>
-                    <button onClick={() => shareResources(r.title)} className="flex-1 sm:flex-none max-w-full px-4 py-2 rounded-full bg-pink-100 font-bold text-sm text-center">🔗 Share</button>
+                    <a className="single-tap inline-flex flex-1 sm:flex-none items-center justify-center max-w-full px-4 py-2.5 min-h-[44px] rounded-full bg-violet-100 text-violet-800 font-bold text-sm text-center" href={`https://drive.google.com/file/d/${r.drive_file_id}/view`} target="_blank" rel="noreferrer">👀 Preview</a>
+                    <a className="single-tap inline-flex flex-1 sm:flex-none items-center justify-center max-w-full px-4 py-2.5 min-h-[44px] rounded-full bg-violet-700 text-white font-bold text-sm text-center" href={`https://drive.google.com/uc?export=download&id=${r.drive_file_id}`}>⬇️ Download</a>
+                    <button type="button" onClick={()=>toggleSavedResource(r)} className="single-tap flex-1 sm:flex-none max-w-full px-4 py-2.5 min-h-[44px] rounded-full bg-violet-50 font-bold text-sm text-center">{savedResources.some(x=>x.id===r.id)?'🔖 Saved':'🔖 Save'}</button>
+                    <button type="button" onClick={() => shareResources(r.title)} className="single-tap flex-1 sm:flex-none max-w-full px-4 py-2.5 min-h-[44px] rounded-full bg-pink-100 font-bold text-sm text-center">🔗 Share</button>
                   </div>
                 </div>
               </div>
@@ -3321,7 +3322,7 @@ export default function App() {
 
       <a href={TELEGRAM} target="_blank" rel="noreferrer" aria-label="Telegram support" className="telegram-float fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom))] md:bottom-5 right-3 md:right-5 w-11 h-11 md:w-12 md:h-12 rounded-full bg-sky-500/95 text-white text-lg md:text-xl flex items-center justify-center shadow-soft z-40">✈️</a>
       <nav aria-label="Main" className="bottom-nav md:hidden fixed bottom-0 inset-x-0 z-50 bg-white/95 backdrop-blur-xl border-t border-violet-100 px-1.5 pt-2 pb-[calc(.65rem+env(safe-area-inset-bottom))] grid grid-cols-5 gap-1 shadow-[0_-10px_35px_rgba(76,29,149,.12)]">
-        {[['home','🏠','Home',()=>navigate('home')],['pyq','📝','PYQs',()=>goLibrary('pyq')],['notes','📚','Notes',()=>goLibrary('notes')],['micro','💻','Projects',()=>goLibrary('micro')],['account','👤','Profile',()=>navigate(user?'account':'login')]].map(([key,icon,label,action])=>{const active=(key==='home'&&page==='home')||(page==='library'&&section===key)||(key==='account'&&(page==='account'||page==='login'||page==='settings'||page==='downloads')); return <button key={key} onClick={action} aria-current={active ? 'page' : undefined} className={`min-w-0 min-h-[58px] px-1 py-1.5 rounded-2xl flex flex-col items-center justify-center gap-0.5 text-[11px] leading-[14px] font-extrabold whitespace-nowrap [overflow-wrap:normal] ${active?'text-violet-700 bg-violet-100':'text-slate-500'}`}><span aria-hidden="true" className="h-6 flex items-center justify-center text-xl leading-6">{icon}</span><span className="block leading-[14px]">{label}</span></button>;})}
+        {[['home','🏠','Home',()=>navigate('home')],['pyq','📝','PYQs',()=>goLibrary('pyq')],['notes','📚','Notes',()=>goLibrary('notes')],['micro','💻','Projects',()=>goLibrary('micro')],['account','👤','Profile',()=>navigate(user?'account':'login')]].map(([key,icon,label,action])=>{const active=(key==='home'&&page==='home')||(page==='library'&&section===key)||(key==='account'&&(page==='account'||page==='login'||page==='settings'||page==='downloads')); return <button type="button" key={key} onClick={action} aria-current={active ? 'page' : undefined} className={`single-tap min-w-0 min-h-[58px] px-1 py-1.5 rounded-2xl flex flex-col items-center justify-center gap-0.5 text-[11px] leading-[14px] font-extrabold whitespace-nowrap [overflow-wrap:normal] ${active?'text-violet-700 bg-violet-100':'text-slate-500'}`}><span aria-hidden="true" className="pointer-events-none h-6 flex items-center justify-center text-xl leading-6">{icon}</span><span className="pointer-events-none block leading-[14px]">{label}</span></button>;})}
       </nav>
       {resourceDetail && (
         <div className="overlay-enter fixed inset-0 z-[60] bg-violet-950/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={()=>setResourceDetail(null)}>
