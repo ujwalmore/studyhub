@@ -195,3 +195,31 @@ html[data-theme="dark"] .empty-state { background:rgba(38,24,74,.82); }
      desktop nav, install action, bell, cart and profile into one row. */
   .app-shell > header nav { display:none !important; }
 }
+
+/* Desktop header: never squeeze the logo or nav labels. The header is
+   wider than the 6xl page column; the nav is the only flexible part and
+   scrolls horizontally instead of truncating/overlapping. */
+.site-header-inner { max-width:1800px; }
+.site-header-logo { flex:0 0 auto; }
+.site-header-nav { scrollbar-width:none; -webkit-overflow-scrolling:touch; }
+.site-header-nav::-webkit-scrollbar { display:none; }
+.site-header-nav > button { flex:0 0 auto; white-space:nowrap; text-wrap:nowrap; }
+.site-header-nav > button:first-child { margin-left:auto; }
+.site-header-nav > button:last-child { margin-right:auto; }
+@media (min-width:1280px) and (max-width:1439px) {
+  /* Small desktop: keep primary sections; secondary items stay in the
+     drawer/profile, and live/install remain on Home. */
+  .site-header-nav-secondary,
+  .site-header-live,
+  .site-header-install { display:none !important; }
+  .site-header-nav { font-size:12.5px; }
+  .site-header-nav > button { padding:.5rem .55rem; }
+}
+@media (min-width:1440px) and (max-width:1699px) {
+  .site-header-nav { font-size:12.5px; }
+  .site-header-nav > button { padding:.5rem .6rem; }
+}
+@media (min-width:1700px) {
+  /* Duplicate profile action only when there is room for everything. */
+  .site-header-profile { display:block; }
+}

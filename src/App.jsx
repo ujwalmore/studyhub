@@ -410,7 +410,7 @@ export default function App() {
     const label = appInstalled ? 'App Installed' : installBusy ? 'Installing...' : 'Install App';
     if (variant === 'header') return (
       <button type="button" onClick={handleInstallApp} disabled={installBusy} aria-label="Install StudyHub app" title="Install StudyHub app"
-        className={`hidden md:inline-flex shrink-0 items-center justify-center gap-2 px-3 py-2 rounded-full bg-violet-700 text-white text-sm font-extrabold whitespace-nowrap shadow-soft disabled:opacity-50 ${className}`}>
+        className={`site-header-install hidden md:inline-flex flex-none shrink-0 items-center justify-center gap-2 px-3 py-2 rounded-full bg-violet-700 text-white text-sm font-extrabold whitespace-nowrap shadow-soft disabled:opacity-50 ${className}`}>
         <span aria-hidden="true" className="flex-none shrink-0 leading-none">⬇️</span><span className="hidden sm:inline min-w-0">{label}</span>
       </button>
     );
@@ -1844,19 +1844,19 @@ export default function App() {
   return (
     <div className="min-h-screen app-shell w-full max-w-none overflow-x-hidden">
       <header className="sticky top-0 z-40 w-full max-w-none bg-white/90 backdrop-blur-xl border-b border-violet-100 shadow-[0_8px_30px_rgba(76,29,149,.06)]">
-        <div className="w-full max-w-none lg:max-w-6xl min-w-0 mx-auto px-2.5 sm:px-4 py-2.5 sm:py-3 flex items-center gap-1 sm:gap-3">
-          <button aria-label="Menu" onClick={() => setMenuOpen(true)} className="w-9 h-9 sm:w-10 sm:h-10 shrink-0 rounded-full hover:bg-violet-50 text-[22px] sm:text-2xl leading-none font-black text-violet-950">☰</button>
-          <img src="/icon.svg" alt="StudyHub" className="w-9 h-9 sm:w-10 sm:h-10 shrink-0 rounded-2xl shadow-soft" />
-          <button onClick={() => navigate('home')} aria-label="StudyHub home" className="min-w-0 shrink whitespace-nowrap [overflow-wrap:normal] [word-break:normal] text-[clamp(1.05rem,5.2vw,1.375rem)] sm:text-2xl leading-none font-black tracking-tight text-violet-950">Study<span className="text-violet-600">Hub</span></button>
-          <nav aria-label="Desktop" className="ml-auto hidden xl:flex gap-0.5 font-bold text-[13px] text-slate-600">
-            {[['home','Home'],['browse','Premium'],['library','Free Library'],['quiz','Daily Quiz'],['doubts','Doubts'],['downloads','My Library'],['account','Profile'],['settings','Settings']].map(([key,label]) => <button key={key} onClick={() => key==='library' ? goLibrary(section) : navigate(key)} className={`px-2.5 py-2 rounded-full whitespace-nowrap ${page===key?'bg-violet-100 text-violet-700':'hover:bg-violet-50'}`}>{label}</button>)}
-            {isAdmin && <button onClick={() => navigate('admin')} className="px-2.5 py-2 rounded-full whitespace-nowrap hover:bg-violet-50">Admin{adminOverview.pending ? ` (${adminOverview.pending})` : ''}</button>}
+        <div className="site-header-inner w-full min-w-0 mx-auto px-2.5 sm:px-4 xl:px-6 py-2.5 sm:py-3 flex items-center gap-1 sm:gap-3">
+          <button aria-label="Menu" onClick={() => setMenuOpen(true)} className="w-9 h-9 sm:w-10 sm:h-10 flex-none shrink-0 rounded-full hover:bg-violet-50 text-[22px] sm:text-2xl leading-none font-black text-violet-950">☰</button>
+          <img src="/icon.svg" alt="StudyHub" className="w-9 h-9 sm:w-10 sm:h-10 flex-none shrink-0 rounded-2xl shadow-soft" />
+          <button onClick={() => navigate('home')} aria-label="StudyHub home" className="site-header-logo flex-none shrink-0 whitespace-nowrap [overflow-wrap:normal] [word-break:normal] text-[clamp(1.05rem,5.2vw,1.375rem)] sm:text-2xl leading-none font-black tracking-tight text-violet-950">Study<span className="text-violet-600">Hub</span></button>
+          <nav aria-label="Desktop" className="site-header-nav ml-2 hidden min-w-0 flex-1 xl:flex items-center gap-0.5 overflow-x-auto no-scrollbar font-bold text-[13px] text-slate-600">
+            {[['home','Home'],['browse','Premium'],['library','Free Library'],['quiz','Daily Quiz'],['doubts','Doubts'],['downloads','My Library'],['account','Profile'],['settings','Settings']].map(([key,label]) => <button key={key} onClick={() => key==='library' ? goLibrary(section) : navigate(key)} className={`flex-none shrink-0 px-2.5 py-2 rounded-full whitespace-nowrap ${['downloads','account','settings'].includes(key) ? 'site-header-nav-secondary' : ''} ${page===key?'bg-violet-100 text-violet-700':'hover:bg-violet-50'}`}>{label}</button>)}
+            {isAdmin && <button onClick={() => navigate('admin')} className="flex-none shrink-0 px-2.5 py-2 rounded-full whitespace-nowrap hover:bg-violet-50">Admin{adminOverview.pending ? ` (${adminOverview.pending})` : ''}</button>}
           </nav>
-          <span title="Students online now" className="ml-auto xl:ml-1 shrink-0 whitespace-nowrap px-2 sm:px-2.5 py-1.5 rounded-full bg-emerald-50 text-emerald-700 text-[11px] sm:text-xs leading-none font-black">🟢 {liveVisitors.toLocaleString('en-IN')} live</span>
+          <span title="Students online now" className="site-header-live ml-auto xl:ml-1 flex-none shrink-0 whitespace-nowrap px-2 sm:px-2.5 py-1.5 rounded-full bg-emerald-50 text-emerald-700 text-[11px] sm:text-xs leading-none font-black">🟢 {liveVisitors.toLocaleString('en-IN')} live</span>
           <InstallAppButton variant="header" />
           <button aria-label="Notifications" onClick={() => { setNotifOpen(v => !v); loadNotifications(); }} className="relative shrink-0 w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-violet-50 text-base sm:text-lg leading-none">🔔{unreadNotifications > 0 && <span className="absolute -top-1 -right-1 min-w-5 h-5 px-1 rounded-full bg-pink-600 text-white text-[11px] font-black flex items-center justify-center">{unreadNotifications > 99 ? '99+' : unreadNotifications}</span>}</button>
           <button onClick={() => navigate('cart')} aria-label={`Cart, ${cart.length} item${cart.length === 1 ? '' : 's'}`} className="relative flex-none shrink-0 w-[42px] h-[42px] aspect-square p-0 rounded-full bg-violet-600 text-white shadow-soft flex items-center justify-center"><span aria-hidden="true" className="text-base sm:text-lg leading-none">🛒</span><span aria-hidden="true" className="absolute -top-1.5 -right-1.5 min-w-5 h-5 px-1 rounded-full bg-pink-600 ring-2 ring-white text-white text-[11px] leading-none font-black flex items-center justify-center">{cart.length > 99 ? '99+' : cart.length}</span></button>
-          <button onClick={() => navigate(user ? 'account' : 'login')} className="hidden 2xl:block shrink-0 whitespace-nowrap border border-violet-200 bg-white px-4 py-2 rounded-full font-extrabold text-violet-800">{user ? '👤 Profile' : 'Login'}</button>
+          <button onClick={() => navigate(user ? 'account' : 'login')} className="site-header-profile hidden shrink-0 whitespace-nowrap border border-violet-200 bg-white px-4 py-2 rounded-full font-extrabold text-violet-800">{user ? '👤 Profile' : 'Login'}</button>
         </div>
       </header>
       {installHelpModal}
