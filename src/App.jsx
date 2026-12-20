@@ -175,7 +175,7 @@ export default function App() {
   const [resYear, setResYear] = useState(urlParams.get('year') || 'All');
   const [resSort, setResSort] = useState('newest');
   const [resTotal, setResTotal] = useState(0);
-  const [resLoading, setResLoading] = useState(false);
+  const [resLoading, setResLoading] = useState(true);
   const [resCounts, setResCounts] = useState(() => Object.fromEntries(resourceSections.map(x => [x.key, null])));
   const [resOptions, setResOptions] = useState({ board: [], sem: [], session: [], year: [] });
   const [board, setBoard] = useState('All');
@@ -300,6 +300,8 @@ export default function App() {
   const [doubtsNeedsMigration, setDoubtsNeedsMigration] = useState(false);
   const pageStackRef = useRef([]);
   const pageRef = useRef(page);
+  const sectionRef = useRef(section);
+  const resourceRequestRef = useRef(0);
   useEffect(() => { pageRef.current = page; }, [page]);
   const PUBLIC_PAGES = ['login', 'signup', 'forgot', 'privacy', 'terms'];
   const navigate = (next) => {
@@ -339,7 +341,17 @@ export default function App() {
   useEffect(() => { localStorage.setItem('sh_notifications', notifications ? '1' : '0'); }, [notifications]);
   useEffect(() => { localStorage.setItem('sh_saved_resources', JSON.stringify(savedResources)); }, [savedResources]);
   const toggleSavedResource = (r) => setSavedResources(prev => prev.some(x => x.id === r.id) ? prev.filter(x => x.id !== r.id) : [r, ...prev]);
-  const goLibrary = (sec) => { setSection(sec); navigate('library'); };
+  const changeSection = (sec) => {
+    if (sec === sectionRef.current) return;
+    sectionRef.current = sec;
+    resourceRequestRef.current += 1; // invalidate any in-flight old-section request
+    setResources([]);
+    setResTotal(0);
+    setResourceDetail(null);
+    setResLoading(true);
+    setSection(sec);
+  };
+  const goLibrary = (sec) => { changeSection(sec); navigate('library'); };
   const displayName = profile?.full_name?.split(' ')[0] || user?.email?.split('@')[0] || 'Student';
   const unreadNotifications = notifItems.filter(n => !notifReadIds.has(n.id)).length;
 
@@ -398,22 +410,22 @@ export default function App() {
     const label = appInstalled ? 'App Installed' : installBusy ? 'Installing...' : 'Install App';
     if (variant === 'header') return (
       <button type="button" onClick={handleInstallApp} disabled={installBusy} aria-label="Install StudyHub app" title="Install StudyHub app"
-        className={`hidden md:inline-flex shrink-0 items-center justify-center px-3 py-2 rounded-full bg-violet-700 text-white text-sm font-extrabold whitespace-nowrap shadow-soft disabled:opacity-50 ${className}`}>
-        <span aria-hidden="true">⬇️</span><span className="hidden sm:inline"> {label}</span>
+        className={`hidden md:inline-flex shrink-0 items-center justify-center gap-2 px-3 py-2 rounded-full bg-violet-700 text-white text-sm font-extrabold whitespace-nowrap shadow-soft disabled:opacity-50 ${className}`}>
+        <span aria-hidden="true" className="flex-none shrink-0 leading-none">⬇️</span><span className="hidden sm:inline min-w-0">{label}</span>
       </button>
     );
     if (variant === 'row') return (
       <button type="button" onClick={handleInstallApp} disabled={appInstalled || installBusy}
         className={`w-full flex items-center gap-4 p-5 text-left min-w-0 disabled:opacity-70 ${className}`}>
-        <span className="text-xl" aria-hidden="true">{appInstalled ? '✅' : '📲'}</span>
+        <span className="text-xl flex-none shrink-0 leading-none" aria-hidden="true">{appInstalled ? '✅' : '📲'}</span>
         <span className="flex-1 min-w-0"><b className="block">{label}</b><span className="text-sm text-slate-500">{appInstalled ? 'StudyHub is on your home screen' : 'Add StudyHub to your home screen for quick access'}</span></span>
-        {!appInstalled && <span className="font-black text-slate-400" aria-hidden="true">›</span>}
+        {!appInstalled && <span className="font-black text-slate-400 flex-none shrink-0" aria-hidden="true">›</span>}
       </button>
     );
     return (
       <button type="button" onClick={handleInstallApp} disabled={appInstalled || installBusy}
-        className={`px-5 py-3 rounded-2xl font-extrabold text-left disabled:opacity-70 ${appInstalled ? 'bg-emerald-100 text-emerald-800' : 'bg-violet-700 text-white shadow-soft'} ${className}`}>
-        {appInstalled ? '✅ App Installed' : installBusy ? 'Installing...' : '📲 Install App'}
+        className={`inline-flex items-center justify-center gap-2 px-5 py-3 rounded-2xl font-extrabold text-left disabled:opacity-70 ${appInstalled ? 'bg-emerald-100 text-emerald-800' : 'bg-violet-700 text-white shadow-soft'} ${className}`}>
+        <span aria-hidden="true" className="flex-none shrink-0 leading-none">{appInstalled ? '✅' : '📲'}</span><span className="min-w-0 whitespace-nowrap">{appInstalled ? 'App Installed' : installBusy ? 'Installing...' : 'Install App'}</span>
       </button>
     );
   };
@@ -422,7 +434,7 @@ export default function App() {
     <div className="fixed inset-0 z-[70] bg-violet-950/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-3" role="dialog" aria-modal="true" aria-labelledby="install-app-title" onClick={() => setInstallHelpOpen(false)}>
       <div className="w-full max-w-md min-w-0 bg-white rounded-[2rem] shadow-2xl p-5 sm:p-6 max-h-[calc(100dvh-1.5rem)] overflow-y-auto" onClick={e => e.stopPropagation()}>
         <div className="flex items-start gap-4">
-          <img src="/icons/icon-192.png" alt="StudyHub" className="w-16 h-16 rounded-3xl shadow-soft" />
+          <img src="/icons/icon-192.png" alt="StudyHub" className="w-16 h-16 rounded-3xl flex-none shrink-0 shadow-soft" />
           <div className="min-w-0 flex-1">
             <h2 id="install-app-title" className="text-2xl font-black text-violet-950">Install StudyHub</h2>
             <p className="text-sm text-slate-500 font-semibold mt-1">Add StudyHub to your home screen for quick, app-like access.</p>
@@ -654,7 +666,10 @@ export default function App() {
   // Server-side search/filter/sort with 50-per-page pagination — students
   // never download every row; Supabase does the filtering.
   async function loadResources(offset = 0) {
-    if (!supabase || !user) { setResources([]); setResTotal(0); return; }
+    const requestId = ++resourceRequestRef.current;
+    const requestedSection = section;
+    const isCurrentRequest = () => requestId === resourceRequestRef.current && requestedSection === sectionRef.current;
+    if (!supabase || !user) { setResources([]); setResTotal(0); setResLoading(false); return; }
     setResLoading(true);
     let q = supabase.from('resources').select('*', { count: 'exact' })
       .eq('section', section).eq('published', true);
@@ -679,6 +694,7 @@ export default function App() {
     else if (resSort === 'sem') q = q.order('semester', { ascending: true, nullsFirst: false }).order('subject').order('title');
     else q = q.order('synced_at', { ascending: false }).order('title');
     const { data, count, error } = await q.range(offset, offset + PAGE_SIZE - 1);
+    if (!isCurrentRequest()) return;
     setResLoading(false);
     if (error) {
       if (isAdmin) setMsg(friendlyError(error, 'Could not load resources.', true));
@@ -1807,7 +1823,7 @@ export default function App() {
                 : <>New to StudyHub? <button onClick={() => navigate('signup')} className="font-black text-violet-700">Sign Up</button></>}
             </p>
             <div className="mt-5 bg-white/80 border border-violet-100 rounded-3xl p-4 grid grid-cols-[3rem_minmax(0,1fr)] items-center gap-x-3 gap-y-3 shadow-sm min-[430px]:flex">
-              <img src="/icons/icon-192.png" alt="" className="w-12 h-12 rounded-2xl shrink-0" />
+              <img src="/icons/icon-192.png" alt="" className="w-12 h-12 rounded-2xl flex-none shrink-0" />
               <div className="min-w-0 flex-1"><b className="block text-violet-950 leading-snug">StudyHub App</b><span className="block text-xs leading-relaxed text-slate-500 font-semibold">Install for quick access from your home screen.</span></div>
               <InstallAppButton className="col-span-2 w-full whitespace-nowrap text-center min-[430px]:col-span-1 min-[430px]:w-auto min-[430px]:shrink-0 !px-4 !py-2.5 text-sm" />
             </div>
@@ -1839,7 +1855,7 @@ export default function App() {
           <span title="Students online now" className="ml-auto xl:ml-1 shrink-0 whitespace-nowrap px-2 sm:px-2.5 py-1.5 rounded-full bg-emerald-50 text-emerald-700 text-[11px] sm:text-xs leading-none font-black">🟢 {liveVisitors.toLocaleString('en-IN')} live</span>
           <InstallAppButton variant="header" />
           <button aria-label="Notifications" onClick={() => { setNotifOpen(v => !v); loadNotifications(); }} className="relative shrink-0 w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-violet-50 text-base sm:text-lg leading-none">🔔{unreadNotifications > 0 && <span className="absolute -top-1 -right-1 min-w-5 h-5 px-1 rounded-full bg-pink-600 text-white text-[11px] font-black flex items-center justify-center">{unreadNotifications > 99 ? '99+' : unreadNotifications}</span>}</button>
-          <button onClick={() => navigate('cart')} aria-label={`Cart, ${cart.length} item${cart.length === 1 ? '' : 's'}`} className="relative shrink-0 w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-violet-600 text-white shadow-soft flex items-center justify-center"><span aria-hidden="true" className="text-base sm:text-lg leading-none">🛒</span><span aria-hidden="true" className="absolute -top-1 -right-1 min-w-5 h-5 px-1 rounded-full bg-pink-600 ring-2 ring-white text-white text-[11px] leading-none font-black flex items-center justify-center">{cart.length > 99 ? '99+' : cart.length}</span></button>
+          <button onClick={() => navigate('cart')} aria-label={`Cart, ${cart.length} item${cart.length === 1 ? '' : 's'}`} className="relative flex-none shrink-0 w-[42px] h-[42px] aspect-square p-0 rounded-full bg-violet-600 text-white shadow-soft flex items-center justify-center"><span aria-hidden="true" className="text-base sm:text-lg leading-none">🛒</span><span aria-hidden="true" className="absolute -top-1.5 -right-1.5 min-w-5 h-5 px-1 rounded-full bg-pink-600 ring-2 ring-white text-white text-[11px] leading-none font-black flex items-center justify-center">{cart.length > 99 ? '99+' : cart.length}</span></button>
           <button onClick={() => navigate(user ? 'account' : 'login')} className="hidden 2xl:block shrink-0 whitespace-nowrap border border-violet-200 bg-white px-4 py-2 rounded-full font-extrabold text-violet-800">{user ? '👤 Profile' : 'Login'}</button>
         </div>
       </header>
@@ -1884,12 +1900,12 @@ export default function App() {
       {msg && <div className="w-full max-w-none lg:max-w-6xl mx-auto px-4 mt-4"><div role="status" aria-live="polite" className="max-w-full min-w-0 break-words [overflow-wrap:anywhere] bg-violet-50 border border-violet-200 rounded-2xl px-4 py-3 font-semibold">{msg}<button type="button" aria-label="Dismiss message" className="float-right" onClick={() => setMsg('')}>✕</button></div></div>}
       {isAdmin && !isConfigured && <div className="w-full max-w-none lg:max-w-6xl mx-auto px-4 mt-3 text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-2xl px-4 py-2">Demo mode — seed catalog shown. Add Supabase keys (see README) for live data, login and payments.</div>}
 
-      <main id="main-content" className="w-full max-w-none lg:max-w-6xl min-w-0 mx-auto px-4 pb-32 md:pb-16 overflow-x-hidden">
+      <main id="main-content" className="w-full max-w-none lg:max-w-6xl min-w-0 mx-auto px-4 pb-[calc(10.75rem+env(safe-area-inset-bottom))] md:pb-24 overflow-x-hidden">
         {page !== 'home' && !['library', 'account', 'downloads', 'settings'].includes(page) && (
-          <div className="flex items-center gap-2 sm:gap-3 pt-4 min-w-0">
+          <div className="flex items-center gap-2 sm:gap-3 pt-3 md:pt-4 min-w-0">
             <button onClick={goBack} aria-label="Back" className="w-10 h-10 shrink-0 rounded-full bg-white shadow-sm font-black text-lg">←</button>
-            <span className="flex-1 min-w-0 font-black text-violet-950 capitalize leading-tight line-clamp-2">{({ browse: 'Premium Paid Notes', library: section === 'pyq' ? 'PYQ Explorer' : section === 'notes' ? 'Notes Library' : 'Micro Projects', cart: 'Your Cart', login: 'Welcome Back', account: 'My Profile', downloads: 'My Downloads', settings: 'Settings & Support', admin: 'Admin Dashboard', quiz: 'Daily Quiz', doubts: 'Student Doubts', privacy: 'Privacy Policy', terms: 'Terms of Service' })[page] || page}</span>
-            <span className="ml-auto shrink-0 whitespace-nowrap px-2.5 py-1.5 rounded-full bg-emerald-50 text-emerald-700 text-xs font-black">🟢 {liveVisitors.toLocaleString('en-IN')} live</span>
+            <span className="hidden md:block flex-1 min-w-0 font-black text-violet-950 capitalize leading-tight line-clamp-2">{({ browse: 'Premium Paid Notes', library: section === 'pyq' ? 'PYQ Explorer' : section === 'notes' ? 'Notes Library' : 'Micro Projects', cart: 'Your Cart', login: 'Welcome Back', account: 'My Profile', downloads: 'My Downloads', settings: 'Settings & Support', admin: 'Admin Dashboard', quiz: 'Daily Quiz', doubts: 'Student Doubts', privacy: 'Privacy Policy', terms: 'Terms of Service' })[page] || page}</span>
+            <span className="hidden md:inline-flex ml-auto shrink-0 whitespace-nowrap px-2.5 py-1.5 rounded-full bg-emerald-50 text-emerald-700 text-xs font-black">🟢 {liveVisitors.toLocaleString('en-IN')} live</span>
           </div>
         )}
         {page === 'home' && (<>
@@ -1903,7 +1919,7 @@ export default function App() {
             </div>
             <div className="relative mt-4"><span aria-hidden="true" className="pointer-events-none absolute left-5 top-1/2 -translate-y-1/2">🔍</span><input aria-label="Search notes, PYQs and projects" value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>{if(e.key==='Enter') goLibrary(section);}} placeholder="Search for notes, PYQs, projects…" className="w-full bg-white border border-violet-100 rounded-full pl-12 pr-5 py-4 shadow-sm outline-none focus:ring-4 focus:ring-violet-100" /></div>
             <div className="w-full mt-4 bg-white rounded-3xl p-4 shadow-sm border border-violet-100 grid grid-cols-[3.5rem_minmax(0,1fr)] items-center gap-x-3 gap-y-3 min-w-0 sm:flex sm:gap-3">
-              <img src="/icons/icon-192.png" alt="" className="w-14 h-14 rounded-3xl shrink-0 shadow-soft" />
+              <img src="/icons/icon-192.png" alt="" className="w-14 h-14 rounded-3xl flex-none shrink-0 shadow-soft" />
               <div className="min-w-0 flex-1">
                 <b className="block text-violet-950 leading-snug [overflow-wrap:normal]">Install StudyHub App</b>
                 <span className="block text-sm leading-relaxed text-slate-500">{appInstalled ? 'StudyHub is already on your home screen.' : 'Open notes, PYQs, quiz and doubts faster from your home screen.'}</span>
@@ -1961,7 +1977,7 @@ export default function App() {
           <h2 className="text-2xl font-extrabold mt-12 mb-4">📖 Free Library</h2>
           <div className="grid md:grid-cols-3 gap-4">
             {resourceSections.map(s => (
-              <button key={s.key} onClick={() => { setSection(s.key); navigate('library'); }} className="min-w-0 h-full text-left bg-white rounded-3xl p-6 shadow-soft">
+              <button key={s.key} onClick={() => goLibrary(s.key)} className="min-w-0 h-full text-left bg-white rounded-3xl p-6 shadow-soft">
                 <div className="text-4xl">{s.emoji}</div>
                 <div className="text-xl font-extrabold mt-2">{s.title}</div>
                 <div className="text-violet-600 font-bold">{resCounts[s.key] == null ? '…' : resCounts[s.key].toLocaleString('en-IN')} free files</div>
@@ -2030,7 +2046,7 @@ export default function App() {
           )}
           <div className="flex gap-2 overflow-x-auto no-scrollbar mt-5 pb-1 w-full max-w-none">
             {resourceSections.map(s => (
-              <button key={s.key} onClick={() => setSection(s.key)} className={`shrink-0 whitespace-nowrap px-4 sm:px-5 py-2.5 rounded-full font-bold ${section === s.key ? 'bg-violet-600 text-white' : 'bg-white border'}`}>{s.emoji} {s.title} ({resCounts[s.key] == null ? '…' : resCounts[s.key].toLocaleString('en-IN')})</button>
+              <button key={s.key} onClick={() => changeSection(s.key)} className={`shrink-0 whitespace-nowrap px-4 sm:px-5 py-2.5 rounded-full font-bold ${section === s.key ? 'bg-violet-600 text-white' : 'bg-white border'}`}>{s.emoji} {s.title} ({resCounts[s.key] == null ? '…' : resCounts[s.key].toLocaleString('en-IN')})</button>
             ))}
           </div>
           {section==='pyq' && <div className="grid grid-cols-3 gap-1 bg-violet-100 p-1 rounded-full mt-4 w-full max-w-none sm:max-w-md">{['DBATU','MSBTE','All'].map(b=><button key={b} onClick={()=>setResBoard(b)} className={`min-w-0 px-1 py-2.5 rounded-full font-extrabold text-sm ${resBoard===b?'bg-violet-700 text-white shadow':'text-violet-800'}`}>{b}</button>)}</div>}
@@ -2061,7 +2077,21 @@ export default function App() {
             {resLoading && !resources.length ? 'Loading free resources…'
               : `Showing ${resources.length.toLocaleString('en-IN')} of ${resTotal.toLocaleString('en-IN')} free files`}
           </p>
-          <div className="mt-3 space-y-2 w-full max-w-none">
+          <div className="mt-3 space-y-2 w-full max-w-none" aria-busy={resLoading && !resources.length}>
+            {resLoading && !resources.length && Array.from({ length: 4 }, (_, i) => (
+              <div key={`resource-skeleton-${i}`} aria-hidden="true" className="bg-white rounded-3xl p-4 shadow-sm border border-violet-50 flex gap-3 w-full max-w-none min-w-0 overflow-hidden animate-pulse">
+                <div className="w-12 h-14 shrink-0 rounded-2xl bg-red-50" />
+                <div className="flex-1 min-w-0">
+                  <div className="h-4 w-3/4 max-w-full rounded-full bg-violet-100" />
+                  <div className="h-3 w-1/2 max-w-full rounded-full bg-slate-100 mt-2" />
+                  <div className="flex gap-2 mt-3">
+                    <div className="h-9 flex-1 sm:flex-none sm:w-28 rounded-full bg-violet-100" />
+                    <div className="h-9 flex-1 sm:flex-none sm:w-32 rounded-full bg-violet-200" />
+                    <div className="hidden min-[430px]:block h-9 w-24 rounded-full bg-slate-100" />
+                  </div>
+                </div>
+              </div>
+            ))}
             {resources.map(r => (
               <div key={r.id} className="bg-white rounded-3xl p-4 shadow-sm border border-violet-50 flex gap-3 w-full max-w-none min-w-0 overflow-hidden">
                 <button onClick={()=>setResourceDetail(r)} className="w-12 h-14 shrink-0 rounded-2xl bg-red-50 text-red-600 font-black text-xs flex items-center justify-center">PDF</button>
@@ -2470,7 +2500,7 @@ export default function App() {
               <div className="mt-3 text-2xl font-black break-words [overflow-wrap:anywhere] line-clamp-2">{profile?.full_name || 'StudyHub Student'}</div>
               <div className="text-slate-600 font-semibold break-words [overflow-wrap:anywhere]">{profile?.course || 'Add your course below'}</div>
               <div className="text-slate-500 break-words [overflow-wrap:anywhere]">{profile?.university || 'Add your university / board below'}</div>
-              <div className="text-sm text-slate-500 break-all mt-1">📧 {user.email} · 📱 {profile?.phone || 'Phone not added'} · 🗓️ Member since {fmtDate(profile?.created_at || user.created_at)}</div>
+              <div className="text-sm text-slate-500 mt-1 flex flex-wrap justify-center gap-x-2 gap-y-1"><span className="min-w-0 break-all">📧 {user.email}</span><span aria-hidden="true">·</span><span className="whitespace-nowrap">📱 {profile?.phone || 'Phone not added'}</span><span aria-hidden="true">·</span><span className="whitespace-nowrap">🗓️ Member since {fmtDate(profile?.created_at || user.created_at)}</span></div>
               <div className="mt-3 flex flex-wrap justify-center gap-2">
                 <span className="px-6 py-2 rounded-full bg-gradient-to-r from-violet-800 to-violet-600 text-white font-extrabold">{(profile?.role || (isAdmin ? 'admin' : 'student')) === 'admin' ? '👑 Admin' : '🎓 Student'}</span>
                 <span className={`px-4 py-2 rounded-full text-sm font-extrabold ${profile?.suspended ? 'bg-pink-100 text-pink-700' : 'bg-emerald-100 text-emerald-700'}`}>{profile?.suspended ? '⛔ Suspended' : '✅ Active'}</span>
@@ -3281,7 +3311,7 @@ export default function App() {
         <div className="text-center text-xs text-slate-400 pb-5">© {new Date().getFullYear()} StudyHub · <button onClick={() => navigate('privacy')} className="hover:text-violet-700">Privacy</button> · <button onClick={() => navigate('terms')} className="hover:text-violet-700">Terms</button> · Refund</div>
       </footer>
 
-      <a href={TELEGRAM} target="_blank" rel="noreferrer" aria-label="Telegram support" className="fixed bottom-28 md:bottom-5 right-4 md:right-5 w-12 h-12 md:w-14 md:h-14 rounded-full bg-sky-500 text-white text-xl md:text-2xl flex items-center justify-center shadow-soft z-40">✈️</a>
+      <a href={TELEGRAM} target="_blank" rel="noreferrer" aria-label="Telegram support" className="fixed bottom-[calc(5.9rem+env(safe-area-inset-bottom))] md:bottom-5 right-4 md:right-5 w-12 h-12 md:w-14 md:h-14 rounded-full bg-sky-500 text-white text-xl md:text-2xl flex items-center justify-center shadow-soft z-40">✈️</a>
       <nav aria-label="Main" className="md:hidden fixed bottom-0 inset-x-0 z-50 bg-white/95 backdrop-blur-xl border-t border-violet-100 px-1.5 pt-2 pb-[calc(.65rem+env(safe-area-inset-bottom))] grid grid-cols-5 gap-1 shadow-[0_-10px_35px_rgba(76,29,149,.12)]">
         {[['home','🏠','Home',()=>navigate('home')],['pyq','📝','PYQs',()=>goLibrary('pyq')],['notes','📚','Notes',()=>goLibrary('notes')],['micro','💻','Projects',()=>goLibrary('micro')],['account','👤','Profile',()=>navigate(user?'account':'login')]].map(([key,icon,label,action])=>{const active=(key==='home'&&page==='home')||(page==='library'&&section===key)||(key==='account'&&(page==='account'||page==='login'||page==='settings'||page==='downloads')); return <button key={key} onClick={action} aria-current={active ? 'page' : undefined} className={`min-w-0 min-h-[58px] px-1 py-1.5 rounded-2xl flex flex-col items-center justify-center gap-0.5 text-[11px] leading-[14px] font-extrabold whitespace-nowrap [overflow-wrap:normal] ${active?'text-violet-700 bg-violet-100':'text-slate-500'}`}><span aria-hidden="true" className="h-6 flex items-center justify-center text-xl leading-6">{icon}</span><span className="block leading-[14px]">{label}</span></button>;})}
       </nav>
