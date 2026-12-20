@@ -360,8 +360,54 @@ export default function App() {
   useEffect(() => { localStorage.setItem('sh_notifications', notifications ? '1' : '0'); }, [notifications]);
   useEffect(() => { localStorage.setItem('sh_saved_resources', JSON.stringify(savedResources)); }, [savedResources]);
   const toggleSavedResource = (r) => setSavedResources(prev => prev.some(x => x.id === r.id) ? prev.filter(x => x.id !== r.id) : [r, ...prev]);
-  const changeSection = (sec) => {
-    if (sec === sectionRef.current) return;
+  // Reset search + every library filter. Returns true when a value that the
+  // resource-loading effect depends on actually changed (so a reload is
+  // guaranteed to follow); notesMode/microBranch are display-only companions
+  // of the query and reset alongside it.
+  const resetResourceFilters = () => {
+    const hadFilters = Boolean(query) || resBoard !== 'All' || resSem !== 'All'
+      || resSession !== 'All' || resYear !== 'All' || resSort !== 'newest';
+    setQuery('');
+    setResBoard('All');
+    setResSem('All');
+    setResSession('All');
+    setResYear('All');
+    setResSort('newest');
+    setNotesMode('subject');
+    setMicroBranch('All');
+    return hadFilters;
+  };
+  const clearResFilters = () => {
+    // Nothing active: keep the already-loaded list instead of clearing it
+    // into a loading state that no effect would ever resolve.
+    if (!resetResourceFilters()) return;
+    resourceRequestRef.current += 1; // invalidate any in-flight filtered request
+    setResources([]);
+    setResTotal(0);
+    setResourceDetail(null);
+    // Loading immediately, in the click handler: the count line shows
+    // "Loading free resources…" with skeletons during the debounce/fetch,
+    // never a stale "Showing 0 of 0".
+    setResLoading(true);
+  };
+  const changeSection = (sec, { clearFilters = false } = {}) => {
+    const sameSection = sec === sectionRef.current;
+    if (sameSection && !clearFilters) return;
+    if (clearFilters) {
+      // Bottom-nav taps start the section fresh: no leftover search query
+      // (q) or board/semester/session/year filters from the last section.
+      const hadFilters = resetResourceFilters();
+      if (sameSection) {
+        if (hadFilters) {
+          resourceRequestRef.current += 1;
+          setResources([]);
+          setResTotal(0);
+          setResourceDetail(null);
+          setResLoading(true);
+        }
+        return;
+      }
+    }
     // Clear synchronously in the click handler, before the section state
     // change/fetch, so the previous tab's rows/count can never flash.
     sectionRef.current = sec;
@@ -373,7 +419,7 @@ export default function App() {
     setResLoading(true);
     setSection(sec);
   };
-  const goLibrary = (sec) => { changeSection(sec); navigate('library'); };
+  const goLibrary = (sec, options) => { changeSection(sec, options); navigate('library'); };
   const visibleResources = resourcesSection === section ? resources : [];
   const visibleResTotal = resourcesSection === section ? resTotal : 0;
   const resourcesPending = resLoading || resourcesSection !== section;
@@ -774,8 +820,6 @@ export default function App() {
       catch { setMsg('Copy this link to share: ' + link); }
     }
   }
-  const clearResFilters = () => { setQuery(''); setResBoard('All'); setResSem('All'); setResSession('All'); setResYear('All'); };
-
   async function loadProfile() {
     if (!supabase || !user) { setProfile(null); return null; }
     const localExtra = (() => { try { return JSON.parse(localStorage.getItem('sh_profile_extra_' + user.id) || '{}'); } catch { return {}; } })();
@@ -2268,11 +2312,17 @@ export default function App() {
         </>)}
 
         {page === 'library' && (<>
-          <div className="flex flex-wrap items-center gap-3 pt-6">
-            <button onClick={()=>navigate('home')} aria-label="Back" className="w-10 h-10 rounded-full bg-white shadow-sm font-black">←</button>
-            <h2 className="flex-1 min-w-0 text-2xl sm:text-3xl font-black leading-tight">{section==='pyq'?'PYQ Explorer':section==='notes'?'Notes Library':'Micro Projects'}</h2>
-            <span className="text-sm font-bold text-emerald-600 bg-emerald-50 px-3 py-1 rounded-full">Free for logged-in students</span>
-            <button onClick={() => shareResources()} className="ml-auto shrink-0 whitespace-nowrap px-5 py-2.5 rounded-full bg-gradient-to-r from-pink-500 to-violet-600 text-white font-extrabold">🔗 Share</button>
+          {/* Mobile: heading gets its own row (never squeezed/wrapped by the
+              pill + Share); pill and Share stack on the row below. */}
+          <div className="flex flex-col gap-3 pt-6 sm:flex-row sm:flex-wrap sm:items-center">
+            <div className="flex items-center gap-3 min-w-0">
+              <button onClick={()=>navigate('home')} aria-label="Back" className="w-10 h-10 shrink-0 rounded-full bg-white shadow-sm font-black">←</button>
+              <h2 className="shrink-0 whitespace-nowrap [overflow-wrap:normal] text-2xl sm:text-3xl font-black leading-tight">{section==='pyq'?'PYQ Explorer':section==='notes'?'Notes Library':'Micro Projects'}</h2>
+            </div>
+            <div className="flex items-center justify-between gap-2 sm:ml-auto sm:justify-end">
+              <span className="shrink-0 whitespace-nowrap text-xs sm:text-sm font-bold text-emerald-600 bg-emerald-50 px-3 py-1.5 rounded-full">Free for logged-in students</span>
+              <button onClick={() => shareResources()} className="shrink-0 whitespace-nowrap px-5 py-2.5 rounded-full bg-gradient-to-r from-pink-500 to-violet-600 text-white font-extrabold">🔗 Share</button>
+            </div>
           </div>
           <p className="text-slate-600 mt-2">Preview or download PYQ papers, notes and micro projects — free for every logged-in student.</p>
           {section === 'notes' && (
@@ -3817,7 +3867,7 @@ export default function App() {
 
       <a href={TELEGRAM} target="_blank" rel="noreferrer" aria-label="Telegram support" className="telegram-float fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom))] md:bottom-5 right-3 md:right-5 w-11 h-11 md:w-12 md:h-12 rounded-full bg-sky-500/95 text-white text-lg md:text-xl flex items-center justify-center shadow-soft z-40">✈️</a>
       <nav aria-label="Main" className="bottom-nav md:hidden fixed bottom-0 inset-x-0 z-50 bg-white/95 backdrop-blur-xl border-t border-violet-100 px-1.5 pt-2 pb-[calc(.65rem+env(safe-area-inset-bottom))] grid grid-cols-5 gap-1 shadow-[0_-10px_35px_rgba(76,29,149,.12)]">
-        {[['home','🏠','Home',()=>navigate('home')],['pyq','📝','PYQs',()=>goLibrary('pyq')],['notes','📚','Notes',()=>goLibrary('notes')],['micro','💻','Projects',()=>goLibrary('micro')],['account','👤','Profile',()=>navigate(user?'account':'login')]].map(([key,icon,label,action])=>{const active=(key==='home'&&page==='home')||(page==='library'&&section===key)||(key==='account'&&(page==='account'||page==='login'||page==='settings'||page==='downloads')); return <button type="button" key={key} onClick={action} aria-current={active ? 'page' : undefined} className={`single-tap min-w-0 min-h-[58px] px-1 py-1.5 rounded-2xl flex flex-col items-center justify-center gap-0.5 text-[11px] leading-[14px] font-extrabold whitespace-nowrap [overflow-wrap:normal] ${active?'text-violet-700 bg-violet-100':'text-slate-500'}`}><span aria-hidden="true" className="pointer-events-none h-6 flex items-center justify-center text-xl leading-6">{icon}</span><span className="pointer-events-none block leading-[14px]">{label}</span></button>;})}
+        {[['home','🏠','Home',()=>navigate('home')],['pyq','📝','PYQs',()=>goLibrary('pyq',{clearFilters:true})],['notes','📚','Notes',()=>goLibrary('notes',{clearFilters:true})],['micro','💻','Projects',()=>goLibrary('micro',{clearFilters:true})],['account','👤','Profile',()=>navigate(user?'account':'login')]].map(([key,icon,label,action])=>{const active=(key==='home'&&page==='home')||(page==='library'&&section===key)||(key==='account'&&(page==='account'||page==='login'||page==='settings'||page==='downloads')); return <button type="button" key={key} onClick={action} aria-current={active ? 'page' : undefined} className={`single-tap min-w-0 min-h-[58px] px-1 py-1.5 rounded-2xl flex flex-col items-center justify-center gap-0.5 text-[11px] leading-[14px] font-extrabold whitespace-nowrap [overflow-wrap:normal] ${active?'text-violet-700 bg-violet-100':'text-slate-500'}`}><span aria-hidden="true" className="pointer-events-none h-6 flex items-center justify-center text-xl leading-6">{icon}</span><span className="pointer-events-none block leading-[14px]">{label}</span></button>;})}
       </nav>
       {resourceDetail && (
         <div className="overlay-enter fixed inset-0 z-[60] bg-violet-950/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={()=>setResourceDetail(null)}>
