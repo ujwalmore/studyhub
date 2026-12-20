@@ -305,3 +305,5 @@ you can preview the design before connecting accounts.
   trigger, RLS policies, and the Drive-sync function.
 - Paid files: private bucket, 60-second signed URLs after a purchase check,
   buyer-email watermark, save/print blocking. See `docs/VIEWER.md`.
+
+Deploy trigger: login quiz doubts install app.
