@@ -235,3 +235,148 @@ html[data-theme="dark"] .empty-state { background:rgba(38,24,74,.82); }
 }
 
 @media (min-width:768px) { .app-shell > main { padding-bottom:6.5rem; } .app-shell > footer > div { padding-right:5rem; } }
+
+/* ---------- Premium animation & smoothness layer ----------
+   Transform/opacity only (compositor-friendly, no layout thrash),
+   short ease-out curves, hover effects gated to fine pointers. */
+:root {
+  --sh-ease:cubic-bezier(.22,1,.36,1);
+  --sh-ease-soft:cubic-bezier(.25,.8,.35,1);
+}
+html { scroll-padding-top:5.5rem; }
+
+/* Page transitions: fade + gentle rise on every route/section change. */
+@keyframes sh-page-enter {
+  from { opacity:0; transform:translateY(12px); }
+  to { opacity:1; transform:translateY(0); }
+}
+.page-enter { animation:sh-page-enter .38s var(--sh-ease) both; }
+
+/* Staggered lists: first 12 items cascade in; the rest render instantly
+   so long resource lists never pay an animation cost below the fold. */
+@keyframes sh-rise {
+  from { opacity:0; transform:translateY(14px) scale(.99); }
+  to { opacity:1; transform:translateY(0) scale(1); }
+}
+.stagger > :nth-child(-n+12) {
+  animation:sh-rise .45s var(--sh-ease) both;
+  animation-delay:calc(var(--sh-i,0) * 45ms);
+}
+.stagger > :nth-child(1){--sh-i:0}.stagger > :nth-child(2){--sh-i:1}
+.stagger > :nth-child(3){--sh-i:2}.stagger > :nth-child(4){--sh-i:3}
+.stagger > :nth-child(5){--sh-i:4}.stagger > :nth-child(6){--sh-i:5}
+.stagger > :nth-child(7){--sh-i:6}.stagger > :nth-child(8){--sh-i:7}
+.stagger > :nth-child(9){--sh-i:8}.stagger > :nth-child(10){--sh-i:9}
+.stagger > :nth-child(11){--sh-i:10}.stagger > :nth-child(12){--sh-i:11}
+
+/* Cards: smooth lift on hover (mouse/trackpad only), soft press. */
+.app-shell :where(div,article,button,a).bg-white.rounded-3xl,
+.app-shell :where(div,article,button,a).bg-white\/90.rounded-3xl,
+.app-shell :where(div,article,button,a).bg-white\/95.rounded-3xl {
+  transition:transform .25s var(--sh-ease-soft),box-shadow .25s var(--sh-ease-soft),border-color .25s ease;
+}
+@media (hover:hover) and (pointer:fine) {
+  .app-shell :where(div,article,button,a).bg-white.rounded-3xl:hover,
+  .app-shell :where(div,article,button,a).bg-white\/90.rounded-3xl:hover,
+  .app-shell :where(div,article,button,a).bg-white\/95.rounded-3xl:hover {
+    transform:translateY(-3px);
+    box-shadow:0 18px 42px rgba(76,29,149,.14),0 4px 14px rgba(76,29,149,.07);
+  }
+  button:not(:disabled):hover { transform:translateY(-1px); }
+  .telegram-float:hover { transform:translateY(-3px) scale(1.05); }
+}
+button:not(:disabled):active { transform:scale(.97); transition-duration:.08s; }
+.telegram-float { transition:transform .25s var(--sh-ease),box-shadow .25s ease; }
+.telegram-float:active { transform:scale(.92); }
+
+/* Primary gradient buttons: expanding ripple wash while pressed. */
+button[class*="bg-gradient"] { position:relative; isolation:isolate; overflow:hidden; }
+button[class*="bg-gradient"]::after {
+  content:""; position:absolute; inset:0; z-index:-1; border-radius:inherit;
+  background:radial-gradient(circle at 50% 50%,rgba(255,255,255,.45),rgba(255,255,255,0) 65%);
+  opacity:0; transform:scale(.4);
+  transition:opacity .35s ease,transform .45s var(--sh-ease);
+  pointer-events:none;
+}
+button[class*="bg-gradient"]:active::after { opacity:1; transform:scale(1.6); transition-duration:.12s; }
+
+/* Animated hero/premium gradient + floating accents. */
+@keyframes sh-hero-pan { from { background-position:0% 50%; } to { background-position:100% 50%; } }
+.hero-gradient {
+  background-size:220% 220%;
+  animation:sh-hero-pan 7s ease-in-out infinite alternate;
+}
+@keyframes sh-float { from { transform:translateY(0); } to { transform:translateY(-7px); } }
+.float-soft { animation:sh-float 2.6s ease-in-out infinite alternate; }
+.hero-gradient > span:first-child { display:inline-block; animation:sh-float 2.8s ease-in-out infinite alternate; }
+@keyframes sh-blob {
+  from { transform:translate3d(0,0,0) scale(1); opacity:.85; }
+  to { transform:translate3d(-24px,28px,0) scale(1.12); opacity:1; }
+}
+.auth-blob { animation:sh-blob 9s ease-in-out infinite alternate; }
+.auth-blob-delay { animation-delay:-4.5s; animation-duration:11s; }
+
+/* Overlays, drawer, sheets and popovers. */
+@keyframes sh-fade { from { opacity:0; } to { opacity:1; } }
+.overlay-enter { animation:sh-fade .22s ease both; }
+@keyframes sh-drawer { from { transform:translateX(-102%); } to { transform:translateX(0); } }
+.drawer-enter { animation:sh-drawer .34s var(--sh-ease) both; will-change:transform; }
+@keyframes sh-sheet {
+  from { opacity:0; transform:translateY(34px) scale(.985); }
+  to { opacity:1; transform:translateY(0) scale(1); }
+}
+.sheet-enter { animation:sh-sheet .36s var(--sh-ease) both; will-change:transform,opacity; }
+@keyframes sh-pop {
+  from { opacity:0; transform:translateY(10px) scale(.965); }
+  to { opacity:1; transform:translateY(0) scale(1); }
+}
+.pop-enter { animation:sh-pop .3s var(--sh-ease) both; will-change:transform,opacity; }
+.app-shell [role="status"] { animation:sh-pop .3s var(--sh-ease) both; }
+
+/* Skeleton shimmer sweep (replaces pulse). */
+.skeleton-card { position:relative; }
+.skeleton-card::after {
+  content:""; position:absolute; inset:0; pointer-events:none;
+  background:linear-gradient(100deg,transparent 25%,rgba(167,139,250,.16) 50%,transparent 75%);
+  transform:translateX(-100%);
+  animation:sh-shimmer 1.4s ease-in-out infinite;
+}
+@keyframes sh-shimmer { to { transform:translateX(100%); } }
+html[data-theme="dark"] .skeleton-card::after {
+  background:linear-gradient(100deg,transparent 25%,rgba(196,181,253,.14) 50%,transparent 75%);
+}
+
+/* Bottom navigation: animated active indicator pill + icon pop. */
+.bottom-nav > button { position:relative; transition:color .2s ease,background-color .25s ease,transform .15s ease; }
+.bottom-nav > button::before {
+  content:""; position:absolute; top:3px; left:50%; width:26px; height:3px;
+  border-radius:999px; background:linear-gradient(90deg,#7c3aed,#d946ef);
+  transform:translateX(-50%) scaleX(0); opacity:0;
+  transition:transform .3s var(--sh-ease),opacity .2s ease;
+}
+.bottom-nav > button[aria-current="page"]::before { transform:translateX(-50%) scaleX(1); opacity:1; }
+.bottom-nav > button > span:first-child { transition:transform .3s var(--sh-ease); }
+.bottom-nav > button[aria-current="page"] > span:first-child { transform:translateY(-1px) scale(1.14); }
+.bottom-nav > button:active { transform:scale(.94); }
+
+/* Header + desktop nav micro-interactions. */
+.app-shell > header { transition:box-shadow .3s ease,background-color .3s ease; }
+.site-header-nav > button { transition:background-color .2s ease,color .2s ease,transform .15s ease; }
+.site-header-logo { transition:transform .2s var(--sh-ease); }
+.site-header-logo:active { transform:scale(.96); }
+
+/* Respect reduced motion: no ambient loops, no travel, instant states. */
+@media (prefers-reduced-motion:reduce) {
+  .page-enter,.stagger > :nth-child(-n+12),.overlay-enter,.drawer-enter,
+  .sheet-enter,.pop-enter,.app-shell [role="status"],
+  .hero-gradient,.float-soft,.hero-gradient > span:first-child,
+  .auth-blob,.skeleton-card::after,.loading-state::before {
+    animation:none !important;
+  }
+  .bottom-nav > button::before,.bottom-nav > button > span:first-child,
+  button[class*="bg-gradient"]::after { transition:none !important; }
+  .app-shell :where(div,article,button,a).bg-white.rounded-3xl:hover,
+  button:not(:disabled):hover,button:not(:disabled):active,
+  .telegram-float:hover,.telegram-float:active,
+  .bottom-nav > button:active,.site-header-logo:active { transform:none !important; }
+}

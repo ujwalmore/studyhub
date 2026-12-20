@@ -438,8 +438,8 @@ export default function App() {
   };
 
   const installHelpModal = installHelpOpen && (
-    <div className="fixed inset-0 z-[70] bg-violet-950/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-3" role="dialog" aria-modal="true" aria-labelledby="install-app-title" onClick={() => setInstallHelpOpen(false)}>
-      <div className="w-full max-w-md min-w-0 bg-white rounded-[2rem] shadow-2xl p-5 sm:p-6 max-h-[calc(100dvh-1.5rem)] overflow-y-auto" onClick={e => e.stopPropagation()}>
+    <div className="overlay-enter fixed inset-0 z-[70] bg-violet-950/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-3" role="dialog" aria-modal="true" aria-labelledby="install-app-title" onClick={() => setInstallHelpOpen(false)}>
+      <div className="sheet-enter w-full max-w-md min-w-0 bg-white rounded-[2rem] shadow-2xl p-5 sm:p-6 max-h-[calc(100dvh-1.5rem)] overflow-y-auto" onClick={e => e.stopPropagation()}>
         <div className="flex items-start gap-4">
           <img src="/icons/icon-192.png" alt="StudyHub" className="w-16 h-16 rounded-3xl flex-none shrink-0 shadow-soft" />
           <div className="min-w-0 flex-1">
@@ -1733,7 +1733,7 @@ export default function App() {
   if (!authReady) {
     return (
       <div className="min-h-screen w-full flex flex-col items-center justify-center bg-[linear-gradient(160deg,#f5f3ff,#ede9fe_55%,#ddd6fe)] px-4">
-        <div className="text-7xl">🎓</div>
+        <div className="float-soft text-7xl">🎓</div>
         <div className="text-4xl font-black text-violet-950 mt-3">Study<span className="text-violet-600">Hub</span></div>
         <p role="status" aria-live="polite" className="text-slate-500 font-semibold mt-2">Loading your learning space…</p>
       </div>
@@ -1744,9 +1744,9 @@ export default function App() {
     const inputCls = "w-full border border-violet-100 rounded-2xl pl-12 pr-12 py-4 bg-white/80 outline-none focus:ring-4 focus:ring-violet-200 font-semibold";
     return (
       <div className="min-h-screen w-full overflow-x-hidden bg-[linear-gradient(165deg,#ffffff_0%,#f5f3ff_45%,#e9e4ff_100%)] relative">
-        <div aria-hidden="true" className="absolute -top-24 -right-24 w-72 h-72 rounded-full bg-gradient-to-br from-violet-300/70 to-fuchsia-300/50 blur-2xl" />
-        <div aria-hidden="true" className="absolute -bottom-32 -left-24 w-80 h-80 rounded-full bg-gradient-to-tr from-indigo-200/70 to-violet-300/40 blur-2xl" />
-        <main id="main-content" className="relative w-full max-w-md min-w-0 mx-auto px-4 sm:px-5 pt-6 pb-[calc(2.5rem+env(safe-area-inset-bottom))] min-h-[100dvh] flex flex-col">
+        <div aria-hidden="true" className="auth-blob absolute -top-24 -right-24 w-72 h-72 rounded-full bg-gradient-to-br from-violet-300/70 to-fuchsia-300/50 blur-2xl" />
+        <div aria-hidden="true" className="auth-blob auth-blob-delay absolute -bottom-32 -left-24 w-80 h-80 rounded-full bg-gradient-to-tr from-indigo-200/70 to-violet-300/40 blur-2xl" />
+        <main key={authPage} id="main-content" className="page-enter relative w-full max-w-md min-w-0 mx-auto px-4 sm:px-5 pt-6 pb-[calc(2.5rem+env(safe-area-inset-bottom))] min-h-[100dvh] flex flex-col">
           <button aria-label="Back" onClick={() => authPage === 'login' ? setMsg('Please log in or create an account to access StudyHub material.') : navigate('login')}
             className="w-11 h-11 rounded-full bg-white shadow-sm font-black text-xl self-start">←</button>
 
@@ -1768,7 +1768,7 @@ export default function App() {
             </section>
           ) : (<>
             <div className="text-center mt-4">
-              <div className="text-[clamp(3.25rem,16vw,4rem)] leading-none">🎓</div>
+              <div className="float-soft text-[clamp(3.25rem,16vw,4rem)] leading-none">🎓</div>
               <h1 className="text-[clamp(2.35rem,11vw,2.625rem)] leading-tight font-black tracking-tight text-violet-950 whitespace-nowrap">Study<span className="text-violet-600">Hub</span></h1>
               <h2 className="text-[clamp(1.45rem,7vw,1.625rem)] leading-tight font-black text-violet-950 mt-3">
                 {authPage === 'signup' ? 'Create Account ✨' : authPage === 'forgot' ? 'Forgot Password? 🔐' : 'Welcome Back 👋'}
@@ -1870,8 +1870,8 @@ export default function App() {
       {installHelpModal}
 
       {menuOpen && (
-        <div className="fixed inset-0 z-[60] bg-violet-950/50" onClick={() => setMenuOpen(false)}>
-          <aside className="h-full w-[min(82vw,20rem)] bg-white p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] shadow-2xl overflow-y-auto" onClick={e => e.stopPropagation()}>
+        <div className="overlay-enter fixed inset-0 z-[60] bg-violet-950/50" onClick={() => setMenuOpen(false)}>
+          <aside className="drawer-enter h-full w-[min(82vw,20rem)] bg-white p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] shadow-2xl overflow-y-auto" onClick={e => e.stopPropagation()}>
             <div className="flex items-center gap-3 min-w-0"><img src="/icon.svg" alt="" className="w-11 h-11 shrink-0 rounded-2xl" /><div className="min-w-0"><b className="block text-xl leading-tight whitespace-nowrap">StudyHub</b><div className="text-xs font-bold text-emerald-600">🟢 {liveVisitors.toLocaleString('en-IN')} live visitors</div></div><button aria-label="Close menu" onClick={() => setMenuOpen(false)} className="ml-auto w-9 h-9 rounded-full bg-violet-50 font-black">✕</button></div>
             <nav className="mt-6 space-y-1 font-extrabold">
               {[['🏠 Home', () => navigate('home')], ['📝 PYQs', () => goLibrary('pyq')], ['📚 Notes', () => goLibrary('notes')], ['💻 Micro Projects', () => goLibrary('micro')], ['👑 Premium Paid Notes', () => navigate('browse')], ['🎯 Daily Quiz / MCQ', () => navigate('quiz')], ['🙋 Student Doubts', () => navigate('doubts')], ['🔖 My Library', () => navigate(user ? 'downloads' : 'login')], ['🛒 Cart', () => navigate('cart')], ['👤 Profile', () => navigate(user ? 'account' : 'login')], ['⚙️ Settings & Support', () => navigate('settings')], ...(isAdmin ? [['👑 Admin Dashboard', () => navigate('admin')]] : [])].map(([label, action]) => (
@@ -1883,8 +1883,8 @@ export default function App() {
         </div>
       )}
       {notifOpen && (
-        <div className="fixed inset-0 z-[60] bg-violet-950/40" onClick={() => setNotifOpen(false)}>
-          <section className="absolute right-3 left-3 sm:left-auto top-[4.25rem] sm:w-[min(28rem,calc(100vw-1.5rem))] max-h-[calc(100dvh-5.5rem)] overflow-y-auto bg-white rounded-3xl shadow-2xl p-4" onClick={e => e.stopPropagation()}>
+        <div className="overlay-enter fixed inset-0 z-[60] bg-violet-950/40" onClick={() => setNotifOpen(false)}>
+          <section className="pop-enter absolute right-3 left-3 sm:left-auto top-[4.25rem] sm:w-[min(28rem,calc(100vw-1.5rem))] max-h-[calc(100dvh-5.5rem)] overflow-y-auto bg-white rounded-3xl shadow-2xl p-4" onClick={e => e.stopPropagation()}>
             <div className="flex items-center gap-2"><h2 className="text-xl font-black">🔔 Notifications</h2>{unreadNotifications > 0 && <span className="px-2 py-0.5 rounded-full bg-pink-100 text-pink-700 text-xs font-black">{unreadNotifications} new</span>}<button aria-label="Close notifications" onClick={() => setNotifOpen(false)} className="ml-auto w-9 h-9 rounded-full bg-violet-50 font-black">✕</button></div>
             {!notifications && <p className="text-sm text-slate-500 mt-2">Notifications are off in Settings, but admin announcements still appear here.</p>}
             {notifItems.length > 0 && unreadNotifications > 0 && <button onClick={() => markNotificationsRead(notifItems.map(n => n.id))} className="mt-3 text-sm font-extrabold text-violet-700">Mark all read</button>}
@@ -1908,7 +1908,7 @@ export default function App() {
       {msg && <div className="w-full max-w-none lg:max-w-6xl mx-auto px-4 mt-4"><div role="status" aria-live="polite" className="max-w-full min-w-0 break-words [overflow-wrap:anywhere] bg-violet-50 border border-violet-200 rounded-2xl px-4 py-3 font-semibold">{msg}<button type="button" aria-label="Dismiss message" className="float-right" onClick={() => setMsg('')}>✕</button></div></div>}
       {isAdmin && !isConfigured && <div className="w-full max-w-none lg:max-w-6xl mx-auto px-4 mt-3 text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-2xl px-4 py-2">Demo mode — seed catalog shown. Add Supabase keys (see README) for live data, login and payments.</div>}
 
-      <main id="main-content" className="w-full max-w-none lg:max-w-6xl min-w-0 mx-auto px-4 pb-[calc(10.75rem+env(safe-area-inset-bottom))] md:pb-24 overflow-x-hidden">
+      <main key={`${page}-${page === 'library' ? section : ''}`} id="main-content" className="page-enter w-full max-w-none lg:max-w-6xl min-w-0 mx-auto px-4 pb-[calc(10.75rem+env(safe-area-inset-bottom))] md:pb-24 overflow-x-hidden">
         {page !== 'home' && !['library', 'account', 'downloads', 'settings'].includes(page) && (
           <div className="flex items-center gap-2 sm:gap-3 pt-3 md:pt-4 min-w-0">
             <button onClick={goBack} aria-label="Back" className="w-10 h-10 shrink-0 rounded-full bg-white shadow-sm font-black text-lg">←</button>
@@ -1934,16 +1934,16 @@ export default function App() {
               </div>
               <InstallAppButton className="col-span-2 w-full whitespace-nowrap text-center sm:col-span-1 sm:w-auto sm:shrink-0" />
             </div>
-            <button onClick={() => navigate('browse')} className="w-full mt-4 text-left rounded-3xl p-5 text-white bg-gradient-to-r from-violet-800 via-violet-600 to-fuchsia-600 shadow-soft flex items-center gap-4">
+            <button onClick={() => navigate('browse')} className="hero-gradient w-full mt-4 text-left rounded-3xl p-5 text-white bg-gradient-to-r from-violet-800 via-violet-600 to-fuchsia-600 shadow-soft flex items-center gap-4">
               <span className="text-3xl shrink-0">👑</span><span className="flex-1 min-w-0"><b className="text-lg block leading-snug">StudyHub Premium</b><span className="block text-sm leading-relaxed text-violet-100">Ad-free · Early Access · More Resources</span></span><span className="text-2xl shrink-0">›</span>
             </button>
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mt-4">
+            <div className="stagger grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mt-4">
               {[['📝','PYQs','Previous Year Question Papers',()=>goLibrary('pyq')],['📚','Notes','Subject-wise Study Notes',()=>goLibrary('notes')],['💻','Micro Projects','Mini & Academic Project Ideas',()=>goLibrary('micro')],['🔖','My Library','Saved & Downloaded Resources',()=>navigate('downloads')],['🎯','Daily Quiz','MCQ Practice · Streak & Leaderboard',()=>navigate('quiz')],['🙋','Student Doubts','Ask & Answer Doubts',()=>navigate('doubts')]].map(([icon,title,desc,action])=>(
                 <button key={title} onClick={action} className="min-w-0 h-full text-left bg-white rounded-3xl p-4 sm:p-5 shadow-sm border border-violet-50 hover:-translate-y-0.5 transition"><span className="w-11 h-11 rounded-2xl bg-violet-100 flex items-center justify-center text-2xl">{icon}</span><b className="block mt-3">{title}</b><span className="text-xs sm:text-sm text-slate-500">{desc}</span></button>
               ))}
             </div>
             <div className="flex items-center mt-7 mb-3"><h2 className="min-w-0 text-xl font-black">Recent Uploads</h2><button onClick={()=>goLibrary(section)} className="ml-auto shrink-0 whitespace-nowrap text-violet-700 font-extrabold text-sm">View All →</button></div>
-            <div className="space-y-2">
+            <div className="stagger space-y-2">
               {(resources.length ? resources.slice(0,3) : products.slice(0,3).map(p=>({id:p.id,title:p.title,subject:p.type,board:p.board,semester:p.semester,product:p}))).map(r=>(
                 <div key={r.id} className="bg-white rounded-3xl p-4 shadow-sm flex items-center gap-3 max-w-full min-w-0 overflow-hidden"><span className="w-11 h-11 shrink-0 rounded-2xl bg-red-50 flex items-center justify-center font-black text-red-600 text-xs">PDF</span><div className="flex-1 min-w-0 max-w-full"><b className="block max-w-full break-words [overflow-wrap:anywhere] line-clamp-2">{cleanDisplayTitle(r.title)}</b><span className="block max-w-full break-words [overflow-wrap:anywhere] line-clamp-2 text-xs text-slate-500">{[cleanDisplaySubject(r.subject,r.title),r.board,r.semester?`Sem ${r.semester}`:''].filter(Boolean).join(' · ')}</span></div>{r.drive_file_id ? <a aria-label="Download" className="w-10 h-10 rounded-full bg-violet-100 flex items-center justify-center font-black text-violet-700" href={`https://drive.google.com/uc?export=download&id=${r.drive_file_id}`}>↓</a> : <button aria-label="View" onClick={()=>openViewer(r.product)} className="w-10 h-10 rounded-full bg-violet-100 font-black text-violet-700">›</button>}</div>
               ))}
@@ -1952,11 +1952,11 @@ export default function App() {
 
           <div className="flex items-center mt-9 mb-3"><h2 className="min-w-0 text-xl sm:text-2xl font-black">👑 Premium Paid Notes</h2><button onClick={() => navigate('browse')} className="ml-auto shrink-0 whitespace-nowrap text-violet-700 font-extrabold text-sm">View All →</button></div>
           <p className="text-sm text-slate-500 -mt-1 mb-3">Paid notes, IMP questions and projects — pay by UPI, admin approves, files open view-only inside StudyHub.</p>
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+          <div className="stagger grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
             {paidProducts.map(p => <ProductCard key={p.id} p={p} onAdd={addToCart} onView={openViewer} />)}
           </div>
           {!paidProducts.length && <p className="empty-state">Premium paid notes are being added. Please check back shortly.</p>}
-          <div className="grid md:grid-cols-3 gap-4 mt-4">
+          <div className="stagger grid md:grid-cols-3 gap-4 mt-4">
             {paidBundles.map(b => (
               <div key={b.id} className="bg-white rounded-3xl p-4 shadow-soft min-w-0 overflow-hidden">
                 <Cover item={b} />
@@ -1967,7 +1967,7 @@ export default function App() {
           </div>
 
           <h2 className="text-2xl font-extrabold mt-12 mb-4">🔥 Trending Right Now</h2>
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+          <div className="stagger grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
             {[...products].sort((a, b) => (b.sales || 0) - (a.sales || 0)).slice(0, 4).map(p => <ProductCard key={p.id} p={p} onAdd={addToCart} onView={openViewer} />)}
           </div>
 
@@ -2012,7 +2012,7 @@ export default function App() {
             ))}
             <button onClick={() => { setQuery(''); setBoard('All'); setType('All'); setSem('All'); }} className="col-span-2 sm:col-span-1 px-4 py-2 rounded-full bg-pink-100 font-bold">Clear All</button>
           </div>
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mt-6">
+          <div className="stagger grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mt-6">
             {filtered.map(p => <ProductCard key={p.id} p={p} onAdd={addToCart} onView={openViewer} />)}
           </div>
           {!filtered.length && <p className="py-10 text-center text-slate-500">No paid notes match — try Clear All.</p>}
@@ -2085,9 +2085,9 @@ export default function App() {
             {resourcesPending && !visibleResources.length ? 'Loading free resources…'
               : `Showing ${visibleResources.length.toLocaleString('en-IN')} of ${visibleResTotal.toLocaleString('en-IN')} free files`}
           </p>
-          <div key={section} className="mt-3 space-y-2 w-full max-w-none" aria-busy={resourcesPending && !visibleResources.length}>
+          <div key={section} className="stagger mt-3 space-y-2 w-full max-w-none" aria-busy={resourcesPending && !visibleResources.length}>
             {resourcesPending && !visibleResources.length && Array.from({ length: 4 }, (_, i) => (
-              <div key={`resource-skeleton-${i}`} aria-hidden="true" className="bg-white rounded-3xl p-4 shadow-sm border border-violet-50 flex gap-3 w-full max-w-none min-w-0 overflow-hidden animate-pulse">
+              <div key={`resource-skeleton-${i}`} aria-hidden="true" className="bg-white rounded-3xl p-4 shadow-sm border border-violet-50 flex gap-3 w-full max-w-none min-w-0 overflow-hidden skeleton-card">
                 <div className="w-12 h-14 shrink-0 rounded-2xl bg-red-50" />
                 <div className="flex-1 min-w-0">
                   <div className="h-4 w-3/4 max-w-full rounded-full bg-violet-100" />
@@ -2244,7 +2244,7 @@ export default function App() {
                     className={`mt-3 w-full min-w-0 px-4 py-3 rounded-3xl border-2 font-black text-left break-words ${quizDepartment === 'All' ? 'border-violet-700 bg-violet-50 text-violet-800' : 'border-violet-100 bg-white text-violet-950'}`}>
                     🎓 All Departments
                   </button>
-                  <div className="quiz-department-grid grid grid-cols-2 gap-2.5 mt-2.5 w-full min-w-0">
+                  <div className="stagger quiz-department-grid grid grid-cols-2 gap-2.5 mt-2.5 w-full min-w-0">
                     {QUIZ_DEPARTMENTS.map(d => (
                       <button key={d} onClick={() => changeQuizFilter({ department: d })} aria-pressed={quizDepartment === d}
                         className={`w-full min-w-0 max-w-full flex items-center gap-2.5 p-3 rounded-3xl border-2 text-left overflow-hidden ${quizDepartment === d ? 'border-violet-700 bg-violet-50 text-violet-900' : 'border-violet-100 bg-white text-violet-950'}`}>
@@ -2265,7 +2265,7 @@ export default function App() {
                     className={`mt-3 w-full min-w-0 px-4 py-3 rounded-3xl border-2 font-black text-left ${quizSemester === 'All' ? 'border-violet-700 bg-violet-50 text-violet-800' : 'border-violet-100 bg-white text-violet-950'}`}>
                     All Semesters (1–8)
                   </button>
-                  <div className="quiz-semester-grid grid grid-cols-4 gap-2 mt-2.5 w-full min-w-0">
+                  <div className="stagger quiz-semester-grid grid grid-cols-4 gap-2 mt-2.5 w-full min-w-0">
                     {[1,2,3,4,5,6,7,8].map(x => (
                       <button key={x} onClick={() => changeQuizFilter({ semester: String(x) })} aria-pressed={String(quizSemester) === String(x)}
                         className={`w-full min-w-0 px-1 py-3 rounded-3xl border-2 font-black text-sm sm:text-base ${String(quizSemester) === String(x) ? 'border-violet-700 bg-gradient-to-r from-violet-800 to-fuchsia-600 text-white' : 'border-violet-100 bg-white text-violet-950'}`}>
@@ -3320,12 +3320,12 @@ export default function App() {
       </footer>
 
       <a href={TELEGRAM} target="_blank" rel="noreferrer" aria-label="Telegram support" className="telegram-float fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom))] md:bottom-5 right-3 md:right-5 w-11 h-11 md:w-12 md:h-12 rounded-full bg-sky-500/95 text-white text-lg md:text-xl flex items-center justify-center shadow-soft z-40">✈️</a>
-      <nav aria-label="Main" className="md:hidden fixed bottom-0 inset-x-0 z-50 bg-white/95 backdrop-blur-xl border-t border-violet-100 px-1.5 pt-2 pb-[calc(.65rem+env(safe-area-inset-bottom))] grid grid-cols-5 gap-1 shadow-[0_-10px_35px_rgba(76,29,149,.12)]">
+      <nav aria-label="Main" className="bottom-nav md:hidden fixed bottom-0 inset-x-0 z-50 bg-white/95 backdrop-blur-xl border-t border-violet-100 px-1.5 pt-2 pb-[calc(.65rem+env(safe-area-inset-bottom))] grid grid-cols-5 gap-1 shadow-[0_-10px_35px_rgba(76,29,149,.12)]">
         {[['home','🏠','Home',()=>navigate('home')],['pyq','📝','PYQs',()=>goLibrary('pyq')],['notes','📚','Notes',()=>goLibrary('notes')],['micro','💻','Projects',()=>goLibrary('micro')],['account','👤','Profile',()=>navigate(user?'account':'login')]].map(([key,icon,label,action])=>{const active=(key==='home'&&page==='home')||(page==='library'&&section===key)||(key==='account'&&(page==='account'||page==='login'||page==='settings'||page==='downloads')); return <button key={key} onClick={action} aria-current={active ? 'page' : undefined} className={`min-w-0 min-h-[58px] px-1 py-1.5 rounded-2xl flex flex-col items-center justify-center gap-0.5 text-[11px] leading-[14px] font-extrabold whitespace-nowrap [overflow-wrap:normal] ${active?'text-violet-700 bg-violet-100':'text-slate-500'}`}><span aria-hidden="true" className="h-6 flex items-center justify-center text-xl leading-6">{icon}</span><span className="block leading-[14px]">{label}</span></button>;})}
       </nav>
       {resourceDetail && (
-        <div className="fixed inset-0 z-[60] bg-violet-950/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={()=>setResourceDetail(null)}>
-          <div className="bg-white w-full max-w-lg min-w-0 overflow-x-hidden max-h-[calc(100dvh-env(safe-area-inset-bottom))] sm:max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-t-[2rem] sm:rounded-[2rem] p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:pb-5" onClick={e=>e.stopPropagation()}>
+        <div className="overlay-enter fixed inset-0 z-[60] bg-violet-950/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={()=>setResourceDetail(null)}>
+          <div className="sheet-enter bg-white w-full max-w-lg min-w-0 overflow-x-hidden max-h-[calc(100dvh-env(safe-area-inset-bottom))] sm:max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-t-[2rem] sm:rounded-[2rem] p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:pb-5" onClick={e=>e.stopPropagation()}>
             <div className="flex items-center gap-3"><button aria-label="Close PDF details" onClick={()=>setResourceDetail(null)} className="w-10 h-10 shrink-0 rounded-full bg-violet-50 font-black">←</button><h3 className="flex-1 min-w-0 text-xl font-black">PDF Details</h3><button aria-label="Share PDF" onClick={()=>shareResources(resourceDetail.title)} className="ml-auto shrink-0 w-10 h-10 rounded-full bg-violet-50">🔗</button></div>
             <div className="mt-5 mx-auto max-w-[240px] aspect-[3/4] rounded-3xl bg-[linear-gradient(160deg,#fff,#ede9fe_55%,#c4b5fd)] border border-violet-100 shadow-soft p-5 flex flex-col"><span className="w-12 h-14 rounded-2xl bg-red-50 text-red-600 font-black text-xs flex items-center justify-center">PDF</span><b className="mt-5 max-w-full min-w-0 text-lg leading-snug break-words [overflow-wrap:anywhere] line-clamp-5">{cleanDisplayTitle(resourceDetail.title)}</b><span className="max-w-full break-words [overflow-wrap:anywhere] line-clamp-3 text-sm text-slate-500 mt-2">{cleanDisplaySubject(resourceDetail.subject,resourceDetail.title)}</span><span className="mt-auto text-xs font-bold text-violet-700">StudyHub · Free Resource</span></div>
             <h4 className="font-black text-lg mt-5 max-w-full min-w-0 break-words [overflow-wrap:anywhere]">{cleanDisplayTitle(resourceDetail.title)}</h4>
@@ -3342,8 +3342,8 @@ export default function App() {
       )}
 
       {viewer && (
-        <div className="fixed inset-0 z-[60] bg-black/70 flex items-center justify-center p-2 sm:p-3" onContextMenu={e => e.preventDefault()}>
-          <div className="bg-white rounded-3xl max-w-3xl w-full min-w-0 max-h-[calc(100dvh-1rem)] sm:max-h-[calc(100dvh-1.5rem)] overflow-auto viewer-print-block">
+        <div className="overlay-enter fixed inset-0 z-[60] bg-black/70 flex items-center justify-center p-2 sm:p-3" onContextMenu={e => e.preventDefault()}>
+          <div className="pop-enter bg-white rounded-3xl max-w-3xl w-full min-w-0 max-h-[calc(100dvh-1rem)] sm:max-h-[calc(100dvh-1.5rem)] overflow-auto viewer-print-block">
             <div className="flex items-center gap-3 p-4 border-b sticky top-0 bg-white">
               <b className="flex-1 min-w-0 max-w-full break-words [overflow-wrap:anywhere] line-clamp-2">{cleanDisplayTitle(viewer.item.title)}</b>
               <span className="hidden sm:inline shrink-0 text-xs font-bold text-violet-600">👀 View-only inside StudyHub</span>
