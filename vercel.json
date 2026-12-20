@@ -1,1 +1,1 @@
-{"$schema":"https://openapi.vercel.sh/vercel.json","buildCommand":"npm run build","framework":"vite","outputDirectory":"dist","rewrites":[{"destination":"/index.html","source":"/(.*)"}]}
+{"$schema":"https://openapi.vercel.sh/vercel.json","buildCommand":"npm run build","framework":"vite","outputDirectory":"dist","redirects":[{"source":"/icons/icon-192.png","destination":"/icon.svg","permanent":false},{"source":"/icons/icon-512.png","destination":"/icon.svg","permanent":false}],"rewrites":[{"destination":"/index.html","source":"/(.*)"}]}
