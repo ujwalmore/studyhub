@@ -167,6 +167,7 @@ export default function App() {
   const [bundles, setBundles] = useState(seedBundles);
   const [coupons, setCoupons] = useState([{ code: 'STUDY20', percent_off: 20, applies_to: 'bundles', active: true }]);
   const [resources, setResources] = useState([]);
+  const [resourcesSection, setResourcesSection] = useState(null);
   const [section, setSection] = useState(initialSection);
   const [query, setQuery] = useState(urlParams.get('q') || '');
   const [resBoard, setResBoard] = useState(urlParams.get('board') || 'All');
@@ -343,15 +344,21 @@ export default function App() {
   const toggleSavedResource = (r) => setSavedResources(prev => prev.some(x => x.id === r.id) ? prev.filter(x => x.id !== r.id) : [r, ...prev]);
   const changeSection = (sec) => {
     if (sec === sectionRef.current) return;
+    // Clear synchronously in the click handler, before the section state
+    // change/fetch, so the previous tab's rows/count can never flash.
     sectionRef.current = sec;
     resourceRequestRef.current += 1; // invalidate any in-flight old-section request
     setResources([]);
+    setResourcesSection(null);
     setResTotal(0);
     setResourceDetail(null);
     setResLoading(true);
     setSection(sec);
   };
   const goLibrary = (sec) => { changeSection(sec); navigate('library'); };
+  const visibleResources = resourcesSection === section ? resources : [];
+  const visibleResTotal = resourcesSection === section ? resTotal : 0;
+  const resourcesPending = resLoading || resourcesSection !== section;
   const displayName = profile?.full_name?.split(' ')[0] || user?.email?.split('@')[0] || 'Student';
   const unreadNotifications = notifItems.filter(n => !notifReadIds.has(n.id)).length;
 
@@ -669,7 +676,7 @@ export default function App() {
     const requestId = ++resourceRequestRef.current;
     const requestedSection = section;
     const isCurrentRequest = () => requestId === resourceRequestRef.current && requestedSection === sectionRef.current;
-    if (!supabase || !user) { setResources([]); setResTotal(0); setResLoading(false); return; }
+    if (!supabase || !user) { setResources([]); setResourcesSection(requestedSection); setResTotal(0); setResLoading(false); return; }
     setResLoading(true);
     let q = supabase.from('resources').select('*', { count: 'exact' })
       .eq('section', section).eq('published', true);
@@ -698,11 +705,12 @@ export default function App() {
     setResLoading(false);
     if (error) {
       if (isAdmin) setMsg(friendlyError(error, 'Could not load resources.', true));
-      if (!offset) { setResources([]); setResTotal(0); }
+      if (!offset) { setResources([]); setResourcesSection(requestedSection); setResTotal(0); }
       return;
     }
     const rows = data || [];
     setResTotal(count ?? rows.length);
+    setResourcesSection(requestedSection);
     setResources(prev => offset ? [...prev, ...rows] : rows);
     // Filter options grow from the data actually loaded.
     setResOptions(prev => ({
@@ -1904,7 +1912,7 @@ export default function App() {
         {page !== 'home' && !['library', 'account', 'downloads', 'settings'].includes(page) && (
           <div className="flex items-center gap-2 sm:gap-3 pt-3 md:pt-4 min-w-0">
             <button onClick={goBack} aria-label="Back" className="w-10 h-10 shrink-0 rounded-full bg-white shadow-sm font-black text-lg">←</button>
-            <span className="hidden md:block flex-1 min-w-0 font-black text-violet-950 capitalize leading-tight line-clamp-2">{({ browse: 'Premium Paid Notes', library: section === 'pyq' ? 'PYQ Explorer' : section === 'notes' ? 'Notes Library' : 'Micro Projects', cart: 'Your Cart', login: 'Welcome Back', account: 'My Profile', downloads: 'My Downloads', settings: 'Settings & Support', admin: 'Admin Dashboard', quiz: 'Daily Quiz', doubts: 'Student Doubts', privacy: 'Privacy Policy', terms: 'Terms of Service' })[page] || page}</span>
+            {!['quiz', 'doubts', 'admin', 'cart'].includes(page) && <span className="hidden md:block flex-1 min-w-0 font-black text-violet-950 capitalize leading-tight line-clamp-2">{({ browse: 'Premium Paid Notes', library: section === 'pyq' ? 'PYQ Explorer' : section === 'notes' ? 'Notes Library' : 'Micro Projects', cart: 'Your Cart', login: 'Welcome Back', account: 'My Profile', downloads: 'My Downloads', settings: 'Settings & Support', admin: 'Admin Dashboard', quiz: 'Daily Quiz', doubts: 'Student Doubts', privacy: 'Privacy Policy', terms: 'Terms of Service' })[page] || page}</span>}
             <span className="hidden md:inline-flex ml-auto shrink-0 whitespace-nowrap px-2.5 py-1.5 rounded-full bg-emerald-50 text-emerald-700 text-xs font-black">🟢 {liveVisitors.toLocaleString('en-IN')} live</span>
           </div>
         )}
@@ -2046,7 +2054,7 @@ export default function App() {
           )}
           <div className="flex gap-2 overflow-x-auto no-scrollbar mt-5 pb-1 w-full max-w-none">
             {resourceSections.map(s => (
-              <button key={s.key} onClick={() => changeSection(s.key)} className={`shrink-0 whitespace-nowrap px-4 sm:px-5 py-2.5 rounded-full font-bold ${section === s.key ? 'bg-violet-600 text-white' : 'bg-white border'}`}>{s.emoji} {s.title} ({resCounts[s.key] == null ? '…' : resCounts[s.key].toLocaleString('en-IN')})</button>
+              <button key={s.key} onClick={() => { if (s.key !== section) { setResources([]); setResourcesSection(null); setResTotal(0); setResLoading(true); } changeSection(s.key); }} className={`shrink-0 whitespace-nowrap px-4 sm:px-5 py-2.5 rounded-full font-bold ${section === s.key ? 'bg-violet-600 text-white' : 'bg-white border'}`}>{s.emoji} {s.title} ({resCounts[s.key] == null ? '…' : resCounts[s.key].toLocaleString('en-IN')})</button>
             ))}
           </div>
           {section==='pyq' && <div className="grid grid-cols-3 gap-1 bg-violet-100 p-1 rounded-full mt-4 w-full max-w-none sm:max-w-md">{['DBATU','MSBTE','All'].map(b=><button key={b} onClick={()=>setResBoard(b)} className={`min-w-0 px-1 py-2.5 rounded-full font-extrabold text-sm ${resBoard===b?'bg-violet-700 text-white shadow':'text-violet-800'}`}>{b}</button>)}</div>}
@@ -2074,11 +2082,11 @@ export default function App() {
             <button onClick={clearResFilters} className="px-4 py-2 rounded-full bg-pink-100 font-bold w-full sm:w-auto">Clear All</button>
           </div>
           <p className="text-sm font-semibold text-slate-500 mt-4">
-            {resLoading && !resources.length ? 'Loading free resources…'
-              : `Showing ${resources.length.toLocaleString('en-IN')} of ${resTotal.toLocaleString('en-IN')} free files`}
+            {resourcesPending && !visibleResources.length ? 'Loading free resources…'
+              : `Showing ${visibleResources.length.toLocaleString('en-IN')} of ${visibleResTotal.toLocaleString('en-IN')} free files`}
           </p>
-          <div className="mt-3 space-y-2 w-full max-w-none" aria-busy={resLoading && !resources.length}>
-            {resLoading && !resources.length && Array.from({ length: 4 }, (_, i) => (
+          <div key={section} className="mt-3 space-y-2 w-full max-w-none" aria-busy={resourcesPending && !visibleResources.length}>
+            {resourcesPending && !visibleResources.length && Array.from({ length: 4 }, (_, i) => (
               <div key={`resource-skeleton-${i}`} aria-hidden="true" className="bg-white rounded-3xl p-4 shadow-sm border border-violet-50 flex gap-3 w-full max-w-none min-w-0 overflow-hidden animate-pulse">
                 <div className="w-12 h-14 shrink-0 rounded-2xl bg-red-50" />
                 <div className="flex-1 min-w-0">
@@ -2092,7 +2100,7 @@ export default function App() {
                 </div>
               </div>
             ))}
-            {resources.map(r => (
+            {visibleResources.map(r => (
               <div key={r.id} className="bg-white rounded-3xl p-4 shadow-sm border border-violet-50 flex gap-3 w-full max-w-none min-w-0 overflow-hidden">
                 <button onClick={()=>setResourceDetail(r)} className="w-12 h-14 shrink-0 rounded-2xl bg-red-50 text-red-600 font-black text-xs flex items-center justify-center">PDF</button>
                 <div className="flex-1 min-w-0 max-w-full">
@@ -2107,18 +2115,18 @@ export default function App() {
                 </div>
               </div>
             ))}
-            {!resources.length && !resLoading && (
+            {!visibleResources.length && !resourcesPending && (
               <div className="bg-white rounded-3xl p-8 text-center text-slate-500">
-                {resTotal === 0 && !query && resBoard === 'All' && resSem === 'All' && resSession === 'All' && resYear === 'All'
+                {visibleResTotal === 0 && !query && resBoard === 'All' && resSem === 'All' && resSession === 'All' && resYear === 'All'
                   ? (isAdmin ? <>Resources load from Supabase after the Drive sync runs (Admin → Drive Sync, or <code>npm run drive:sync</code>). {Object.values(resCounts).every(v => v != null) ? `${Object.values(resCounts).reduce((a, b) => a + b, 0).toLocaleString('en-IN')} files are currently imported.` : 'Check the Resources tab for live imported counts.'}</> : 'Resources are being added. Please check back shortly.')
                   : <>No free files match your search. <button onClick={clearResFilters} className="text-violet-600 font-bold">Clear search &amp; filters</button></>}
               </div>
             )}
           </div>
-          {resources.length < resTotal && (
-            <button disabled={resLoading} onClick={() => loadResources(resources.length)}
+          {visibleResources.length < visibleResTotal && (
+            <button disabled={resLoading} onClick={() => loadResources(visibleResources.length)}
               className="w-full sm:w-auto mx-auto block mt-6 px-8 py-3 rounded-full bg-gradient-to-r from-pink-500 to-violet-600 text-white font-extrabold disabled:opacity-40">
-              {resLoading ? 'Loading…' : `Load More (${(resTotal - resources.length).toLocaleString('en-IN')} remaining)`}
+              {resLoading ? 'Loading…' : `Load More (${(visibleResTotal - visibleResources.length).toLocaleString('en-IN')} remaining)`}
             </button>
           )}
         </>)}
@@ -3311,7 +3319,7 @@ export default function App() {
         <div className="text-center text-xs text-slate-400 pb-5">© {new Date().getFullYear()} StudyHub · <button onClick={() => navigate('privacy')} className="hover:text-violet-700">Privacy</button> · <button onClick={() => navigate('terms')} className="hover:text-violet-700">Terms</button> · Refund</div>
       </footer>
 
-      <a href={TELEGRAM} target="_blank" rel="noreferrer" aria-label="Telegram support" className="fixed bottom-[calc(5.9rem+env(safe-area-inset-bottom))] md:bottom-5 right-4 md:right-5 w-12 h-12 md:w-14 md:h-14 rounded-full bg-sky-500 text-white text-xl md:text-2xl flex items-center justify-center shadow-soft z-40">✈️</a>
+      <a href={TELEGRAM} target="_blank" rel="noreferrer" aria-label="Telegram support" className="telegram-float fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom))] md:bottom-5 right-3 md:right-5 w-11 h-11 md:w-12 md:h-12 rounded-full bg-sky-500/95 text-white text-lg md:text-xl flex items-center justify-center shadow-soft z-40">✈️</a>
       <nav aria-label="Main" className="md:hidden fixed bottom-0 inset-x-0 z-50 bg-white/95 backdrop-blur-xl border-t border-violet-100 px-1.5 pt-2 pb-[calc(.65rem+env(safe-area-inset-bottom))] grid grid-cols-5 gap-1 shadow-[0_-10px_35px_rgba(76,29,149,.12)]">
         {[['home','🏠','Home',()=>navigate('home')],['pyq','📝','PYQs',()=>goLibrary('pyq')],['notes','📚','Notes',()=>goLibrary('notes')],['micro','💻','Projects',()=>goLibrary('micro')],['account','👤','Profile',()=>navigate(user?'account':'login')]].map(([key,icon,label,action])=>{const active=(key==='home'&&page==='home')||(page==='library'&&section===key)||(key==='account'&&(page==='account'||page==='login'||page==='settings'||page==='downloads')); return <button key={key} onClick={action} aria-current={active ? 'page' : undefined} className={`min-w-0 min-h-[58px] px-1 py-1.5 rounded-2xl flex flex-col items-center justify-center gap-0.5 text-[11px] leading-[14px] font-extrabold whitespace-nowrap [overflow-wrap:normal] ${active?'text-violet-700 bg-violet-100':'text-slate-500'}`}><span aria-hidden="true" className="h-6 flex items-center justify-center text-xl leading-6">{icon}</span><span className="block leading-[14px]">{label}</span></button>;})}
       </nav>

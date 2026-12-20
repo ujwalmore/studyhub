@@ -184,11 +184,21 @@ html[data-theme="dark"] .empty-state { background:rgba(38,24,74,.82); }
 }
 .app-shell :where([role="dialog"]) { overscroll-behavior:contain; }
 @media (max-width:767px) {
-  /* Keep floating support clear of the fixed tab bar + iPhone safe area. */
-  .app-shell > a[aria-label="Telegram support"] {
-    bottom:calc(5.9rem + env(safe-area-inset-bottom)) !important;
+  /* Floating Telegram: small, bottom-right, just above the fixed tab bar
+     + iPhone safe area; extra end-of-page padding keeps footer/content
+     reachable and unobscured when scrolled to the bottom. */
+  .app-shell > a.telegram-float {
+    bottom:calc(5.25rem + env(safe-area-inset-bottom)) !important;
+    right:.75rem !important;
+    width:2.75rem !important;
+    height:2.75rem !important;
   }
-  .app-shell > main { padding-left:1rem; padding-right:1rem; }
+  .app-shell > main {
+    padding-left:1rem; padding-right:1rem;
+    padding-bottom:calc(11.5rem + env(safe-area-inset-bottom)) !important;
+  }
+  .app-shell > footer { padding-bottom:calc(11.5rem + env(safe-area-inset-bottom)); }
+  .app-shell > footer > div { padding-right:4.25rem; }
 }
 @media (min-width:768px) and (max-width:1279px) {
   /* Tablet/small-laptop header uses the drawer; do not squeeze the full
@@ -223,3 +233,5 @@ html[data-theme="dark"] .empty-state { background:rgba(38,24,74,.82); }
   /* Duplicate profile action only when there is room for everything. */
   .site-header-profile { display:block; }
 }
+
+@media (min-width:768px) { .app-shell > main { padding-bottom:6.5rem; } .app-shell > footer > div { padding-right:5rem; } }
