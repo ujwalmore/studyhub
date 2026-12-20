@@ -161,3 +161,4 @@ html[data-theme="dark"] {
 }
 html[data-theme="dark"] .loading-state,
 html[data-theme="dark"] .empty-state { background:rgba(38,24,74,.82); }
+.app-shell>header>div{max-width:100%!important}.app-shell>header nav{flex-wrap:nowrap!important;overflow-x:auto;scrollbar-width:none}.app-shell>header button{white-space:nowrap!important;overflow-wrap:normal!important;word-break:normal!important;flex-shrink:0}@media(max-width:1500px){.app-shell>header nav button{padding-left:.55rem!important;padding-right:.55rem!important;font-size:.85rem!important}}
