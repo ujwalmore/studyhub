@@ -1189,7 +1189,7 @@ export default function App() {
   async function deleteDoubt(doubt) {
     if (!window.confirm('Delete this doubt and its answers?')) return;
     if (supabase && !doubtsNeedsMigration && !String(doubt.id).startsWith('local-') && !String(doubt.id).startsWith('seed-')) {
-      const { error } = await supabase.from('doubts').delete().eq('id', doubt.id);
+      const { data: deleted, error } = await supabase.from('doubts').delete().eq('id', doubt.id).select('id'); if (!error && !deleted?.length) { setMsg('Could not delete doubt. Please try Hide instead.'); return; }
       if (error) { setMsg(friendlyError(error, 'Could not delete doubt.', isAdmin)); return; }
       loadDoubts();
     } else saveLocalDoubts(doubts.filter(d => d.id !== doubt.id));
