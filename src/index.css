@@ -31,7 +31,7 @@ body { position:relative; margin:0; }
 *, *::before, *::after { box-sizing:border-box; }
 img, iframe, video, canvas, svg { max-width:100%; }
 button, a, input, select, textarea { max-width:100%; }
-button, a { overflow-wrap:anywhere; }
+button, a { overflow-wrap:break-word; word-break:normal; }
 input, select, textarea { min-width:0; }
 p, h1, h2, h3, h4, li, label { overflow-wrap:anywhere; }
 
@@ -136,7 +136,12 @@ label { line-height:1.35; }
 @keyframes sh-spin { to { transform:rotate(360deg); } }
 
 /* Keep fixed navigation and floating support clear of phone safe areas. */
-.app-shell nav[aria-label="Main"] { padding-bottom:max(.55rem,env(safe-area-inset-bottom)); }
+.app-shell nav[aria-label="Main"] { padding-bottom:calc(.65rem + env(safe-area-inset-bottom)); }
+@media (max-width:767px) {
+  /* The fixed mobile tab bar is taller than the footer copyright row; keep
+     the end of the page reachable above it on notched phones too. */
+  .app-shell > footer { padding-bottom:calc(5.75rem + env(safe-area-inset-bottom)); }
+}
 @media (max-width:640px) {
   body { font-size:15.5px; }
   .app-shell > main { padding-left:1rem; padding-right:1rem; }
@@ -161,4 +166,32 @@ html[data-theme="dark"] {
 }
 html[data-theme="dark"] .loading-state,
 html[data-theme="dark"] .empty-state { background:rgba(38,24,74,.82); }
-.app-shell>header>div{max-width:100%!important}.app-shell>header nav{flex-wrap:nowrap!important;overflow-x:auto;scrollbar-width:none}.app-shell>header button{white-space:nowrap!important;overflow-wrap:normal!important;word-break:normal!important;flex-shrink:0}@media(max-width:1500px){.app-shell>header nav button{padding-left:.55rem!important;padding-right:.55rem!important;font-size:.85rem!important}}
+
+
+/* ---------- Whole-app responsive alignment guard ----------
+   Every screen (auth, home, library, quiz, doubts, profile, settings,
+   downloads, cart and admin) shares these rules so flex/grid children can
+   shrink instead of pushing controls off a phone or tablet viewport. */
+.app-shell :where(div, section, article, aside, form, nav, header, footer, main, label) { min-width:0; }
+.app-shell :where(button, a, input, select, textarea) { max-width:100%; }
+.app-shell :where(input, select, textarea) { min-width:0; }
+.app-shell :where(select) { text-overflow:ellipsis; }
+.app-shell :where(button, a) { text-wrap:balance; }
+.app-shell :where(.overflow-x-auto) {
+  overscroll-behavior-x:contain;
+  scroll-padding-inline:1rem;
+  -webkit-overflow-scrolling:touch;
+}
+.app-shell :where([role="dialog"]) { overscroll-behavior:contain; }
+@media (max-width:767px) {
+  /* Keep floating support clear of the fixed tab bar + iPhone safe area. */
+  .app-shell > a[aria-label="Telegram support"] {
+    bottom:calc(5.35rem + env(safe-area-inset-bottom)) !important;
+  }
+  .app-shell > main { padding-left:1rem; padding-right:1rem; }
+}
+@media (min-width:768px) and (max-width:1279px) {
+  /* Tablet/small-laptop header uses the drawer; do not squeeze the full
+     desktop nav, install action, bell, cart and profile into one row. */
+  .app-shell > header nav { display:none !important; }
+}

@@ -398,7 +398,7 @@ export default function App() {
     const label = appInstalled ? 'App Installed' : installBusy ? 'Installing...' : 'Install App';
     if (variant === 'header') return (
       <button type="button" onClick={handleInstallApp} disabled={installBusy} aria-label="Install StudyHub app" title="Install StudyHub app"
-        className={`shrink-0 px-2.5 sm:px-3 py-2 rounded-full bg-violet-700 text-white text-xs sm:text-sm font-extrabold shadow-soft disabled:opacity-50 ${className}`}>
+        className={`hidden md:inline-flex shrink-0 items-center justify-center px-3 py-2 rounded-full bg-violet-700 text-white text-sm font-extrabold whitespace-nowrap shadow-soft disabled:opacity-50 ${className}`}>
         <span aria-hidden="true">⬇️</span><span className="hidden sm:inline"> {label}</span>
       </button>
     );
@@ -420,7 +420,7 @@ export default function App() {
 
   const installHelpModal = installHelpOpen && (
     <div className="fixed inset-0 z-[70] bg-violet-950/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-3" role="dialog" aria-modal="true" aria-labelledby="install-app-title" onClick={() => setInstallHelpOpen(false)}>
-      <div className="w-full max-w-md bg-white rounded-[2rem] shadow-2xl p-6 max-h-[92vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
+      <div className="w-full max-w-md min-w-0 bg-white rounded-[2rem] shadow-2xl p-5 sm:p-6 max-h-[calc(100dvh-1.5rem)] overflow-y-auto" onClick={e => e.stopPropagation()}>
         <div className="flex items-start gap-4">
           <img src="/icons/icon-192.png" alt="StudyHub" className="w-16 h-16 rounded-3xl shadow-soft" />
           <div className="min-w-0 flex-1">
@@ -1189,7 +1189,7 @@ export default function App() {
   async function deleteDoubt(doubt) {
     if (!window.confirm('Delete this doubt and its answers?')) return;
     if (supabase && !doubtsNeedsMigration && !String(doubt.id).startsWith('local-') && !String(doubt.id).startsWith('seed-')) {
-      const { data: deleted, error } = await supabase.from('doubts').delete().eq('id', doubt.id).select('id'); if (!error && !deleted?.length) { setMsg('Could not delete doubt. Please try Hide instead.'); return; }
+      const { error } = await supabase.from('doubts').delete().eq('id', doubt.id);
       if (error) { setMsg(friendlyError(error, 'Could not delete doubt.', isAdmin)); return; }
       loadDoubts();
     } else saveLocalDoubts(doubts.filter(d => d.id !== doubt.id));
@@ -1722,7 +1722,7 @@ export default function App() {
       <div className="min-h-screen w-full overflow-x-hidden bg-[linear-gradient(165deg,#ffffff_0%,#f5f3ff_45%,#e9e4ff_100%)] relative">
         <div aria-hidden="true" className="absolute -top-24 -right-24 w-72 h-72 rounded-full bg-gradient-to-br from-violet-300/70 to-fuchsia-300/50 blur-2xl" />
         <div aria-hidden="true" className="absolute -bottom-32 -left-24 w-80 h-80 rounded-full bg-gradient-to-tr from-indigo-200/70 to-violet-300/40 blur-2xl" />
-        <main id="main-content" className="relative w-full max-w-md mx-auto px-5 pt-6 pb-10 min-h-screen flex flex-col">
+        <main id="main-content" className="relative w-full max-w-md min-w-0 mx-auto px-4 sm:px-5 pt-6 pb-[calc(2.5rem+env(safe-area-inset-bottom))] min-h-[100dvh] flex flex-col">
           <button aria-label="Back" onClick={() => authPage === 'login' ? setMsg('Please log in or create an account to access StudyHub material.') : navigate('login')}
             className="w-11 h-11 rounded-full bg-white shadow-sm font-black text-xl self-start">←</button>
 
@@ -1744,9 +1744,9 @@ export default function App() {
             </section>
           ) : (<>
             <div className="text-center mt-4">
-              <div className="text-[64px] leading-none">🎓</div>
-              <h1 className="text-[42px] leading-tight font-black tracking-tight text-violet-950">Study<span className="text-violet-600">Hub</span></h1>
-              <h2 className="text-[26px] font-black text-violet-950 mt-3">
+              <div className="text-[clamp(3.25rem,16vw,4rem)] leading-none">🎓</div>
+              <h1 className="text-[clamp(2.35rem,11vw,2.625rem)] leading-tight font-black tracking-tight text-violet-950 whitespace-nowrap">Study<span className="text-violet-600">Hub</span></h1>
+              <h2 className="text-[clamp(1.45rem,7vw,1.625rem)] leading-tight font-black text-violet-950 mt-3">
                 {authPage === 'signup' ? 'Create Account ✨' : authPage === 'forgot' ? 'Forgot Password? 🔐' : 'Welcome Back 👋'}
               </h2>
               <p className="text-slate-500 font-semibold mt-1">
@@ -1761,34 +1761,34 @@ export default function App() {
             <form onSubmit={authPage === 'signup' ? signUp : authPage === 'forgot' ? forgotPassword : signIn} className="mt-6 space-y-4">
               {authPage === 'signup' && (
                 <div className="relative">
-                  <span className="absolute left-4 top-1/2 -translate-y-1/2">👤</span>
+                  <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2">👤</span>
                   <input required aria-label="Full name" placeholder="Full Name" autoComplete="name" value={auth.fullName}
                     onChange={e => setAuth({ ...auth, fullName: e.target.value })} className={inputCls} />
                 </div>
               )}
               <div className="relative">
-                <span className="absolute left-4 top-1/2 -translate-y-1/2">✉️</span>
+                <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2">✉️</span>
                 <input required aria-label="Email address" type="email" placeholder="Email Address" autoComplete="email" value={auth.email}
                   onChange={e => setAuth({ ...auth, email: e.target.value })} className={inputCls} />
               </div>
               {authPage !== 'forgot' && (
                 <div className="relative">
-                  <span className="absolute left-4 top-1/2 -translate-y-1/2">🔒</span>
+                  <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2">🔒</span>
                   <input required aria-label="Password" type={showPassword ? 'text' : 'password'} placeholder="Password"
                     autoComplete={authPage === 'signup' ? 'new-password' : 'current-password'} value={auth.password}
                     onChange={e => setAuth({ ...auth, password: e.target.value })} className={inputCls} />
                   <button type="button" aria-label={showPassword ? 'Hide password' : 'Show password'}
-                    onClick={() => setShowPassword(v => !v)} className="absolute right-4 top-1/2 -translate-y-1/2 text-lg">{showPassword ? '🙈' : '👁️'}</button>
+                    onClick={() => setShowPassword(v => !v)} className="absolute right-2 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full flex items-center justify-center text-lg">{showPassword ? '🙈' : '👁️'}</button>
                 </div>
               )}
               {authPage === 'signup' && (<>
                 <div className="relative">
-                  <span className="absolute left-4 top-1/2 -translate-y-1/2">🔐</span>
+                  <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2">🔐</span>
                   <input required aria-label="Confirm password" type={showPassword ? 'text' : 'password'} placeholder="Confirm Password" autoComplete="new-password"
                     value={auth.confirm} onChange={e => setAuth({ ...auth, confirm: e.target.value })} className={inputCls} />
                 </div>
                 <div className="relative">
-                  <span className="absolute left-4 top-1/2 -translate-y-1/2">🎁</span>
+                  <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2">🎁</span>
                   <input aria-label="Referral code (optional)" placeholder="Referral Code (optional)" autoComplete="off" value={auth.referral}
                     onChange={e => setAuth({ ...auth, referral: e.target.value.toUpperCase() })} className={inputCls} />
                 </div>
@@ -1806,10 +1806,10 @@ export default function App() {
                 ? <>Already have an account? <button onClick={() => navigate('login')} className="font-black text-violet-700">Login</button></>
                 : <>New to StudyHub? <button onClick={() => navigate('signup')} className="font-black text-violet-700">Sign Up</button></>}
             </p>
-            <div className="mt-5 bg-white/80 border border-violet-100 rounded-3xl p-4 flex items-center gap-3 shadow-sm">
+            <div className="mt-5 bg-white/80 border border-violet-100 rounded-3xl p-4 grid grid-cols-[3rem_minmax(0,1fr)] items-center gap-x-3 gap-y-3 shadow-sm min-[430px]:flex">
               <img src="/icons/icon-192.png" alt="" className="w-12 h-12 rounded-2xl shrink-0" />
-              <div className="min-w-0 flex-1"><b className="block text-violet-950">StudyHub App</b><span className="text-xs text-slate-500 font-semibold">Install for quick access from your home screen.</span></div>
-              <InstallAppButton className="shrink-0 !px-4 !py-2.5 text-sm" />
+              <div className="min-w-0 flex-1"><b className="block text-violet-950 leading-snug">StudyHub App</b><span className="block text-xs leading-relaxed text-slate-500 font-semibold">Install for quick access from your home screen.</span></div>
+              <InstallAppButton className="col-span-2 w-full whitespace-nowrap text-center min-[430px]:col-span-1 min-[430px]:w-auto min-[430px]:shrink-0 !px-4 !py-2.5 text-sm" />
             </div>
             <p className="text-center text-xs text-slate-400 font-semibold mt-auto pt-8">
               <button onClick={() => navigate('privacy')} className="hover:text-violet-700">Privacy Policy</button>
@@ -1828,27 +1828,27 @@ export default function App() {
   return (
     <div className="min-h-screen app-shell w-full max-w-none overflow-x-hidden">
       <header className="sticky top-0 z-40 w-full max-w-none bg-white/90 backdrop-blur-xl border-b border-violet-100 shadow-[0_8px_30px_rgba(76,29,149,.06)]">
-        <div className="w-full max-w-none lg:max-w-6xl min-w-0 mx-auto px-4 py-3 flex items-center gap-2 sm:gap-3">
-          <button aria-label="Menu" onClick={() => setMenuOpen(true)} className="w-10 h-10 shrink-0 rounded-full hover:bg-violet-50 text-2xl font-black text-violet-950">☰</button>
-          <img src="/icon.svg" alt="StudyHub" className="w-10 h-10 rounded-2xl shadow-soft" />
-          <button onClick={() => navigate('home')} className="text-[22px] sm:text-2xl font-black tracking-tight text-violet-950">Study<span className="text-violet-600">Hub</span></button>
-          <nav className="ml-auto hidden lg:flex gap-1 font-bold text-sm text-slate-600">
-            {[['home','Home'],['browse','Premium'],['library','Free Library'],['quiz','Daily Quiz'],['doubts','Doubts'],['downloads','My Library'],['account','Profile'],['settings','Settings']].map(([key,label]) => <button key={key} onClick={() => key==='library' ? goLibrary(section) : navigate(key)} className={`px-3 py-2 rounded-full ${page===key?'bg-violet-100 text-violet-700':'hover:bg-violet-50'}`}>{label}</button>)}
-            {isAdmin && <button onClick={() => navigate('admin')} className="px-3 py-2 rounded-full hover:bg-violet-50">Admin{adminOverview.pending ? ` (${adminOverview.pending})` : ''}</button>}
+        <div className="w-full max-w-none lg:max-w-6xl min-w-0 mx-auto px-2.5 sm:px-4 py-2.5 sm:py-3 flex items-center gap-1 sm:gap-3">
+          <button aria-label="Menu" onClick={() => setMenuOpen(true)} className="w-9 h-9 sm:w-10 sm:h-10 shrink-0 rounded-full hover:bg-violet-50 text-[22px] sm:text-2xl leading-none font-black text-violet-950">☰</button>
+          <img src="/icon.svg" alt="StudyHub" className="w-9 h-9 sm:w-10 sm:h-10 shrink-0 rounded-2xl shadow-soft" />
+          <button onClick={() => navigate('home')} aria-label="StudyHub home" className="min-w-0 shrink whitespace-nowrap [overflow-wrap:normal] [word-break:normal] text-[clamp(1.05rem,5.2vw,1.375rem)] sm:text-2xl leading-none font-black tracking-tight text-violet-950">Study<span className="text-violet-600">Hub</span></button>
+          <nav aria-label="Desktop" className="ml-auto hidden xl:flex gap-0.5 font-bold text-[13px] text-slate-600">
+            {[['home','Home'],['browse','Premium'],['library','Free Library'],['quiz','Daily Quiz'],['doubts','Doubts'],['downloads','My Library'],['account','Profile'],['settings','Settings']].map(([key,label]) => <button key={key} onClick={() => key==='library' ? goLibrary(section) : navigate(key)} className={`px-2.5 py-2 rounded-full whitespace-nowrap ${page===key?'bg-violet-100 text-violet-700':'hover:bg-violet-50'}`}>{label}</button>)}
+            {isAdmin && <button onClick={() => navigate('admin')} className="px-2.5 py-2 rounded-full whitespace-nowrap hover:bg-violet-50">Admin{adminOverview.pending ? ` (${adminOverview.pending})` : ''}</button>}
           </nav>
-          <span title="Students online now" className="ml-auto lg:ml-2 shrink-0 px-2.5 py-1.5 rounded-full bg-emerald-50 text-emerald-700 text-xs font-black">🟢 {liveVisitors.toLocaleString('en-IN')} live</span>
+          <span title="Students online now" className="ml-auto xl:ml-1 shrink-0 whitespace-nowrap px-2 sm:px-2.5 py-1.5 rounded-full bg-emerald-50 text-emerald-700 text-[11px] sm:text-xs leading-none font-black">🟢 {liveVisitors.toLocaleString('en-IN')} live</span>
           <InstallAppButton variant="header" />
-          <button aria-label="Notifications" onClick={() => { setNotifOpen(v => !v); loadNotifications(); }} className="relative shrink-0 w-10 h-10 rounded-full bg-violet-50 text-lg">🔔{unreadNotifications > 0 && <span className="absolute -top-1 -right-1 min-w-5 h-5 px-1 rounded-full bg-pink-600 text-white text-[11px] font-black flex items-center justify-center">{unreadNotifications > 99 ? '99+' : unreadNotifications}</span>}</button>
-          <button onClick={() => navigate('cart')} className="bg-violet-600 text-white px-3 sm:px-4 py-2 rounded-full font-extrabold shadow-soft">🛒 {cart.length}</button>
-          <button onClick={() => navigate(user ? 'account' : 'login')} className="hidden sm:block border border-violet-200 bg-white px-4 py-2 rounded-full font-extrabold text-violet-800">{user ? '👤 Profile' : 'Login'}</button>
+          <button aria-label="Notifications" onClick={() => { setNotifOpen(v => !v); loadNotifications(); }} className="relative shrink-0 w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-violet-50 text-base sm:text-lg leading-none">🔔{unreadNotifications > 0 && <span className="absolute -top-1 -right-1 min-w-5 h-5 px-1 rounded-full bg-pink-600 text-white text-[11px] font-black flex items-center justify-center">{unreadNotifications > 99 ? '99+' : unreadNotifications}</span>}</button>
+          <button onClick={() => navigate('cart')} aria-label={`Cart, ${cart.length} item${cart.length === 1 ? '' : 's'}`} className="relative shrink-0 w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-violet-600 text-white shadow-soft flex items-center justify-center"><span aria-hidden="true" className="text-base sm:text-lg leading-none">🛒</span><span aria-hidden="true" className="absolute -top-1 -right-1 min-w-5 h-5 px-1 rounded-full bg-pink-600 ring-2 ring-white text-white text-[11px] leading-none font-black flex items-center justify-center">{cart.length > 99 ? '99+' : cart.length}</span></button>
+          <button onClick={() => navigate(user ? 'account' : 'login')} className="hidden 2xl:block shrink-0 whitespace-nowrap border border-violet-200 bg-white px-4 py-2 rounded-full font-extrabold text-violet-800">{user ? '👤 Profile' : 'Login'}</button>
         </div>
       </header>
       {installHelpModal}
 
       {menuOpen && (
-        <div className="fixed inset-0 z-50 bg-violet-950/50" onClick={() => setMenuOpen(false)}>
-          <aside className="h-full w-[82%] max-w-xs bg-white p-5 shadow-2xl overflow-y-auto" onClick={e => e.stopPropagation()}>
-            <div className="flex items-center gap-3"><img src="/icon.svg" alt="" className="w-11 h-11 rounded-2xl" /><div><b className="text-xl">StudyHub</b><div className="text-xs font-bold text-emerald-600">🟢 {liveVisitors.toLocaleString('en-IN')} live visitors</div></div><button aria-label="Close menu" onClick={() => setMenuOpen(false)} className="ml-auto w-9 h-9 rounded-full bg-violet-50 font-black">✕</button></div>
+        <div className="fixed inset-0 z-[60] bg-violet-950/50" onClick={() => setMenuOpen(false)}>
+          <aside className="h-full w-[min(82vw,20rem)] bg-white p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] shadow-2xl overflow-y-auto" onClick={e => e.stopPropagation()}>
+            <div className="flex items-center gap-3 min-w-0"><img src="/icon.svg" alt="" className="w-11 h-11 shrink-0 rounded-2xl" /><div className="min-w-0"><b className="block text-xl leading-tight whitespace-nowrap">StudyHub</b><div className="text-xs font-bold text-emerald-600">🟢 {liveVisitors.toLocaleString('en-IN')} live visitors</div></div><button aria-label="Close menu" onClick={() => setMenuOpen(false)} className="ml-auto w-9 h-9 rounded-full bg-violet-50 font-black">✕</button></div>
             <nav className="mt-6 space-y-1 font-extrabold">
               {[['🏠 Home', () => navigate('home')], ['📝 PYQs', () => goLibrary('pyq')], ['📚 Notes', () => goLibrary('notes')], ['💻 Micro Projects', () => goLibrary('micro')], ['👑 Premium Paid Notes', () => navigate('browse')], ['🎯 Daily Quiz / MCQ', () => navigate('quiz')], ['🙋 Student Doubts', () => navigate('doubts')], ['🔖 My Library', () => navigate(user ? 'downloads' : 'login')], ['🛒 Cart', () => navigate('cart')], ['👤 Profile', () => navigate(user ? 'account' : 'login')], ['⚙️ Settings & Support', () => navigate('settings')], ...(isAdmin ? [['👑 Admin Dashboard', () => navigate('admin')]] : [])].map(([label, action]) => (
                 <button key={label} onClick={action} className="w-full text-left px-4 py-3 rounded-2xl hover:bg-violet-50">{label}</button>
@@ -1859,8 +1859,8 @@ export default function App() {
         </div>
       )}
       {notifOpen && (
-        <div className="fixed inset-0 z-50 bg-violet-950/40" onClick={() => setNotifOpen(false)}>
-          <section className="absolute right-3 top-16 w-[calc(100%-1.5rem)] max-w-md max-h-[75vh] overflow-y-auto bg-white rounded-3xl shadow-2xl p-4" onClick={e => e.stopPropagation()}>
+        <div className="fixed inset-0 z-[60] bg-violet-950/40" onClick={() => setNotifOpen(false)}>
+          <section className="absolute right-3 left-3 sm:left-auto top-[4.25rem] sm:w-[min(28rem,calc(100vw-1.5rem))] max-h-[calc(100dvh-5.5rem)] overflow-y-auto bg-white rounded-3xl shadow-2xl p-4" onClick={e => e.stopPropagation()}>
             <div className="flex items-center gap-2"><h2 className="text-xl font-black">🔔 Notifications</h2>{unreadNotifications > 0 && <span className="px-2 py-0.5 rounded-full bg-pink-100 text-pink-700 text-xs font-black">{unreadNotifications} new</span>}<button aria-label="Close notifications" onClick={() => setNotifOpen(false)} className="ml-auto w-9 h-9 rounded-full bg-violet-50 font-black">✕</button></div>
             {!notifications && <p className="text-sm text-slate-500 mt-2">Notifications are off in Settings, but admin announcements still appear here.</p>}
             {notifItems.length > 0 && unreadNotifications > 0 && <button onClick={() => markNotificationsRead(notifItems.map(n => n.id))} className="mt-3 text-sm font-extrabold text-violet-700">Mark all read</button>}
@@ -1884,41 +1884,41 @@ export default function App() {
       {msg && <div className="w-full max-w-none lg:max-w-6xl mx-auto px-4 mt-4"><div role="status" aria-live="polite" className="max-w-full min-w-0 break-words [overflow-wrap:anywhere] bg-violet-50 border border-violet-200 rounded-2xl px-4 py-3 font-semibold">{msg}<button type="button" aria-label="Dismiss message" className="float-right" onClick={() => setMsg('')}>✕</button></div></div>}
       {isAdmin && !isConfigured && <div className="w-full max-w-none lg:max-w-6xl mx-auto px-4 mt-3 text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-2xl px-4 py-2">Demo mode — seed catalog shown. Add Supabase keys (see README) for live data, login and payments.</div>}
 
-      <main id="main-content" className="w-full max-w-none lg:max-w-6xl min-w-0 mx-auto px-4 pb-28 md:pb-16 overflow-x-hidden">
-        {page !== 'home' && (
-          <div className="flex items-center gap-3 pt-4">
+      <main id="main-content" className="w-full max-w-none lg:max-w-6xl min-w-0 mx-auto px-4 pb-32 md:pb-16 overflow-x-hidden">
+        {page !== 'home' && !['library', 'account', 'downloads', 'settings'].includes(page) && (
+          <div className="flex items-center gap-2 sm:gap-3 pt-4 min-w-0">
             <button onClick={goBack} aria-label="Back" className="w-10 h-10 shrink-0 rounded-full bg-white shadow-sm font-black text-lg">←</button>
-            <span className="font-black text-violet-950 capitalize">{({ browse: 'Premium Paid Notes', library: section === 'pyq' ? 'PYQ Explorer' : section === 'notes' ? 'Notes Library' : 'Micro Projects', cart: 'Your Cart', login: 'Welcome Back', account: 'My Profile', downloads: 'My Downloads', settings: 'Settings & Support', admin: 'Admin Dashboard', quiz: 'Daily Quiz', doubts: 'Student Doubts', privacy: 'Privacy Policy', terms: 'Terms of Service' })[page] || page}</span>
-            <span className="ml-auto shrink-0 px-2.5 py-1.5 rounded-full bg-emerald-50 text-emerald-700 text-xs font-black">🟢 {liveVisitors.toLocaleString('en-IN')} live</span>
+            <span className="flex-1 min-w-0 font-black text-violet-950 capitalize leading-tight line-clamp-2">{({ browse: 'Premium Paid Notes', library: section === 'pyq' ? 'PYQ Explorer' : section === 'notes' ? 'Notes Library' : 'Micro Projects', cart: 'Your Cart', login: 'Welcome Back', account: 'My Profile', downloads: 'My Downloads', settings: 'Settings & Support', admin: 'Admin Dashboard', quiz: 'Daily Quiz', doubts: 'Student Doubts', privacy: 'Privacy Policy', terms: 'Terms of Service' })[page] || page}</span>
+            <span className="ml-auto shrink-0 whitespace-nowrap px-2.5 py-1.5 rounded-full bg-emerald-50 text-emerald-700 text-xs font-black">🟢 {liveVisitors.toLocaleString('en-IN')} live</span>
           </div>
         )}
         {page === 'home' && (<>
           <section className="mt-5">
             <div className="flex items-center gap-3">
               {profile?.avatar_url
-                ? <img src={profile.avatar_url} alt={displayName} className="w-14 h-14 rounded-full object-cover bg-violet-100" />
-                : <div className="w-14 h-14 rounded-full bg-gradient-to-br from-violet-500 to-indigo-700 text-white flex items-center justify-center font-black text-lg">{initialsOf(profile?.full_name, user?.email || 'Student')}</div>}
-              <div className="min-w-0"><h2 className="text-xl sm:text-2xl font-black truncate">Hi, {displayName}! 👋</h2><p className="text-sm text-slate-500">Keep Learning, Keep Growing!</p><p className="text-xs font-black text-emerald-600 mt-0.5">🟢 {liveVisitors.toLocaleString('en-IN')} live visitors</p></div>
-              <button onClick={() => { setNotifOpen(true); loadNotifications(); }} aria-label="Notifications" className="relative ml-auto w-11 h-11 rounded-full bg-white shadow-sm text-xl">🔔{unreadNotifications > 0 && <span className="absolute -top-1 -right-1 min-w-5 h-5 px-1 rounded-full bg-pink-600 text-white text-[11px] font-black flex items-center justify-center">{unreadNotifications}</span>}</button>
+                ? <img src={profile.avatar_url} alt={displayName} className="w-14 h-14 shrink-0 rounded-full object-cover bg-violet-100" />
+                : <div className="w-14 h-14 shrink-0 rounded-full bg-gradient-to-br from-violet-500 to-indigo-700 text-white flex items-center justify-center font-black text-lg">{initialsOf(profile?.full_name, user?.email || 'Student')}</div>}
+              <div className="flex-1 min-w-0"><h2 className="text-xl sm:text-2xl font-black leading-tight break-words [overflow-wrap:anywhere] line-clamp-2">Hi, {displayName}! 👋</h2><p className="text-sm text-slate-500">Keep Learning, Keep Growing!</p><p className="text-xs font-black text-emerald-600 mt-0.5">🟢 {liveVisitors.toLocaleString('en-IN')} live visitors</p></div>
+              <button onClick={() => { setNotifOpen(true); loadNotifications(); }} aria-label="Notifications" className="relative ml-auto shrink-0 w-11 h-11 rounded-full bg-white shadow-sm text-xl">🔔{unreadNotifications > 0 && <span className="absolute -top-1 -right-1 min-w-5 h-5 px-1 rounded-full bg-pink-600 text-white text-[11px] font-black flex items-center justify-center">{unreadNotifications}</span>}</button>
             </div>
-            <div className="relative mt-4"><span className="absolute left-5 top-1/2 -translate-y-1/2">🔍</span><input aria-label="Search notes, PYQs and projects" value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>{if(e.key==='Enter') goLibrary(section);}} placeholder="Search for notes, PYQs, projects…" className="w-full bg-white border border-violet-100 rounded-full pl-12 pr-5 py-4 shadow-sm outline-none focus:ring-4 focus:ring-violet-100" /></div>
-            <div className="w-full mt-4 bg-white rounded-3xl p-4 shadow-sm border border-violet-100 flex items-center gap-3 min-w-0">
+            <div className="relative mt-4"><span aria-hidden="true" className="pointer-events-none absolute left-5 top-1/2 -translate-y-1/2">🔍</span><input aria-label="Search notes, PYQs and projects" value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>{if(e.key==='Enter') goLibrary(section);}} placeholder="Search for notes, PYQs, projects…" className="w-full bg-white border border-violet-100 rounded-full pl-12 pr-5 py-4 shadow-sm outline-none focus:ring-4 focus:ring-violet-100" /></div>
+            <div className="w-full mt-4 bg-white rounded-3xl p-4 shadow-sm border border-violet-100 grid grid-cols-[3.5rem_minmax(0,1fr)] items-center gap-x-3 gap-y-3 min-w-0 sm:flex sm:gap-3">
               <img src="/icons/icon-192.png" alt="" className="w-14 h-14 rounded-3xl shrink-0 shadow-soft" />
               <div className="min-w-0 flex-1">
-                <b className="block text-violet-950">Install StudyHub App</b>
-                <span className="block text-sm text-slate-500">{appInstalled ? 'StudyHub is already on your home screen.' : 'Open notes, PYQs, quiz and doubts faster from your home screen.'}</span>
+                <b className="block text-violet-950 leading-snug [overflow-wrap:normal]">Install StudyHub App</b>
+                <span className="block text-sm leading-relaxed text-slate-500">{appInstalled ? 'StudyHub is already on your home screen.' : 'Open notes, PYQs, quiz and doubts faster from your home screen.'}</span>
               </div>
-              <InstallAppButton className="shrink-0" />
+              <InstallAppButton className="col-span-2 w-full whitespace-nowrap text-center sm:col-span-1 sm:w-auto sm:shrink-0" />
             </div>
             <button onClick={() => navigate('browse')} className="w-full mt-4 text-left rounded-3xl p-5 text-white bg-gradient-to-r from-violet-800 via-violet-600 to-fuchsia-600 shadow-soft flex items-center gap-4">
-              <span className="text-3xl">👑</span><span className="flex-1"><b className="text-lg block">StudyHub Premium</b><span className="text-sm text-violet-100">Ad-free · Early Access · More Resources</span></span><span className="text-2xl">›</span>
+              <span className="text-3xl shrink-0">👑</span><span className="flex-1 min-w-0"><b className="text-lg block leading-snug">StudyHub Premium</b><span className="block text-sm leading-relaxed text-violet-100">Ad-free · Early Access · More Resources</span></span><span className="text-2xl shrink-0">›</span>
             </button>
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mt-4">
               {[['📝','PYQs','Previous Year Question Papers',()=>goLibrary('pyq')],['📚','Notes','Subject-wise Study Notes',()=>goLibrary('notes')],['💻','Micro Projects','Mini & Academic Project Ideas',()=>goLibrary('micro')],['🔖','My Library','Saved & Downloaded Resources',()=>navigate('downloads')],['🎯','Daily Quiz','MCQ Practice · Streak & Leaderboard',()=>navigate('quiz')],['🙋','Student Doubts','Ask & Answer Doubts',()=>navigate('doubts')]].map(([icon,title,desc,action])=>(
-                <button key={title} onClick={action} className="text-left bg-white rounded-3xl p-4 sm:p-5 shadow-sm border border-violet-50 hover:-translate-y-0.5 transition"><span className="w-11 h-11 rounded-2xl bg-violet-100 flex items-center justify-center text-2xl">{icon}</span><b className="block mt-3">{title}</b><span className="text-xs sm:text-sm text-slate-500">{desc}</span></button>
+                <button key={title} onClick={action} className="min-w-0 h-full text-left bg-white rounded-3xl p-4 sm:p-5 shadow-sm border border-violet-50 hover:-translate-y-0.5 transition"><span className="w-11 h-11 rounded-2xl bg-violet-100 flex items-center justify-center text-2xl">{icon}</span><b className="block mt-3">{title}</b><span className="text-xs sm:text-sm text-slate-500">{desc}</span></button>
               ))}
             </div>
-            <div className="flex items-center mt-7 mb-3"><h2 className="text-xl font-black">Recent Uploads</h2><button onClick={()=>goLibrary(section)} className="ml-auto text-violet-700 font-extrabold text-sm">View All →</button></div>
+            <div className="flex items-center mt-7 mb-3"><h2 className="min-w-0 text-xl font-black">Recent Uploads</h2><button onClick={()=>goLibrary(section)} className="ml-auto shrink-0 whitespace-nowrap text-violet-700 font-extrabold text-sm">View All →</button></div>
             <div className="space-y-2">
               {(resources.length ? resources.slice(0,3) : products.slice(0,3).map(p=>({id:p.id,title:p.title,subject:p.type,board:p.board,semester:p.semester,product:p}))).map(r=>(
                 <div key={r.id} className="bg-white rounded-3xl p-4 shadow-sm flex items-center gap-3 max-w-full min-w-0 overflow-hidden"><span className="w-11 h-11 shrink-0 rounded-2xl bg-red-50 flex items-center justify-center font-black text-red-600 text-xs">PDF</span><div className="flex-1 min-w-0 max-w-full"><b className="block max-w-full break-words [overflow-wrap:anywhere] line-clamp-2">{cleanDisplayTitle(r.title)}</b><span className="block max-w-full break-words [overflow-wrap:anywhere] line-clamp-2 text-xs text-slate-500">{[cleanDisplaySubject(r.subject,r.title),r.board,r.semester?`Sem ${r.semester}`:''].filter(Boolean).join(' · ')}</span></div>{r.drive_file_id ? <a aria-label="Download" className="w-10 h-10 rounded-full bg-violet-100 flex items-center justify-center font-black text-violet-700" href={`https://drive.google.com/uc?export=download&id=${r.drive_file_id}`}>↓</a> : <button aria-label="View" onClick={()=>openViewer(r.product)} className="w-10 h-10 rounded-full bg-violet-100 font-black text-violet-700">›</button>}</div>
@@ -1926,33 +1926,33 @@ export default function App() {
             </div>
           </section>
 
-          <div className="flex items-center mt-9 mb-3"><h2 className="text-xl sm:text-2xl font-black">👑 Premium Paid Notes</h2><button onClick={() => navigate('browse')} className="ml-auto text-violet-700 font-extrabold text-sm">View All →</button></div>
+          <div className="flex items-center mt-9 mb-3"><h2 className="min-w-0 text-xl sm:text-2xl font-black">👑 Premium Paid Notes</h2><button onClick={() => navigate('browse')} className="ml-auto shrink-0 whitespace-nowrap text-violet-700 font-extrabold text-sm">View All →</button></div>
           <p className="text-sm text-slate-500 -mt-1 mb-3">Paid notes, IMP questions and projects — pay by UPI, admin approves, files open view-only inside StudyHub.</p>
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
             {paidProducts.map(p => <ProductCard key={p.id} p={p} onAdd={addToCart} onView={openViewer} />)}
           </div>
           {!paidProducts.length && <p className="empty-state">Premium paid notes are being added. Please check back shortly.</p>}
           <div className="grid md:grid-cols-3 gap-4 mt-4">
             {paidBundles.map(b => (
-              <div key={b.id} className="bg-white rounded-3xl p-4 shadow-soft">
+              <div key={b.id} className="bg-white rounded-3xl p-4 shadow-soft min-w-0 overflow-hidden">
                 <Cover item={b} />
-                <div className="mt-3 flex items-baseline gap-2"><span className="text-2xl font-extrabold">{inr(b.price)}</span>{b.original_price && <s className="text-slate-400">{inr(b.original_price)}</s>}<span className="ml-auto text-xs font-black text-violet-700 bg-violet-50 px-2 py-1 rounded-full">BUNDLE</span></div>
+                <div className="mt-3 flex flex-wrap items-baseline gap-x-2 gap-y-1 min-w-0"><span className="text-2xl font-extrabold">{inr(b.price)}</span>{b.original_price && <s className="text-slate-400">{inr(b.original_price)}</s>}<span className="ml-auto text-xs font-black text-violet-700 bg-violet-50 px-2 py-1 rounded-full">BUNDLE</span></div>
                 <button onClick={() => addToCart(b.id)} className="mt-3 w-full bg-violet-600 text-white py-2.5 rounded-full font-bold">Add Bundle to Cart</button>
               </div>
             ))}
           </div>
 
           <h2 className="text-2xl font-extrabold mt-12 mb-4">🔥 Trending Right Now</h2>
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
             {[...products].sort((a, b) => (b.sales || 0) - (a.sales || 0)).slice(0, 4).map(p => <ProductCard key={p.id} p={p} onAdd={addToCart} onView={openViewer} />)}
           </div>
 
           <h2 className="text-2xl font-extrabold mt-12 mb-4">🎁 Bundle &amp; Save up to 30%</h2>
           <div className="grid md:grid-cols-3 gap-4">
             {bundles.map(b => (
-              <div key={b.id} className="bg-white rounded-3xl p-4 shadow-soft">
+              <div key={b.id} className="bg-white rounded-3xl p-4 shadow-soft min-w-0 overflow-hidden">
                 <Cover item={b} />
-                <div className="mt-3 flex items-baseline gap-2"><span className="text-2xl font-extrabold">{inr(b.price)}</span><s className="text-slate-400">{inr(b.original_price)}</s></div>
+                <div className="mt-3 flex flex-wrap items-baseline gap-x-2 gap-y-1 min-w-0"><span className="text-2xl font-extrabold">{inr(b.price)}</span><s className="text-slate-400">{inr(b.original_price)}</s></div>
                 <button onClick={() => addToCart(b.id)} className="mt-3 w-full bg-violet-600 text-white py-2.5 rounded-full font-bold">Add Bundle to Cart</button>
               </div>
             ))}
@@ -1961,7 +1961,7 @@ export default function App() {
           <h2 className="text-2xl font-extrabold mt-12 mb-4">📖 Free Library</h2>
           <div className="grid md:grid-cols-3 gap-4">
             {resourceSections.map(s => (
-              <button key={s.key} onClick={() => { setSection(s.key); navigate('library'); }} className="text-left bg-white rounded-3xl p-6 shadow-soft">
+              <button key={s.key} onClick={() => { setSection(s.key); navigate('library'); }} className="min-w-0 h-full text-left bg-white rounded-3xl p-6 shadow-soft">
                 <div className="text-4xl">{s.emoji}</div>
                 <div className="text-xl font-extrabold mt-2">{s.title}</div>
                 <div className="text-violet-600 font-bold">{resCounts[s.key] == null ? '…' : resCounts[s.key].toLocaleString('en-IN')} free files</div>
@@ -1972,7 +1972,7 @@ export default function App() {
 
           <section className="grid md:grid-cols-4 gap-4 mt-12 text-center">
             {[['⚡', 'Instant Access'], ['🏆', 'Topper Curated'], ['🔒', 'Secure Payments'], ['✈️', 'Telegram Support']].map(([e, t]) => (
-              <div key={t} className="bg-white rounded-3xl p-5 shadow-soft"><div className="text-3xl">{e}</div><div className="font-extrabold mt-1">{t}</div></div>
+              <div key={t} className="min-w-0 bg-white rounded-3xl p-5 shadow-soft"><div className="text-3xl">{e}</div><div className="font-extrabold mt-1">{t}</div></div>
             ))}
           </section>
         </>)}
@@ -1980,24 +1980,24 @@ export default function App() {
         {page === 'browse' && (<>
           <h2 className="text-3xl font-extrabold pt-4 pb-2">👑 Premium Paid Notes</h2><p className="text-slate-500 mb-4">All published paid notes, IMP questions, projects and bundles. Search by subject, semester or year.</p>
           <input aria-label="Search premium notes" value={query} onChange={e => setQuery(e.target.value)} placeholder="Search subject, board, semester…" className="w-full border rounded-full px-5 py-3 bg-white" />
-          <div className="flex flex-wrap gap-2 mt-3">
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2 mt-3 min-w-0">
             {[['Board', board, setBoard, ['All', 'MSBTE', 'DBATU']], ['Type', type, setType, ['All', 'Notes', 'IMP Questions', 'Mini Project', 'Micro Project']], ['Semester', sem, setSem, ['All', '1', '2', '3', '4', '5', '6', '7', '8']], ['Sort', sort, setSort, ['popular', 'price-low', 'price-high']]].map(([label, val, setter, opts]) => (
-              <select key={label} aria-label={label} value={val} onChange={e => setter(e.target.value)} className="border rounded-full px-4 py-2 bg-white font-semibold">
+              <select key={label} aria-label={label} value={val} onChange={e => setter(e.target.value)} className="w-full sm:w-auto min-w-0 border rounded-full px-3 sm:px-4 py-2 bg-white font-semibold">
                 {opts.map(o => <option key={o} value={o}>{label}: {o}</option>)}
               </select>
             ))}
-            <button onClick={() => { setQuery(''); setBoard('All'); setType('All'); setSem('All'); }} className="px-4 py-2 rounded-full bg-pink-100 font-bold">Clear All</button>
+            <button onClick={() => { setQuery(''); setBoard('All'); setType('All'); setSem('All'); }} className="col-span-2 sm:col-span-1 px-4 py-2 rounded-full bg-pink-100 font-bold">Clear All</button>
           </div>
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mt-6">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mt-6">
             {filtered.map(p => <ProductCard key={p.id} p={p} onAdd={addToCart} onView={openViewer} />)}
           </div>
           {!filtered.length && <p className="py-10 text-center text-slate-500">No paid notes match — try Clear All.</p>}
           <h3 className="text-2xl font-extrabold mt-10 mb-4">🎁 Premium Bundles</h3>
           <div className="grid md:grid-cols-3 gap-4">
             {paidBundles.filter(b => sem === 'All' || String(b.semester) === sem).map(b => (
-              <div key={b.id} className="bg-white rounded-3xl p-4 shadow-soft">
+              <div key={b.id} className="bg-white rounded-3xl p-4 shadow-soft min-w-0 overflow-hidden">
                 <Cover item={b} />
-                <div className="mt-3 flex items-baseline gap-2"><span className="text-2xl font-extrabold">{inr(b.price)}</span>{b.original_price && <s className="text-slate-400">{inr(b.original_price)}</s>}</div>
+                <div className="mt-3 flex flex-wrap items-baseline gap-x-2 gap-y-1 min-w-0"><span className="text-2xl font-extrabold">{inr(b.price)}</span>{b.original_price && <s className="text-slate-400">{inr(b.original_price)}</s>}</div>
                 <button onClick={() => addToCart(b.id)} className="mt-3 w-full bg-violet-600 text-white py-2.5 rounded-full font-bold">Add Bundle to Cart</button>
               </div>
             ))}
@@ -2007,14 +2007,14 @@ export default function App() {
         {page === 'library' && (<>
           <div className="flex flex-wrap items-center gap-3 pt-6">
             <button onClick={()=>navigate('home')} aria-label="Back" className="w-10 h-10 rounded-full bg-white shadow-sm font-black">←</button>
-            <h2 className="text-2xl sm:text-3xl font-black">{section==='pyq'?'PYQ Explorer':section==='notes'?'Notes Library':'Micro Projects'}</h2>
+            <h2 className="flex-1 min-w-0 text-2xl sm:text-3xl font-black leading-tight">{section==='pyq'?'PYQ Explorer':section==='notes'?'Notes Library':'Micro Projects'}</h2>
             <span className="text-sm font-bold text-emerald-600 bg-emerald-50 px-3 py-1 rounded-full">Free for logged-in students</span>
-            <button onClick={() => shareResources()} className="ml-auto px-5 py-2.5 rounded-full bg-gradient-to-r from-pink-500 to-violet-600 text-white font-extrabold">🔗 Share</button>
+            <button onClick={() => shareResources()} className="ml-auto shrink-0 whitespace-nowrap px-5 py-2.5 rounded-full bg-gradient-to-r from-pink-500 to-violet-600 text-white font-extrabold">🔗 Share</button>
           </div>
           <p className="text-slate-600 mt-2">Preview or download PYQ papers, notes and micro projects — free for every logged-in student.</p>
           {section === 'notes' && (
             <section className="mt-5 bg-gradient-to-r from-violet-800 via-violet-600 to-fuchsia-600 rounded-3xl p-4 sm:p-5 text-white shadow-soft">
-              <div className="flex items-center gap-2"><h3 className="text-lg sm:text-xl font-black">👑 Premium Paid Notes</h3><button onClick={() => navigate('browse')} className="ml-auto text-sm font-extrabold bg-white/15 px-3 py-1.5 rounded-full">View All →</button></div>
+              <div className="flex items-center gap-2 min-w-0"><h3 className="flex-1 min-w-0 text-lg sm:text-xl font-black">👑 Premium Paid Notes</h3><button onClick={() => navigate('browse')} className="ml-auto shrink-0 whitespace-nowrap text-sm font-extrabold bg-white/15 px-3 py-1.5 rounded-full">View All →</button></div>
               <div className="flex gap-3 overflow-x-auto no-scrollbar mt-3 pb-1">
                 {paidProducts.map(p => (
                   <div key={p.id} className="shrink-0 w-52 bg-white text-violet-950 rounded-3xl p-3">
@@ -2028,13 +2028,13 @@ export default function App() {
               </div>
             </section>
           )}
-          <div className="flex gap-2 flex-wrap mt-5 w-full max-w-none">
+          <div className="flex gap-2 overflow-x-auto no-scrollbar mt-5 pb-1 w-full max-w-none">
             {resourceSections.map(s => (
-              <button key={s.key} onClick={() => setSection(s.key)} className={`px-4 sm:px-5 py-2.5 rounded-full font-bold ${section === s.key ? 'bg-violet-600 text-white' : 'bg-white border'}`}>{s.emoji} {s.title} ({resCounts[s.key] == null ? '…' : resCounts[s.key].toLocaleString('en-IN')})</button>
+              <button key={s.key} onClick={() => setSection(s.key)} className={`shrink-0 whitespace-nowrap px-4 sm:px-5 py-2.5 rounded-full font-bold ${section === s.key ? 'bg-violet-600 text-white' : 'bg-white border'}`}>{s.emoji} {s.title} ({resCounts[s.key] == null ? '…' : resCounts[s.key].toLocaleString('en-IN')})</button>
             ))}
           </div>
-          {section==='pyq' && <div className="grid grid-cols-3 gap-1 bg-violet-100 p-1 rounded-full mt-4 w-full max-w-none sm:max-w-md">{['DBATU','MSBTE','All'].map(b=><button key={b} onClick={()=>setResBoard(b)} className={`py-2.5 rounded-full font-extrabold text-sm ${resBoard===b?'bg-violet-700 text-white shadow':'text-violet-800'}`}>{b}</button>)}</div>}
-          {section==='notes' && <div className="grid grid-cols-2 gap-1 bg-violet-100 p-1 rounded-full mt-4 w-full max-w-none sm:max-w-md">{[['subject','Subject-wise'],['unit','Unit-wise']].map(([k,label])=><button key={k} onClick={()=>{setNotesMode(k); if(k==='unit') setResSort('sem');}} className={`py-2.5 rounded-full font-extrabold text-sm ${notesMode===k?'bg-violet-700 text-white shadow':'text-violet-800'}`}>{label}</button>)}</div>}
+          {section==='pyq' && <div className="grid grid-cols-3 gap-1 bg-violet-100 p-1 rounded-full mt-4 w-full max-w-none sm:max-w-md">{['DBATU','MSBTE','All'].map(b=><button key={b} onClick={()=>setResBoard(b)} className={`min-w-0 px-1 py-2.5 rounded-full font-extrabold text-sm ${resBoard===b?'bg-violet-700 text-white shadow':'text-violet-800'}`}>{b}</button>)}</div>}
+          {section==='notes' && <div className="grid grid-cols-2 gap-1 bg-violet-100 p-1 rounded-full mt-4 w-full max-w-none sm:max-w-md">{[['subject','Subject-wise'],['unit','Unit-wise']].map(([k,label])=><button key={k} onClick={()=>{setNotesMode(k); if(k==='unit') setResSort('sem');}} className={`min-w-0 px-1 py-2.5 rounded-full font-extrabold text-sm ${notesMode===k?'bg-violet-700 text-white shadow':'text-violet-800'}`}>{label}</button>)}</div>}
           {section==='notes' && notesMode==='unit' && <div className="flex gap-2 overflow-x-auto no-scrollbar mt-3 pb-1">{['All Units','Unit 1','Unit 2','Unit 3','Unit 4','Unit 5','Unit 6'].map(u=><button key={u} onClick={()=>setQuery(u==='All Units'?'':u)} className={`shrink-0 px-4 py-2 rounded-full font-bold text-sm ${query===u?'bg-violet-700 text-white':'bg-white border border-violet-100'}`}>{u}</button>)}</div>}
           {section==='micro' && <div className="flex gap-2 overflow-x-auto no-scrollbar mt-4 pb-1">{['All','CSE','IT','AIML','EXTC'].map(b=><button key={b} onClick={()=>{setMicroBranch(b); setQuery(b==='All'?'':b==='CSE'?'Computer':b==='IT'?'Information Technology':b);}} className={`shrink-0 px-5 py-2.5 rounded-full font-extrabold text-sm ${microBranch===b?'bg-violet-700 text-white':'bg-white border border-violet-100'}`}>{b}</button>)}</div>}
           <input aria-label="Search free resources" value={query} onChange={e => setQuery(e.target.value)} placeholder={section==='notes'?'🔍 Search subjects or notes…':section==='micro'?'🔍 Search projects…':'🔍 Search subject, paper, year… e.g. DSA, Summer 2024'} className="w-full border border-violet-100 rounded-full px-5 py-3.5 bg-white mt-4 shadow-sm outline-none focus:ring-4 focus:ring-violet-100" />
@@ -2069,10 +2069,10 @@ export default function App() {
                   <button onClick={()=>setResourceDetail(r)} className="block max-w-full min-w-0 font-extrabold leading-snug text-left break-words [overflow-wrap:anywhere] line-clamp-3">{cleanDisplayTitle(r.title)}</button>
                   <div className="max-w-full break-words [overflow-wrap:anywhere] line-clamp-3 text-sm text-slate-500 mt-1">{[cleanDisplaySubject(r.subject,r.title), r.board, r.semester ? `Sem ${r.semester}` : '', r.session, r.academic_year, r.unit, r.department, r.size_bytes ? `${(r.size_bytes/1048576).toFixed(1)} MB` : ''].filter(Boolean).join(' · ')}</div>
                   <div className="flex flex-wrap gap-2 mt-3">
-                    <a className="max-w-full break-words px-4 py-2 rounded-full bg-violet-100 text-violet-800 font-bold text-sm" href={`https://drive.google.com/file/d/${r.drive_file_id}/view`} target="_blank" rel="noreferrer">👀 Preview</a>
-                    <a className="max-w-full break-words px-4 py-2 rounded-full bg-violet-700 text-white font-bold text-sm" href={`https://drive.google.com/uc?export=download&id=${r.drive_file_id}`}>⬇️ Download</a>
-                    <button onClick={()=>toggleSavedResource(r)} className="max-w-full break-words px-4 py-2 rounded-full bg-violet-50 font-bold text-sm">{savedResources.some(x=>x.id===r.id)?'🔖 Saved':'🔖 Save'}</button>
-                    <button onClick={() => shareResources(r.title)} className="max-w-full break-words px-4 py-2 rounded-full bg-pink-100 font-bold text-sm">🔗 Share</button>
+                    <a className="inline-flex flex-1 sm:flex-none items-center justify-center max-w-full px-4 py-2 rounded-full bg-violet-100 text-violet-800 font-bold text-sm text-center" href={`https://drive.google.com/file/d/${r.drive_file_id}/view`} target="_blank" rel="noreferrer">👀 Preview</a>
+                    <a className="inline-flex flex-1 sm:flex-none items-center justify-center max-w-full px-4 py-2 rounded-full bg-violet-700 text-white font-bold text-sm text-center" href={`https://drive.google.com/uc?export=download&id=${r.drive_file_id}`}>⬇️ Download</a>
+                    <button onClick={()=>toggleSavedResource(r)} className="flex-1 sm:flex-none max-w-full px-4 py-2 rounded-full bg-violet-50 font-bold text-sm text-center">{savedResources.some(x=>x.id===r.id)?'🔖 Saved':'🔖 Save'}</button>
+                    <button onClick={() => shareResources(r.title)} className="flex-1 sm:flex-none max-w-full px-4 py-2 rounded-full bg-pink-100 font-bold text-sm text-center">🔗 Share</button>
                   </div>
                 </div>
               </div>
@@ -2099,17 +2099,17 @@ export default function App() {
             {cartItems.map(p => (
               <div key={p.id} className="bg-white rounded-2xl p-4 mb-2 flex items-center gap-3 shadow-sm max-w-full min-w-0 overflow-hidden">
                 <span className="text-2xl shrink-0">{p.emoji}</span><span className="flex-1 min-w-0 max-w-full font-bold break-words [overflow-wrap:anywhere] line-clamp-3">{cleanDisplayTitle(p.title)}</span><b className="shrink-0">{inr(p.price)}</b>
-                <button onClick={() => setCart(cart.filter(id => id !== p.id))} className="text-pink-600 font-bold">Remove</button>
+                <button onClick={() => setCart(cart.filter(id => id !== p.id))} className="shrink-0 whitespace-nowrap text-pink-600 font-bold">Remove</button>
               </div>
             ))}
             {!cartItems.length && <p className="text-slate-500">Cart is empty.</p>}
             <div className="flex gap-2 mt-4">
-              <input aria-label="Coupon code" value={coupon} onChange={e => setCoupon(e.target.value)} placeholder="Coupon code (try STUDY20)" className="flex-1 border rounded-full px-4 py-2.5 bg-white" />
+              <input aria-label="Coupon code" value={coupon} onChange={e => setCoupon(e.target.value)} placeholder="Coupon code (try STUDY20)" className="flex-1 min-w-0 border rounded-full px-4 py-2.5 bg-white" />
             </div>
             <div className="bg-white rounded-3xl p-5 mt-4 shadow-soft space-y-1 font-semibold">
-              <div className="flex justify-between"><span>Subtotal</span><span>{inr(subtotal)}</span></div>
-              {discount > 0 && appliedCoupon && <div className="flex justify-between text-emerald-600"><span>{appliedCoupon.code} ({appliedCoupon.percent_off}% off {appliedCoupon.applies_to === 'all' ? 'everything' : 'bundles'})</span><span>−{inr(discount)}</span></div>}
-              <div className="flex justify-between text-xl font-extrabold"><span>Total</span><span>{inr(total)}</span></div>
+              <div className="flex justify-between gap-3"><span>Subtotal</span><span className="shrink-0">{inr(subtotal)}</span></div>
+              {discount > 0 && appliedCoupon && <div className="flex justify-between gap-3 text-emerald-600"><span className="min-w-0 break-words">{appliedCoupon.code} ({appliedCoupon.percent_off}% off {appliedCoupon.applies_to === 'all' ? 'everything' : 'bundles'})</span><span className="shrink-0">−{inr(discount)}</span></div>}
+              <div className="flex justify-between gap-3 text-xl font-extrabold"><span>Total</span><span className="shrink-0">{inr(total)}</span></div>
               <p className="text-xs text-slate-500 text-center">Manual UPI payment · Admin approval · Paid files open view-only inside StudyHub.</p>
             </div>
             {cartItems.length > 0 && (!user ? (
@@ -2321,8 +2321,8 @@ export default function App() {
                       <div key={i} className="flex items-center gap-3 bg-violet-50/70 rounded-2xl px-4 py-3 min-w-0">
                         <b className="w-7 shrink-0">{['🥇', '🥈', '🥉'][i] || `#${i + 1}`}</b>
                         <span className="flex-1 min-w-0 font-bold truncate">{row.display_name}</span>
-                        <span className="text-xs font-bold text-slate-500">{row.attempts} attempt(s)</span>
-                        <b className="text-violet-700">{row.total_score} pts</b>
+                        <span className="hidden min-[430px]:inline shrink-0 text-xs font-bold text-slate-500">{row.attempts} attempt(s)</span>
+                        <b className="shrink-0 whitespace-nowrap text-violet-700">{row.total_score} pts</b>
                       </div>
                     ))}
                   </div>
@@ -2333,8 +2333,8 @@ export default function App() {
                     {quizAttempts.slice(0, 8).map(a => (
                       <div key={a.id} className="flex items-center gap-2 text-sm font-semibold bg-slate-50 rounded-2xl px-4 py-2.5">
                         <span className="flex-1 min-w-0 truncate">{[a.department, a.semester ? `Sem ${a.semester}` : '', a.subject || a.mode].filter(Boolean).join(' · ')}</span>
-                        <span className="text-slate-400">{fmtDate(a.quiz_date || a.created_at)}</span>
-                        <b className="text-violet-700">{a.score}/{a.total}</b>
+                        <span className="hidden min-[430px]:inline shrink-0 text-slate-400">{fmtDate(a.quiz_date || a.created_at)}</span>
+                        <b className="shrink-0 whitespace-nowrap text-violet-700">{a.score}/{a.total}</b>
                       </div>
                     ))}
                     {!quizAttempts.length && <p className="text-sm text-slate-500">No attempts yet — play today's quiz to start your streak 🔥</p>}
@@ -2357,28 +2357,28 @@ export default function App() {
                 placeholder="Doubt title — e.g. Difference between stack and queue?" className="w-full border border-violet-100 rounded-2xl px-4 py-3.5 bg-violet-50/50 mt-3 font-semibold" />
               <textarea required rows={3} value={doubtForm.body} onChange={e => setDoubtForm({ ...doubtForm, body: e.target.value })}
                 placeholder="Explain your doubt in detail…" className="w-full border border-violet-100 rounded-2xl px-4 py-3.5 bg-violet-50/50 mt-3 font-semibold" />
-              <div className="flex flex-wrap gap-2 mt-3">
-                <select aria-label="Subject" value={doubtForm.subject} onChange={e => setDoubtForm({ ...doubtForm, subject: e.target.value })} className="border rounded-full px-4 py-2.5 bg-white font-bold">
+              <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2 mt-3 min-w-0">
+                <select aria-label="Subject" value={doubtForm.subject} onChange={e => setDoubtForm({ ...doubtForm, subject: e.target.value })} className="w-full sm:w-auto min-w-0 border rounded-full px-3 sm:px-4 py-2.5 bg-white font-bold">
                   {DOUBT_SUBJECTS.map(x => <option key={x}>{x}</option>)}
                 </select>
-                <select aria-label="Board" value={doubtForm.board} onChange={e => setDoubtForm({ ...doubtForm, board: e.target.value })} className="border rounded-full px-4 py-2.5 bg-white font-bold">
+                <select aria-label="Board" value={doubtForm.board} onChange={e => setDoubtForm({ ...doubtForm, board: e.target.value })} className="w-full sm:w-auto min-w-0 border rounded-full px-3 sm:px-4 py-2.5 bg-white font-bold">
                   {['Both', 'MSBTE', 'DBATU'].map(x => <option key={x}>{x}</option>)}
                 </select>
-                <select aria-label="Semester" value={doubtForm.semester} onChange={e => setDoubtForm({ ...doubtForm, semester: e.target.value })} className="border rounded-full px-4 py-2.5 bg-white font-bold">
+                <select aria-label="Semester" value={doubtForm.semester} onChange={e => setDoubtForm({ ...doubtForm, semester: e.target.value })} className="w-full sm:w-auto min-w-0 border rounded-full px-3 sm:px-4 py-2.5 bg-white font-bold">
                   {[1, 2, 3, 4, 5, 6, 7, 8].map(x => <option key={x} value={x}>Semester {x}</option>)}
                 </select>
-                <button className="ml-auto bg-gradient-to-r from-violet-800 to-fuchsia-600 text-white px-7 py-2.5 rounded-full font-black shadow-soft">Post Doubt →</button>
+                <button className="col-span-2 sm:col-span-1 sm:ml-auto whitespace-nowrap bg-gradient-to-r from-violet-800 to-fuchsia-600 text-white px-7 py-2.5 rounded-full font-black shadow-soft">Post Doubt →</button>
               </div>
             </form>
 
-            <div className="flex flex-wrap gap-2 mt-5">
+            <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2 mt-5 min-w-0">
               <input aria-label="Search student doubts" value={doubtSearch} onChange={e => setDoubtSearch(e.target.value)} placeholder="🔍 Search doubts…"
-                className="flex-1 min-w-[200px] border border-violet-100 rounded-full px-5 py-3 bg-white shadow-sm font-semibold" />
+                className="col-span-2 sm:col-span-1 flex-1 min-w-0 border border-violet-100 rounded-full px-5 py-3 bg-white shadow-sm font-semibold" />
               {[['Subject', doubtSubject, setDoubtSubject, ['All', ...DOUBT_SUBJECTS]],
                 ['Board', doubtBoard, setDoubtBoard, ['All', 'MSBTE', 'DBATU', 'Both']],
                 ['Semester', doubtSem, setDoubtSem, ['All', '1', '2', '3', '4', '5', '6', '7', '8']],
                 ['Status', doubtStatus, setDoubtStatus, ['All', 'open', 'resolved']]].map(([label, val, setter, opts]) => (
-                <select key={label} aria-label={label} value={val} onChange={e => setter(e.target.value)} className="border rounded-full px-4 py-3 bg-white font-bold">
+                <select key={label} aria-label={label} value={val} onChange={e => setter(e.target.value)} className="w-full sm:w-auto min-w-0 border rounded-full px-3 sm:px-4 py-3 bg-white font-bold">
                   {opts.map(o => <option key={o} value={o}>{label}: {o}</option>)}
                 </select>
               ))}
@@ -2431,7 +2431,7 @@ export default function App() {
                       <div className="flex flex-col sm:flex-row gap-2">
                         <textarea rows={2} value={answerDrafts[d.id] || ''} onChange={e => setAnswerDrafts(prev => ({ ...prev, [d.id]: e.target.value }))}
                           placeholder="Write your answer…" className="flex-1 border border-violet-100 rounded-3xl px-4 py-3 bg-violet-50/50 font-semibold min-w-0" />
-                        <button onClick={() => answerDoubt(d)} className="bg-gradient-to-r from-violet-800 to-fuchsia-600 text-white px-7 py-3 rounded-full font-black shadow-soft self-end">Answer →</button>
+                        <button onClick={() => answerDoubt(d)} className="w-full sm:w-auto whitespace-nowrap bg-gradient-to-r from-violet-800 to-fuchsia-600 text-white px-7 py-3 rounded-full font-black shadow-soft self-end">Answer →</button>
                       </div>
                     </div>
                   )}
@@ -2502,19 +2502,19 @@ export default function App() {
                 </button>
               ))}
             </div>
-            <div className="grid grid-cols-3 gap-3 mt-3 text-center text-xs font-semibold text-slate-500">
-              <div className="bg-violet-50 rounded-2xl py-2 px-1">📚 {myPurchases.length} purchased</div>
-              <div className="bg-violet-50 rounded-2xl py-2 px-1">🧾 {myOrders.length} orders · ⏳ {pendingPayments} pending</div>
-              <div className="bg-violet-50 rounded-2xl py-2 px-1">💰 {inr(totalSpent)} spent</div>
+            <div className="grid grid-cols-1 min-[430px]:grid-cols-3 gap-2 sm:gap-3 mt-3 text-center text-xs font-semibold text-slate-500">
+              <div className="min-w-0 break-words bg-violet-50 rounded-2xl py-2 px-2">📚 {myPurchases.length} purchased</div>
+              <div className="min-w-0 break-words bg-violet-50 rounded-2xl py-2 px-2">🧾 {myOrders.length} orders · ⏳ {pendingPayments} pending</div>
+              <div className="min-w-0 break-words bg-violet-50 rounded-2xl py-2 px-2">💰 {inr(totalSpent)} spent</div>
             </div>
 
             {/* Activity / Contributions / Achievements */}
             <div className="bg-white rounded-[2rem] shadow-soft mt-4 overflow-hidden divide-y divide-violet-50 w-full">
               <button onClick={() => navigate('downloads')} className="w-full flex items-center gap-4 p-5 text-left min-w-0">
-                <span className="text-2xl">🗂️</span><span className="flex-1 min-w-0"><b className="block">My Activity</b><span className="text-sm text-slate-500">Your downloads and views</span></span><span className="font-black text-slate-400">›</span>
+                <span className="text-2xl shrink-0">🗂️</span><span className="flex-1 min-w-0"><b className="block">My Activity</b><span className="text-sm text-slate-500">Your downloads and views</span></span><span className="shrink-0 font-black text-slate-400">›</span>
               </button>
               <button onClick={() => setShowContribute(v => !v)} className="w-full flex items-center gap-4 p-5 text-left min-w-0">
-                <span className="text-2xl">👥</span><span className="flex-1 min-w-0"><b className="block">My Contributions</b><span className="text-sm text-slate-500">Upload notes, PYQs or projects</span></span><span className="font-black text-slate-400">›</span>
+                <span className="text-2xl shrink-0">👥</span><span className="flex-1 min-w-0"><b className="block">My Contributions</b><span className="text-sm text-slate-500">Upload notes, PYQs or projects</span></span><span className="shrink-0 font-black text-slate-400">›</span>
               </button>
               {showContribute && (
                 <form className="p-5 bg-violet-50/60" onSubmit={e => { e.preventDefault();
@@ -2535,7 +2535,7 @@ export default function App() {
                 </form>
               )}
               <button onClick={() => setShowAchievements(v => !v)} className="w-full flex items-center gap-4 p-5 text-left min-w-0">
-                <span className="text-2xl">🏆</span><span className="flex-1 min-w-0"><b className="block">Achievements</b><span className="text-sm text-slate-500">Badges and learning milestones · {achievements.filter(a => a[3]).length}/{achievements.length} unlocked</span></span><span className="font-black text-slate-400">›</span>
+                <span className="text-2xl shrink-0">🏆</span><span className="flex-1 min-w-0"><b className="block">Achievements</b><span className="text-sm text-slate-500">Badges and learning milestones · {achievements.filter(a => a[3]).length}/{achievements.length} unlocked</span></span><span className="shrink-0 font-black text-slate-400">›</span>
               </button>
               {showAchievements && (
                 <div className="p-5 bg-violet-50/60 grid sm:grid-cols-2 gap-3">
@@ -2588,7 +2588,7 @@ export default function App() {
                       {item ? `${item.type || 'Notes'}${item.board ? ` · ${item.board}` : ''}${item.semester ? ` · Sem ${item.semester}` : ''} · ` : ''}Purchased {fmtDate(pr.created_at)}
                     </div>
                   </div>
-                  <button onClick={() => item && openViewer(item)} className="px-5 py-2.5 rounded-full bg-violet-600 text-white font-bold text-sm">👀 View</button>
+                  <button onClick={() => item && openViewer(item)} className="shrink-0 whitespace-nowrap px-5 py-2.5 rounded-full bg-violet-600 text-white font-bold text-sm">👀 View</button>
                 </div>
               );
             }) : (
@@ -2649,16 +2649,16 @@ export default function App() {
 
         {page === 'downloads' && (
           <section className="py-6 w-full max-w-none md:max-w-3xl mx-auto">
-            <div className="flex items-center gap-3"><button onClick={()=>navigate('home')} className="w-10 h-10 rounded-full bg-white shadow-sm font-black">←</button><h2 className="text-2xl sm:text-3xl font-black">My Downloads</h2></div>
+            <div className="flex items-center gap-3 min-w-0"><button aria-label="Back" onClick={()=>navigate('home')} className="w-10 h-10 shrink-0 rounded-full bg-white shadow-sm font-black">←</button><h2 className="flex-1 min-w-0 text-2xl sm:text-3xl font-black leading-tight">My Downloads</h2></div>
             <div className="grid grid-cols-2 gap-1 bg-violet-100 p-1 rounded-full mt-5"><span className="py-2.5 rounded-full bg-violet-700 text-white text-center font-extrabold text-sm">Downloaded / Purchased</span><span className="py-2.5 rounded-full text-center font-extrabold text-sm text-violet-800">Saved / Bookmarks ({savedResources.length})</span></div>
             <input aria-label="Search downloads" value={downloadQuery} onChange={e=>setDownloadQuery(e.target.value)} placeholder="🔍 Search in downloads…" className="w-full border border-violet-100 rounded-full px-5 py-3.5 bg-white mt-4 shadow-sm" />
             {!user ? <div className="bg-white rounded-3xl p-6 mt-4 text-center shadow-sm"><p className="font-bold">Log in to see purchased notes &amp; projects.</p><button onClick={()=>navigate('login')} className="mt-4 bg-violet-700 text-white px-7 py-3 rounded-full font-black">Login</button></div> : <>
               <h3 className="font-black mt-6 mb-2">Purchased Notes &amp; Projects</h3>
-              {myPurchases.filter(pr=>{const item=products.find(x=>x.id===pr.product_id); return (item?.title||pr.product_id).toLowerCase().includes(downloadQuery.toLowerCase());}).map(pr=>{const item=products.find(x=>x.id===pr.product_id); return <div key={pr.product_id} className="bg-white rounded-3xl p-4 mb-2 shadow-sm flex items-center gap-3 max-w-full min-w-0 overflow-hidden"><span className="w-11 h-14 shrink-0 rounded-2xl bg-red-50 text-red-600 font-black text-xs flex items-center justify-center">PDF</span><div className="flex-1 min-w-0"><b className="block max-w-full break-words [overflow-wrap:anywhere] line-clamp-2">{cleanDisplayTitle(item?.title||pr.product_id)}</b><span className="block max-w-full break-words [overflow-wrap:anywhere] text-xs text-slate-500">Purchased {fmtDate(pr.created_at)} · View-only</span></div><button onClick={()=>item&&openViewer(item)} className="px-4 py-2 rounded-full bg-violet-700 text-white font-bold text-sm">View</button></div>;})}
+              {myPurchases.filter(pr=>{const item=products.find(x=>x.id===pr.product_id); return (item?.title||pr.product_id).toLowerCase().includes(downloadQuery.toLowerCase());}).map(pr=>{const item=products.find(x=>x.id===pr.product_id); return <div key={pr.product_id} className="bg-white rounded-3xl p-4 mb-2 shadow-sm flex flex-wrap items-center gap-3 max-w-full min-w-0 overflow-hidden"><span className="w-11 h-14 shrink-0 rounded-2xl bg-red-50 text-red-600 font-black text-xs flex items-center justify-center">PDF</span><div className="flex-1 basis-40 min-w-0"><b className="block max-w-full break-words [overflow-wrap:anywhere] line-clamp-2">{cleanDisplayTitle(item?.title||pr.product_id)}</b><span className="block max-w-full break-words [overflow-wrap:anywhere] text-xs text-slate-500">Purchased {fmtDate(pr.created_at)} · View-only</span></div><button onClick={()=>item&&openViewer(item)} className="shrink-0 whitespace-nowrap px-4 py-2 rounded-full bg-violet-700 text-white font-bold text-sm">View</button></div>;})}
               {!myPurchases.length && <p className="bg-white rounded-3xl p-5 shadow-sm text-slate-500">No purchases yet. Approved payments will appear here.</p>}
             </>}
             <h3 className="font-black mt-7 mb-2">Saved Free Resources</h3>
-            {savedResources.filter(r=>`${r.title} ${cleanDisplayTitle(r.title)} ${r.subject || ''}`.toLowerCase().includes(downloadQuery.toLowerCase())).map(r=><div key={r.id} className="bg-white rounded-3xl p-4 mb-2 shadow-sm flex items-center gap-3 max-w-full min-w-0 overflow-hidden"><span className="w-11 h-14 shrink-0 rounded-2xl bg-red-50 text-red-600 font-black text-xs flex items-center justify-center">PDF</span><div className="flex-1 min-w-0"><b className="block max-w-full break-words [overflow-wrap:anywhere] line-clamp-2">{cleanDisplayTitle(r.title)}</b><span className="block max-w-full break-words [overflow-wrap:anywhere] line-clamp-2 text-xs text-slate-500">{[cleanDisplaySubject(r.subject,r.title),r.board,r.academic_year].filter(Boolean).join(' · ')}</span></div><a className="px-4 py-2 rounded-full bg-violet-100 font-bold text-sm" href={`https://drive.google.com/file/d/${r.drive_file_id}/view`} target="_blank" rel="noreferrer">Preview</a><a aria-label="Download" className="w-10 h-10 rounded-full bg-violet-700 text-white flex items-center justify-center font-black" href={`https://drive.google.com/uc?export=download&id=${r.drive_file_id}`}>↓</a><button aria-label="Remove saved" onClick={()=>toggleSavedResource(r)} className="font-black text-slate-400">•••</button></div>)}
+            {savedResources.filter(r=>`${r.title} ${cleanDisplayTitle(r.title)} ${r.subject || ''}`.toLowerCase().includes(downloadQuery.toLowerCase())).map(r=><div key={r.id} className="bg-white rounded-3xl p-4 mb-2 shadow-sm flex flex-wrap items-center gap-3 max-w-full min-w-0 overflow-hidden"><span className="w-11 h-14 shrink-0 rounded-2xl bg-red-50 text-red-600 font-black text-xs flex items-center justify-center">PDF</span><div className="flex-1 basis-40 min-w-0"><b className="block max-w-full break-words [overflow-wrap:anywhere] line-clamp-2">{cleanDisplayTitle(r.title)}</b><span className="block max-w-full break-words [overflow-wrap:anywhere] line-clamp-2 text-xs text-slate-500">{[cleanDisplaySubject(r.subject,r.title),r.board,r.academic_year].filter(Boolean).join(' · ')}</span></div><a className="shrink-0 whitespace-nowrap px-4 py-2 rounded-full bg-violet-100 font-bold text-sm" href={`https://drive.google.com/file/d/${r.drive_file_id}/view`} target="_blank" rel="noreferrer">Preview</a><a aria-label="Download" className="shrink-0 w-10 h-10 rounded-full bg-violet-700 text-white flex items-center justify-center font-black" href={`https://drive.google.com/uc?export=download&id=${r.drive_file_id}`}>↓</a><button aria-label="Remove saved" onClick={()=>toggleSavedResource(r)} className="shrink-0 w-9 h-9 rounded-full font-black text-slate-400">•••</button></div>)}
             {!savedResources.length && <p className="bg-white rounded-3xl p-5 shadow-sm text-slate-500">Tap 🔖 Save on any free PYQ, note or project and it will appear here.</p>}
           </section>
         )}
@@ -2671,8 +2671,8 @@ export default function App() {
               <span className="w-10 shrink-0" />
             </div>
             <div className="bg-white rounded-[2rem] shadow-soft mt-5 overflow-hidden divide-y divide-violet-50 w-full max-w-none">
-              <button onClick={() => navigate(user ? 'account' : 'login')} className="w-full flex items-center gap-4 p-5 text-left min-w-0"><span className="text-xl">👤</span><span className="flex-1 min-w-0"><b className="block">{L.account}</b><span className="text-sm text-slate-500">{L.accountSub}</span></span><span className="font-black text-slate-400">›</span></button>
-              <button onClick={() => user ? setShowPasswordForm(v => !v) : navigate('login')} className="w-full flex items-center gap-4 p-5 text-left min-w-0"><span className="text-xl">🔒</span><span className="flex-1 min-w-0"><b className="block">{L.password}</b><span className="text-sm text-slate-500">{L.passwordSub}</span></span><span className="font-black text-slate-400">›</span></button>
+              <button onClick={() => navigate(user ? 'account' : 'login')} className="w-full flex items-center gap-4 p-5 text-left min-w-0"><span className="text-xl shrink-0">👤</span><span className="flex-1 min-w-0"><b className="block">{L.account}</b><span className="text-sm text-slate-500">{L.accountSub}</span></span><span className="shrink-0 font-black text-slate-400">›</span></button>
+              <button onClick={() => user ? setShowPasswordForm(v => !v) : navigate('login')} className="w-full flex items-center gap-4 p-5 text-left min-w-0"><span className="text-xl shrink-0">🔒</span><span className="flex-1 min-w-0"><b className="block">{L.password}</b><span className="text-sm text-slate-500">{L.passwordSub}</span></span><span className="shrink-0 font-black text-slate-400">›</span></button>
               {showPasswordForm && user && (
                 <form onSubmit={changePassword} className="p-5 bg-violet-50/60">
                   <div className="grid sm:grid-cols-2 gap-3">
@@ -2682,15 +2682,15 @@ export default function App() {
                   <button disabled={changingPassword} className="mt-3 bg-violet-700 text-white px-7 py-3 rounded-full font-extrabold disabled:opacity-40">{changingPassword ? 'Changing…' : '🔒 Change Password'}</button>
                 </form>
               )}
-              <div className="flex items-center gap-4 p-5 min-w-0"><span className="text-xl">🔔</span><span className="flex-1 min-w-0"><b className="block">{L.notifications}</b><span className="text-sm text-slate-500">Uploads &amp; payment updates on this device</span></span><button role="switch" aria-checked={notifications} aria-label="Notifications" onClick={() => setNotifications(!notifications)} className={`w-14 h-8 shrink-0 rounded-full p-1 transition ${notifications ? 'bg-violet-700' : 'bg-slate-300'}`}><span className={`block w-6 h-6 rounded-full bg-white transition ${notifications ? 'translate-x-6' : ''}`} /></button></div>
-              <div className="flex items-center gap-4 p-5 min-w-0"><span className="text-xl">🌙</span><span className="flex-1 min-w-0"><b className="block">{L.dark}</b><span className="text-sm text-slate-500">Deep purple night theme</span></span><button role="switch" aria-checked={darkMode} aria-label="Dark mode" onClick={() => setDarkMode(!darkMode)} className={`w-14 h-8 shrink-0 rounded-full p-1 transition ${darkMode ? 'bg-violet-700' : 'bg-slate-300'}`}><span className={`block w-6 h-6 rounded-full bg-white transition ${darkMode ? 'translate-x-6' : ''}`} /></button></div>
-              <div className="flex items-center gap-4 p-5 min-w-0"><span className="text-xl">🌐</span><span className="flex-1 min-w-0"><b className="block">{L.language}</b><span className="text-sm text-slate-500">English only</span></span><span className="shrink-0 px-3 py-2 rounded-full bg-violet-50 font-bold">English</span></div>
+              <div className="flex items-center gap-4 p-5 min-w-0"><span className="text-xl shrink-0">🔔</span><span className="flex-1 min-w-0"><b className="block">{L.notifications}</b><span className="text-sm text-slate-500">Uploads &amp; payment updates on this device</span></span><button role="switch" aria-checked={notifications} aria-label="Notifications" onClick={() => setNotifications(!notifications)} className={`w-14 h-8 shrink-0 rounded-full p-1 transition ${notifications ? 'bg-violet-700' : 'bg-slate-300'}`}><span className={`block w-6 h-6 rounded-full bg-white transition ${notifications ? 'translate-x-6' : ''}`} /></button></div>
+              <div className="flex items-center gap-4 p-5 min-w-0"><span className="text-xl shrink-0">🌙</span><span className="flex-1 min-w-0"><b className="block">{L.dark}</b><span className="text-sm text-slate-500">Deep purple night theme</span></span><button role="switch" aria-checked={darkMode} aria-label="Dark mode" onClick={() => setDarkMode(!darkMode)} className={`w-14 h-8 shrink-0 rounded-full p-1 transition ${darkMode ? 'bg-violet-700' : 'bg-slate-300'}`}><span className={`block w-6 h-6 rounded-full bg-white transition ${darkMode ? 'translate-x-6' : ''}`} /></button></div>
+              <div className="flex items-center gap-4 p-5 min-w-0"><span className="text-xl shrink-0">🌐</span><span className="flex-1 min-w-0"><b className="block">{L.language}</b><span className="text-sm text-slate-500">English only</span></span><span className="shrink-0 px-3 py-2 rounded-full bg-violet-50 font-bold">English</span></div>
               <InstallAppButton variant="row" />
             </div>
 
             <div className="bg-white rounded-[2rem] shadow-soft mt-4 overflow-hidden divide-y divide-violet-50 w-full max-w-none">
-              <a href={TELEGRAM} target="_blank" rel="noreferrer" className="flex items-center gap-4 p-5 min-w-0"><span className="text-xl">❓</span><span className="flex-1 min-w-0"><b className="block">{L.help}</b><span className="text-sm text-slate-500">{L.helpSub} · Telegram @StudyHubOwner</span></span><span className="font-black text-slate-400">›</span></a>
-              <button onClick={() => setShowFeedback(v => !v)} className="w-full flex items-center gap-4 p-5 text-left min-w-0"><span className="text-xl">✉️</span><span className="flex-1 min-w-0"><b className="block">{L.feedback}</b><span className="text-sm text-slate-500">{L.feedbackSub}</span></span><span className="font-black text-slate-400">›</span></button>
+              <a href={TELEGRAM} target="_blank" rel="noreferrer" className="flex items-center gap-4 p-5 min-w-0"><span className="text-xl shrink-0">❓</span><span className="flex-1 min-w-0"><b className="block">{L.help}</b><span className="text-sm text-slate-500">{L.helpSub} · Telegram @StudyHubOwner</span></span><span className="shrink-0 font-black text-slate-400">›</span></a>
+              <button onClick={() => setShowFeedback(v => !v)} className="w-full flex items-center gap-4 p-5 text-left min-w-0"><span className="text-xl shrink-0">✉️</span><span className="flex-1 min-w-0"><b className="block">{L.feedback}</b><span className="text-sm text-slate-500">{L.feedbackSub}</span></span><span className="shrink-0 font-black text-slate-400">›</span></button>
               {showFeedback && (
                 <form className="p-5 bg-violet-50/60" onSubmit={e => { e.preventDefault();
                   window.location.href = `mailto:studyhubowner@gmail.com?subject=${encodeURIComponent('StudyHub Feedback')}&body=${encodeURIComponent(feedbackText)}`;
@@ -2702,8 +2702,8 @@ export default function App() {
                   </div>
                 </form>
               )}
-              <div className="flex items-center gap-4 p-5 min-w-0"><span className="text-xl">ℹ️</span><span className="flex-1 min-w-0"><b className="block">{L.about}</b><span className="text-sm text-slate-500">Notes • PYQs • Projects · App version 1.0.0</span></span><span className="font-black text-slate-400">›</span></div>
-              {user && <button onClick={async () => { await supabase?.auth.signOut(); setUser(null); setProfile(null); navigate('login'); setMsg('Logged out. See you soon!'); }} className="w-full flex items-center gap-4 p-5 text-left text-red-600 min-w-0"><span className="text-xl">↩️</span><b>{L.logout}</b></button>}
+              <div className="flex items-center gap-4 p-5 min-w-0"><span className="text-xl shrink-0">ℹ️</span><span className="flex-1 min-w-0"><b className="block">{L.about}</b><span className="text-sm text-slate-500">Notes • PYQs • Projects · App version 1.0.0</span></span><span className="shrink-0 font-black text-slate-400">›</span></div>
+              {user && <button onClick={async () => { await supabase?.auth.signOut(); setUser(null); setProfile(null); navigate('login'); setMsg('Logged out. See you soon!'); }} className="w-full flex items-center gap-4 p-5 text-left text-red-600 min-w-0"><span className="text-xl shrink-0">↩️</span><b>{L.logout}</b></button>}
             </div>
 
             <div className="mt-6 rounded-[2rem] overflow-hidden bg-[linear-gradient(180deg,#ede9fe,#c4b5fd)] text-center pt-8 pb-6 px-4 w-full">
@@ -2717,12 +2717,12 @@ export default function App() {
 
         {page === 'admin' && (
           <section className="py-6 sm:py-10 w-full max-w-none min-w-0 overflow-x-hidden">
-            <div className="flex flex-wrap items-center gap-3">
-              <div className="min-w-0">
-                <h2 className="text-3xl sm:text-4xl font-black text-violet-950">👑 Admin Dashboard</h2>
+            <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-3 min-w-0">
+              <div className="flex-1 min-w-0">
+                <h2 className="text-3xl sm:text-4xl font-black text-violet-950 leading-tight">👑 Admin Dashboard</h2>
                 <p className="text-sm text-slate-600 mt-1">Owner only · {ADMIN_EMAIL} · Manual UPI approval, catalogue, students, resources and support in one place.</p>
               </div>
-              {isAdmin && <button disabled={adminLoading} onClick={loadAdminDashboard} className="ml-auto px-5 py-2.5 rounded-full bg-violet-700 text-white font-extrabold shadow-soft disabled:opacity-40">{adminLoading ? 'Refreshing…' : '↻ Refresh All'}</button>}
+              {isAdmin && <button disabled={adminLoading} onClick={loadAdminDashboard} className="self-start sm:self-auto sm:ml-auto shrink-0 whitespace-nowrap px-5 py-2.5 rounded-full bg-violet-700 text-white font-extrabold shadow-soft disabled:opacity-40">{adminLoading ? 'Refreshing…' : '↻ Refresh All'}</button>}
             </div>
 
             {!isAdmin ? (
@@ -2741,7 +2741,7 @@ export default function App() {
                   ['students', '🎓 Students'], ['resources', '📚 Resources'], ['quiz', '🎯 Quiz'], ['doubts', '🙋 Doubts'], ['notifications', '🔔 Notifications'], ['messages', `✉️ Messages${adminOverview.unread ? ` (${adminOverview.unread})` : ''}`],
                 ].map(([key, label]) => (
                   <button key={key} role="tab" aria-selected={adminTab === key} onClick={() => setAdminTab(key)}
-                    className={`shrink-0 px-4 sm:px-5 py-2.5 rounded-full font-extrabold text-sm shadow-sm ${adminTab === key ? 'bg-gradient-to-r from-violet-800 to-fuchsia-600 text-white' : 'bg-white text-violet-900 border border-violet-100'}`}>
+                    className={`shrink-0 whitespace-nowrap px-4 sm:px-5 py-2.5 rounded-full font-extrabold text-sm shadow-sm ${adminTab === key ? 'bg-gradient-to-r from-violet-800 to-fuchsia-600 text-white' : 'bg-white text-violet-900 border border-violet-100'}`}>
                     {label}
                   </button>
                 ))}
@@ -2981,9 +2981,9 @@ export default function App() {
                       <div className="flex flex-wrap items-center gap-2"><b className="text-2xl tracking-wide break-all">{couponRow.code}</b><span className={`ml-auto px-2.5 py-1 rounded-full text-[11px] font-black ${couponRow.active ? 'bg-emerald-100' : 'bg-slate-200'}`}>{couponRow.active ? 'ACTIVE' : 'INACTIVE'}</span></div>
                       <p className="text-slate-600 mt-2"><b>{couponRow.percent_off}% off</b> · {couponRow.applies_to === 'all' ? 'everything' : 'bundles only'}</p>
                       <div className="grid grid-cols-3 gap-2 mt-4">
-                        <button onClick={() => editCoupon(couponRow)} className="py-2.5 rounded-full bg-violet-700 text-white font-extrabold text-sm">✏️ Edit</button>
-                        <button disabled={adminBusy === `coupon-${couponRow.code}`} onClick={() => toggleCoupon(couponRow)} className="py-2.5 rounded-full bg-violet-100 font-extrabold text-sm disabled:opacity-40">{couponRow.active ? 'Disable' : 'Enable'}</button>
-                        <button disabled={adminBusy === `coupon-${couponRow.code}`} onClick={() => deleteCoupon(couponRow)} className="py-2.5 rounded-full bg-pink-100 text-pink-700 font-extrabold text-sm disabled:opacity-40">🗑️ Delete</button>
+                        <button onClick={() => editCoupon(couponRow)} className="min-w-0 px-1 py-2.5 rounded-full bg-violet-700 text-white font-extrabold text-sm whitespace-nowrap">✏️ Edit</button>
+                        <button disabled={adminBusy === `coupon-${couponRow.code}`} onClick={() => toggleCoupon(couponRow)} className="min-w-0 px-1 py-2.5 rounded-full bg-violet-100 font-extrabold text-sm whitespace-nowrap disabled:opacity-40">{couponRow.active ? 'Disable' : 'Enable'}</button>
+                        <button disabled={adminBusy === `coupon-${couponRow.code}`} onClick={() => deleteCoupon(couponRow)} className="min-w-0 px-1 py-2.5 rounded-full bg-pink-100 text-pink-700 font-extrabold text-sm whitespace-nowrap disabled:opacity-40">🗑️ Delete</button>
                       </div>
                     </div>
                   ))}
@@ -3120,25 +3120,25 @@ export default function App() {
                 {quizNeedsMigration && <p className="mt-3 bg-amber-50 border border-amber-200 text-amber-900 rounded-3xl p-4 text-sm font-semibold">Run migrations <code>0010_quiz_doubts_auth.sql</code> + <code>0011_quiz_departments.sql</code> + <code>0012_quiz_random_20.sql</code> to save catalogue/questions/attempts in Supabase. Generated sample questions stay local and merge with admin questions.</p>}
                 <form onSubmit={saveQuizQuestion} className="bg-white rounded-[2rem] shadow-soft p-4 sm:p-6 mt-4">
                   <h4 className="font-black text-lg">{quizForm.id ? 'Edit Question' : 'Add Question'}</h4>
-                  <div className="flex flex-wrap gap-2 mt-3">
-                    <select aria-label="Department" value={quizForm.department} onChange={e => { const department = e.target.value; const subs = quizSubjectsFor(department, quizForm.semester); setQuizForm({ ...quizForm, department, subject: subs[0] || quizForm.subject }); }} className="border rounded-full px-4 py-2.5 font-bold bg-white">
+                  <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2 mt-3 min-w-0">
+                    <select aria-label="Department" value={quizForm.department} onChange={e => { const department = e.target.value; const subs = quizSubjectsFor(department, quizForm.semester); setQuizForm({ ...quizForm, department, subject: subs[0] || quizForm.subject }); }} className="w-full sm:w-auto min-w-0 border rounded-full px-4 py-2.5 font-bold bg-white">
                       <option value="All">🎓 All Departments</option>
                       {QUIZ_DEPARTMENTS.map(d => <option key={d} value={d}>{QUIZ_CATALOG[d].icon} {d} — {QUIZ_CATALOG[d].name}</option>)}
                     </select>
-                    <select aria-label="Semester" value={quizForm.semester} onChange={e => { const semester = e.target.value; const subs = quizSubjectsFor(quizForm.department, semester); setQuizForm({ ...quizForm, semester, subject: subs.includes(quizForm.subject) ? quizForm.subject : (subs[0] || quizForm.subject) }); }} className="border rounded-full px-4 py-2.5 font-bold bg-white">
+                    <select aria-label="Semester" value={quizForm.semester} onChange={e => { const semester = e.target.value; const subs = quizSubjectsFor(quizForm.department, semester); setQuizForm({ ...quizForm, semester, subject: subs.includes(quizForm.subject) ? quizForm.subject : (subs[0] || quizForm.subject) }); }} className="w-full sm:w-auto min-w-0 border rounded-full px-4 py-2.5 font-bold bg-white">
                       {[1,2,3,4,5,6,7,8].map(x => <option key={x} value={x}>Semester {x}</option>)}
                     </select>
-                    <select aria-label="Subject" value={quizForm.subject} onChange={e => setQuizForm({ ...quizForm, subject: e.target.value })} className="border rounded-full px-4 py-2.5 font-bold bg-white max-w-full">
+                    <select aria-label="Subject" value={quizForm.subject} onChange={e => setQuizForm({ ...quizForm, subject: e.target.value })} className="w-full sm:w-auto min-w-0 border rounded-full px-4 py-2.5 font-bold bg-white max-w-full">
                       {[...new Set([quizForm.subject, ...quizSubjectsFor(quizForm.department, quizForm.semester)])].map(x => <option key={x} value={x}>{x}</option>)}
                     </select>
-                    <input aria-label="Custom subject" value={quizForm.customSubject || ''} onChange={e => setQuizForm({ ...quizForm, customSubject: e.target.value })} placeholder="Custom subject (optional)" className="border rounded-full px-4 py-2.5 font-bold bg-white" />
-                    <select aria-label="Board" value={quizForm.board} onChange={e => setQuizForm({ ...quizForm, board: e.target.value })} className="border rounded-full px-4 py-2.5 font-bold bg-white">
+                    <input aria-label="Custom subject" value={quizForm.customSubject || ''} onChange={e => setQuizForm({ ...quizForm, customSubject: e.target.value })} placeholder="Custom subject (optional)" className="w-full sm:w-auto min-w-0 border rounded-full px-4 py-2.5 font-bold bg-white" />
+                    <select aria-label="Board" value={quizForm.board} onChange={e => setQuizForm({ ...quizForm, board: e.target.value })} className="w-full sm:w-auto min-w-0 border rounded-full px-4 py-2.5 font-bold bg-white">
                       {['Both', 'MSBTE', 'DBATU'].map(x => <option key={x}>{x}</option>)}
                     </select>
-                    <select aria-label="Difficulty" value={quizForm.difficulty} onChange={e => setQuizForm({ ...quizForm, difficulty: e.target.value })} className="border rounded-full px-4 py-2.5 font-bold bg-white">
+                    <select aria-label="Difficulty" value={quizForm.difficulty} onChange={e => setQuizForm({ ...quizForm, difficulty: e.target.value })} className="w-full sm:w-auto min-w-0 border rounded-full px-4 py-2.5 font-bold bg-white">
                       {['easy','medium','hard'].map(x => <option key={x}>{x}</option>)}
                     </select>
-                    <label className="flex items-center gap-2 font-bold bg-violet-50 px-4 py-2.5 rounded-full">
+                    <label className="col-span-2 sm:col-span-1 flex items-center justify-center sm:justify-start gap-2 font-bold bg-violet-50 px-4 py-2.5 rounded-full">
                       <input type="checkbox" checked={quizForm.published} onChange={e => setQuizForm({ ...quizForm, published: e.target.checked })} /> Published
                     </label>
                   </div>
@@ -3164,13 +3164,13 @@ export default function App() {
                     <button type="button" onClick={() => navigate('quiz')} className="px-6 py-3 rounded-full bg-violet-100 font-extrabold">Preview Quiz</button>
                   </div>
                 </form>
-                <div className="flex flex-wrap gap-2 mt-4">
-                  <input value={adminQuizSearch} onChange={e => setAdminQuizSearch(e.target.value)} placeholder="🔍 Search question / subject…" className="flex-1 min-w-[200px] border border-violet-100 rounded-full px-5 py-2.5 bg-white font-semibold" />
-                  <select aria-label="Filter department" value={adminQuizDept} onChange={e => setAdminQuizDept(e.target.value)} className="border rounded-full px-4 py-2.5 font-bold bg-white">
+                <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2 mt-4 min-w-0">
+                  <input value={adminQuizSearch} onChange={e => setAdminQuizSearch(e.target.value)} placeholder="🔍 Search question / subject…" className="col-span-2 sm:col-span-1 flex-1 min-w-0 border border-violet-100 rounded-full px-5 py-2.5 bg-white font-semibold" />
+                  <select aria-label="Filter department" value={adminQuizDept} onChange={e => setAdminQuizDept(e.target.value)} className="w-full sm:w-auto min-w-0 border rounded-full px-4 py-2.5 font-bold bg-white">
                     <option value="All">All Departments</option>
                     {QUIZ_DEPARTMENTS.map(d => <option key={d} value={d}>{d}</option>)}
                   </select>
-                  <select aria-label="Filter semester" value={adminQuizSem} onChange={e => setAdminQuizSem(e.target.value)} className="border rounded-full px-4 py-2.5 font-bold bg-white">
+                  <select aria-label="Filter semester" value={adminQuizSem} onChange={e => setAdminQuizSem(e.target.value)} className="w-full sm:w-auto min-w-0 border rounded-full px-4 py-2.5 font-bold bg-white">
                     <option value="All">Semester: All</option>
                     {[1,2,3,4,5,6,7,8].map(x => <option key={x} value={x}>Semester {x}</option>)}
                   </select>
@@ -3270,10 +3270,10 @@ export default function App() {
       </main>
 
       <footer className="w-full max-w-none border-t bg-white/80">
-        <div className="w-full max-w-none lg:max-w-6xl mx-auto px-4 py-6 flex flex-wrap gap-3 items-center text-sm">
+        <div className="w-full max-w-none lg:max-w-6xl mx-auto px-4 py-6 flex flex-col sm:flex-row sm:flex-wrap gap-3 sm:items-center text-sm min-w-0">
           <img src="/icon.svg" alt="" className="w-7 h-7 rounded-lg" /><b>StudyHub</b>
           <span className="text-slate-500">Premium notes, IMP questions &amp; projects for MSBTE &amp; DBATU.</span>
-          <span className="ml-auto flex flex-wrap gap-4 font-semibold max-w-full min-w-0 break-words [overflow-wrap:anywhere]">
+          <span className="sm:ml-auto flex flex-col min-[430px]:flex-row flex-wrap gap-2 min-[430px]:gap-4 font-semibold max-w-full min-w-0 break-words [overflow-wrap:anywhere]">
             <a href="mailto:studyhubowner@gmail.com">studyhubowner@gmail.com</a>
             <a href={TELEGRAM} target="_blank" rel="noreferrer">✈️ Telegram @StudyHubOwner</a>
           </span>
@@ -3281,18 +3281,18 @@ export default function App() {
         <div className="text-center text-xs text-slate-400 pb-5">© {new Date().getFullYear()} StudyHub · <button onClick={() => navigate('privacy')} className="hover:text-violet-700">Privacy</button> · <button onClick={() => navigate('terms')} className="hover:text-violet-700">Terms</button> · Refund</div>
       </footer>
 
-      <a href={TELEGRAM} target="_blank" rel="noreferrer" aria-label="Telegram support" className="fixed bottom-24 md:bottom-5 right-4 md:right-5 w-12 h-12 md:w-14 md:h-14 rounded-full bg-sky-500 text-white text-xl md:text-2xl flex items-center justify-center shadow-soft z-50">✈️</a>
-      <nav aria-label="Main" className="md:hidden fixed bottom-0 inset-x-0 z-50 bg-white/95 backdrop-blur-xl border-t border-violet-100 px-2 pt-2 pb-[max(.5rem,env(safe-area-inset-bottom))] grid grid-cols-5 shadow-[0_-10px_35px_rgba(76,29,149,.12)]">
-        {[['home','🏠','Home',()=>navigate('home')],['pyq','📝','PYQs',()=>goLibrary('pyq')],['notes','📚','Notes',()=>goLibrary('notes')],['micro','💻','Projects',()=>goLibrary('micro')],['account','👤','Profile',()=>navigate(user?'account':'login')]].map(([key,icon,label,action])=>{const active=(key==='home'&&page==='home')||(page==='library'&&section===key)||(key==='account'&&(page==='account'||page==='login'||page==='settings'||page==='downloads')); return <button key={key} onClick={action} className={`py-1.5 rounded-2xl text-[11px] font-extrabold ${active?'text-violet-700 bg-violet-100':'text-slate-500'}`}><span className="block text-xl leading-6">{icon}</span>{label}</button>;})}
+      <a href={TELEGRAM} target="_blank" rel="noreferrer" aria-label="Telegram support" className="fixed bottom-28 md:bottom-5 right-4 md:right-5 w-12 h-12 md:w-14 md:h-14 rounded-full bg-sky-500 text-white text-xl md:text-2xl flex items-center justify-center shadow-soft z-40">✈️</a>
+      <nav aria-label="Main" className="md:hidden fixed bottom-0 inset-x-0 z-50 bg-white/95 backdrop-blur-xl border-t border-violet-100 px-1.5 pt-2 pb-[calc(.65rem+env(safe-area-inset-bottom))] grid grid-cols-5 gap-1 shadow-[0_-10px_35px_rgba(76,29,149,.12)]">
+        {[['home','🏠','Home',()=>navigate('home')],['pyq','📝','PYQs',()=>goLibrary('pyq')],['notes','📚','Notes',()=>goLibrary('notes')],['micro','💻','Projects',()=>goLibrary('micro')],['account','👤','Profile',()=>navigate(user?'account':'login')]].map(([key,icon,label,action])=>{const active=(key==='home'&&page==='home')||(page==='library'&&section===key)||(key==='account'&&(page==='account'||page==='login'||page==='settings'||page==='downloads')); return <button key={key} onClick={action} aria-current={active ? 'page' : undefined} className={`min-w-0 min-h-[58px] px-1 py-1.5 rounded-2xl flex flex-col items-center justify-center gap-0.5 text-[11px] leading-[14px] font-extrabold whitespace-nowrap [overflow-wrap:normal] ${active?'text-violet-700 bg-violet-100':'text-slate-500'}`}><span aria-hidden="true" className="h-6 flex items-center justify-center text-xl leading-6">{icon}</span><span className="block leading-[14px]">{label}</span></button>;})}
       </nav>
       {resourceDetail && (
         <div className="fixed inset-0 z-[60] bg-violet-950/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={()=>setResourceDetail(null)}>
-          <div className="bg-white w-full max-w-lg min-w-0 overflow-x-hidden max-h-[92vh] overflow-y-auto rounded-t-[2rem] sm:rounded-[2rem] p-5" onClick={e=>e.stopPropagation()}>
-            <div className="flex items-center gap-3"><button onClick={()=>setResourceDetail(null)} className="w-10 h-10 rounded-full bg-violet-50 font-black">←</button><h3 className="text-xl font-black">PDF Details</h3><button onClick={()=>shareResources(resourceDetail.title)} className="ml-auto w-10 h-10 rounded-full bg-violet-50">🔗</button></div>
+          <div className="bg-white w-full max-w-lg min-w-0 overflow-x-hidden max-h-[calc(100dvh-env(safe-area-inset-bottom))] sm:max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-t-[2rem] sm:rounded-[2rem] p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:pb-5" onClick={e=>e.stopPropagation()}>
+            <div className="flex items-center gap-3"><button aria-label="Close PDF details" onClick={()=>setResourceDetail(null)} className="w-10 h-10 shrink-0 rounded-full bg-violet-50 font-black">←</button><h3 className="flex-1 min-w-0 text-xl font-black">PDF Details</h3><button aria-label="Share PDF" onClick={()=>shareResources(resourceDetail.title)} className="ml-auto shrink-0 w-10 h-10 rounded-full bg-violet-50">🔗</button></div>
             <div className="mt-5 mx-auto max-w-[240px] aspect-[3/4] rounded-3xl bg-[linear-gradient(160deg,#fff,#ede9fe_55%,#c4b5fd)] border border-violet-100 shadow-soft p-5 flex flex-col"><span className="w-12 h-14 rounded-2xl bg-red-50 text-red-600 font-black text-xs flex items-center justify-center">PDF</span><b className="mt-5 max-w-full min-w-0 text-lg leading-snug break-words [overflow-wrap:anywhere] line-clamp-5">{cleanDisplayTitle(resourceDetail.title)}</b><span className="max-w-full break-words [overflow-wrap:anywhere] line-clamp-3 text-sm text-slate-500 mt-2">{cleanDisplaySubject(resourceDetail.subject,resourceDetail.title)}</span><span className="mt-auto text-xs font-bold text-violet-700">StudyHub · Free Resource</span></div>
             <h4 className="font-black text-lg mt-5 max-w-full min-w-0 break-words [overflow-wrap:anywhere]">{cleanDisplayTitle(resourceDetail.title)}</h4>
             <div className="mt-3 space-y-2 text-sm text-slate-600">
-              {[['🏫 Board',resourceDetail.board],['🎓 Department',resourceDetail.department],['📅 Semester',resourceDetail.semester?`Semester ${resourceDetail.semester}`:''],['📝 Session / Year',[resourceDetail.session,resourceDetail.academic_year].filter(Boolean).join(' ')],['📖 Unit',resourceDetail.unit],['💾 Size',resourceDetail.size_bytes?`${(resourceDetail.size_bytes/1048576).toFixed(1)} MB`:''],['🗓️ Added',resourceDetail.synced_at?fmtDate(resourceDetail.synced_at):'']].filter(([,v])=>v).map(([k,v])=><div key={k} className="flex gap-3 max-w-full min-w-0"><span className="w-32 sm:w-36 shrink-0 font-bold text-slate-500">{k}</span><span className="flex-1 min-w-0 max-w-full break-words [overflow-wrap:anywhere]">{v}</span></div>)}
+              {[['🏫 Board',resourceDetail.board],['🎓 Department',resourceDetail.department],['📅 Semester',resourceDetail.semester?`Semester ${resourceDetail.semester}`:''],['📝 Session / Year',[resourceDetail.session,resourceDetail.academic_year].filter(Boolean).join(' ')],['📖 Unit',resourceDetail.unit],['💾 Size',resourceDetail.size_bytes?`${(resourceDetail.size_bytes/1048576).toFixed(1)} MB`:''],['🗓️ Added',resourceDetail.synced_at?fmtDate(resourceDetail.synced_at):'']].filter(([,v])=>v).map(([k,v])=><div key={k} className="flex gap-3 max-w-full min-w-0"><span className="w-28 min-[430px]:w-32 sm:w-36 shrink-0 font-bold text-slate-500">{k}</span><span className="flex-1 min-w-0 max-w-full break-words [overflow-wrap:anywhere]">{v}</span></div>)}
             </div>
             <div className="grid grid-cols-[1fr_auto_auto] gap-2 mt-6">
               <a className="text-center bg-violet-700 text-white py-3.5 rounded-full font-black" href={`https://drive.google.com/uc?export=download&id=${resourceDetail.drive_file_id}`}>⬇️ Download PDF</a>
@@ -3304,16 +3304,16 @@ export default function App() {
       )}
 
       {viewer && (
-        <div className="fixed inset-0 z-[60] bg-black/70 flex items-center justify-center p-3" onContextMenu={e => e.preventDefault()}>
-          <div className="bg-white rounded-3xl max-w-3xl w-full max-h-[92vh] overflow-auto viewer-print-block">
+        <div className="fixed inset-0 z-[60] bg-black/70 flex items-center justify-center p-2 sm:p-3" onContextMenu={e => e.preventDefault()}>
+          <div className="bg-white rounded-3xl max-w-3xl w-full min-w-0 max-h-[calc(100dvh-1rem)] sm:max-h-[calc(100dvh-1.5rem)] overflow-auto viewer-print-block">
             <div className="flex items-center gap-3 p-4 border-b sticky top-0 bg-white">
               <b className="flex-1 min-w-0 max-w-full break-words [overflow-wrap:anywhere] line-clamp-2">{cleanDisplayTitle(viewer.item.title)}</b>
-              <span className="text-xs font-bold text-violet-600">👀 View-only inside StudyHub</span>
-              <button onClick={() => setViewer(null)} className="px-4 py-1.5 rounded-full bg-pink-100 font-bold">✕ Close</button>
+              <span className="hidden sm:inline shrink-0 text-xs font-bold text-violet-600">👀 View-only inside StudyHub</span>
+              <button onClick={() => setViewer(null)} className="shrink-0 whitespace-nowrap px-4 py-1.5 rounded-full bg-pink-100 font-bold">✕ Close</button>
             </div>
             <div className="relative no-select">
               {viewer.url
-                ? <iframe title="viewer" src={viewer.url} className="w-full h-[70vh]" />
+                ? <iframe title="viewer" src={viewer.url} className="w-full h-[62dvh] sm:h-[70dvh]" />
                 : <div className="p-6"><Cover item={viewer.item} large /><p className="mt-4 text-slate-600">{viewer.note}</p></div>}
               <div className="pointer-events-none absolute inset-0 flex items-center justify-center rotate-[-24deg] text-violet-600/25 font-extrabold text-xl text-center px-6">
                 {user?.email || 'StudyHub Student'} · StudyHub
@@ -3334,10 +3334,10 @@ function ProductCard({ p, onAdd, onView }) {
       <div className="font-extrabold mt-3 leading-tight max-w-full min-w-0 break-words [overflow-wrap:anywhere] line-clamp-3">{cleanDisplayTitle(p.title)}</div>
       <div className="text-xs text-slate-500 max-w-full break-words [overflow-wrap:anywhere] line-clamp-2">{p.board} · {p.department} · Sem {p.semester} · {p.type}</div>
       <div className="text-sm mt-1">⭐ {p.rating || 4.9} · {(p.sales || 0).toLocaleString('en-IN')} students</div>
-      <div className="mt-2 flex items-baseline gap-2"><span className="text-xl font-extrabold">{inr(p.price)}</span>{p.original_price && <s className="text-slate-400 text-sm">{inr(p.original_price)}</s>}</div>
-      <div className="mt-auto pt-3 grid grid-cols-2 gap-2">
-        <button onClick={() => onView(p)} className="min-w-0 max-w-full break-words py-2 px-2 rounded-full bg-violet-100 font-bold text-sm">👀 View</button>
-        <button onClick={() => onAdd(p.id)} className="min-w-0 max-w-full break-words py-2 px-2 rounded-full bg-violet-600 text-white font-bold text-sm">Add to Cart</button>
+      <div className="mt-2 flex flex-wrap items-baseline gap-x-2 gap-y-1"><span className="text-xl font-extrabold">{inr(p.price)}</span>{p.original_price && <s className="text-slate-400 text-sm">{inr(p.original_price)}</s>}</div>
+      <div className="mt-auto pt-3 grid grid-cols-1 min-[400px]:grid-cols-2 gap-2">
+        <button onClick={() => onView(p)} className="min-w-0 max-w-full whitespace-nowrap py-2 px-2 rounded-full bg-violet-100 font-bold text-sm text-center">👀 View</button>
+        <button onClick={() => onAdd(p.id)} className="min-w-0 max-w-full whitespace-nowrap py-2 px-2 rounded-full bg-violet-600 text-white font-bold text-sm text-center">Add to Cart</button>
       </div>
     </div>
   );
