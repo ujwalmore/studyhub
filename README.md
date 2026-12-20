@@ -93,6 +93,17 @@ settings yourself. **Never send secret keys in chat or commit them to GitHub.**
    local sample bank (`src/lib/quizBank.js`), merges real admin-added DB
    questions, and draws **20 random MCQs with shuffled options** for every
    subject attempt, requiz and Daily Mixed Quiz.
+3k. **SQL Editor** → paste and run
+   `supabase/migrations/0013_rewards_referrals_streaks.sql`
+   (Referral Rewards + Daily Streak Rewards: `daily_activity` table with
+   RLS, `record_daily_activity()` so students cannot forge streak days,
+   and `my_rewards_summary()` returning referral count/points, recent
+   referred sign-ups as display name + join date only, activity dates and
+   quiz totals). Smart Search Suggestions, the Important Questions
+   Predictor and Share/Invite work in the frontend without this migration;
+   streak/referral UI falls back to on-device data until 0013 runs.
+   Coupon rewards at 3/5/10 referred friends are requested by the student
+   and verified/sent by admin — no discount coupon is auto-created.
 4. **Authentication → Providers → Email**: enable. Keep “Confirm email” ON.
 5. **Project Settings → API**: copy **Project URL** and **anon public key**
    (frontend) and **service_role key** (server secret — never expose).

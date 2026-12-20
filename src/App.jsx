@@ -4,6 +4,7 @@ import { seedProducts, seedBundles, resourceSections } from './lib/seed.js';
 import { PAYMENT_QR_DATA_URI, PAYMENT_PAYEE } from './lib/paymentQr.js';
 import { QUIZ_DEPARTMENTS, QUIZ_CATALOG, DOUBT_SUBJECTS, seedQuizQuestions, expandedSeedQuizQuestions, expandQuizQuestionBank, randomQuizSet, readLastQuizSet, rememberQuizSet, QUIZ_QUESTIONS_PER_ATTEMPT, seedDoubts, quizStreak, makeReferralCode, quizSubjectsFor, quizQuestionMatches } from './lib/quizDoubts.js';
 import { isStandaloneApp, wasAppInstalled, isIosDevice, isIosSafari } from './lib/pwa.js';
+import { POPULAR_SEARCHES, readRecentSearches, rememberSearch, clearRecentSearches, REFERRAL_MILESTONES, referralProgress, STREAK_MILESTONES, recordLoginDay, streakStats, inviteLink, inviteMessage, whatsappShareUrl, telegramShareUrl, predictImportantQuestions } from './lib/growthFeatures.js';
 
 const inr = (n) => `₹${Number(n).toLocaleString('en-IN')}`;
 const TELEGRAM = 'https://t.me/StudyHubOwner';
@@ -186,13 +187,13 @@ export default function App() {
   const [cart, setCart] = useState(() => JSON.parse(localStorage.getItem('sh_cart') || '[]'));
   const [coupon, setCoupon] = useState('');
   const [user, setUser] = useState(null);
-  const [auth, setAuth] = useState({ fullName: '', email: '', password: '', confirm: '', referral: '' });
+  const [auth, setAuth] = useState({ fullName: '', email: '', password: '', confirm: '', referral: (urlParams.get('ref') || '').toUpperCase() });
   const [authReady, setAuthReady] = useState(!supabase);
   const [showPassword, setShowPassword] = useState(false);
   const [authBusy, setAuthBusy] = useState(false);
   const [msg, setMsg] = useState('');
   const [viewer, setViewer] = useState(null);
-  const [page, setPage] = useState(urlParams.get('section') ? 'library' : 'home');
+  const [page, setPage] = useState(urlParams.get('section') ? 'library' : urlParams.get('ref') ? 'signup' : 'home');
   const [payForm, setPayForm] = useState({ utr: '', payerName: '', payerPhone: '' });
   const [proofFile, setProofFile] = useState(null);
   const [submitting, setSubmitting] = useState(false);
@@ -299,6 +300,22 @@ export default function App() {
   const [openDoubtId, setOpenDoubtId] = useState(null);
   const [answerDrafts, setAnswerDrafts] = useState({});
   const [doubtsNeedsMigration, setDoubtsNeedsMigration] = useState(false);
+  // Smart Search / Referral Rewards / Predictor / Streak / Share (2,4,5,6,10)
+  const [recentSearches, setRecentSearches] = useState(() => readRecentSearches());
+  const [searchFocus, setSearchFocus] = useState('');
+  const [remoteSuggestions, setRemoteSuggestions] = useState([]);
+  const [suggestionsLoading, setSuggestionsLoading] = useState(false);
+  const [loginDays, setLoginDays] = useState([]);
+  const [rewardsSummary, setRewardsSummary] = useState(null);
+  const [rewardsNeedsMigration, setRewardsNeedsMigration] = useState(false);
+  const [rewardsLoading, setRewardsLoading] = useState(false);
+  const [predDepartment, setPredDepartment] = useState('CSE');
+  const [predSemester, setPredSemester] = useState('3');
+  const [predBoard, setPredBoard] = useState('All');
+  const [predSubject, setPredSubject] = useState('Data Structures & Algorithms');
+  const [predSubjectSearch, setPredSubjectSearch] = useState('');
+  const [prediction, setPrediction] = useState(null);
+  const [predictionLoading, setPredictionLoading] = useState(false);
   const pageStackRef = useRef([]);
   const pageRef = useRef(page);
   const sectionRef = useRef(section);
@@ -1009,7 +1026,13 @@ export default function App() {
     rememberQuizSet(quizSetKey(mode, department, semester, subject), set);
     return set;
   };
-  const myQuizStreak = quizStreak(quizAttempts);
+  const activityDayKeys = [...new Set([
+    ...loginDays,
+    ...(rewardsSummary?.activity_dates || []),
+    ...quizAttempts.map(a => String(a.quiz_date || a.created_at || '').slice(0, 10)),
+  ].filter(Boolean))];
+  const myStreak = streakStats(activityDayKeys);
+  const myQuizStreak = myStreak.current;
   async function loadQuiz() {
     if (!user) return;
     if (!supabase) { setQuizQuestions(expandedSeedQuizQuestions); return; }
@@ -1104,6 +1127,8 @@ export default function App() {
         loadQuiz();
       } else if (error && isAdmin) setQuizNeedsMigration(true);
     }
+    setLoginDays(recordLoginDay(user?.id));
+    if (supabase && user) supabase.rpc('record_daily_activity', { p_kind: 'quiz' }).then(() => loadRewardsSummary()).catch(() => {});
     setMsg(`🎯 Quiz submitted — you scored ${score}/${currentQuizSet.length}.`);
     window.scrollTo({ top: 0 });
   }
@@ -1237,6 +1262,209 @@ export default function App() {
       && (doubtStatus === 'All' || d.status === doubtStatus)
       && (!q || `${d.title} ${d.body} ${d.subject} ${d.author_name || ''}`.toLowerCase().includes(q));
   });
+
+
+  // ---------- Smart Search Suggestions (2) ----------
+  const rememberRecentSearch = (term) => setRecentSearches(prev => rememberSearch(term, prev));
+  useEffect(() => {
+    const term = query.trim().replace(/[,()]/g, ' ');
+    if (!supabase || !user || term.length < 2) { setRemoteSuggestions([]); setSuggestionsLoading(false); return; }
+    let cancelled = false;
+    setSuggestionsLoading(true);
+    const t = setTimeout(async () => {
+      const like = `%${term.split(/\s+/)[0]}%`;
+      const { data, error } = await supabase.from('resources')
+        .select('id,title,subject,section,board,semester,academic_year')
+        .eq('published', true)
+        .or(`title.ilike.${like},subject.ilike.${like}`)
+        .limit(6);
+      if (cancelled) return;
+      setSuggestionsLoading(false);
+      setRemoteSuggestions(error ? [] : (data || []));
+    }, 300);
+    return () => { cancelled = true; clearTimeout(t); };
+  }, [query, user?.id]);
+
+  function searchSuggestions() {
+    const term = query.trim().toLowerCase();
+    if (!term) {
+      return [
+        ...recentSearches.map(label => ({ key: `recent-${label}`, icon: '🕘', label, hint: 'Recent search', term: label, action: 'search' })),
+        ...POPULAR_SEARCHES.filter(x => !recentSearches.some(r => r.toLowerCase() === x.toLowerCase()))
+          .slice(0, 6).map(label => ({ key: `popular-${label}`, icon: '🔥', label, hint: 'Trending on StudyHub', term: label, action: 'search' })),
+      ].slice(0, 9);
+    }
+    const matches = (value) => String(value || '').toLowerCase().includes(term)
+      || term.split(/\s+/).every(word => String(value || '').toLowerCase().includes(word));
+    const seen = new Set();
+    const push = (list, item) => {
+      const key = item.label.toLowerCase();
+      if (!seen.has(key)) { seen.add(key); list.push(item); }
+    };
+    const out = [];
+    quizSubjectsFor('All', 'All').filter(matches).slice(0, 4)
+      .forEach(label => push(out, { key: `subject-${label}`, icon: '📚', label, hint: 'Subject · PYQs & notes', term: label, action: 'pyq' }));
+    products.filter(p => matches(`${p.title} ${p.type} ${p.board} sem ${p.semester}`)).slice(0, 3)
+      .forEach(p => push(out, { key: `product-${p.id}`, icon: p.emoji || '👑', label: cleanDisplayTitle(p.title), hint: `Premium · ${p.board} · Sem ${p.semester} · ${inr(p.price)}`, term: cleanDisplayTitle(p.title), action: 'browse' }));
+    bundles.filter(b => matches(`${b.title} sem ${b.semester}`)).slice(0, 2)
+      .forEach(b => push(out, { key: `bundle-${b.id}`, icon: '🎒', label: cleanDisplayTitle(b.title), hint: `Bundle · Sem ${b.semester} · ${inr(b.price)}`, term: cleanDisplayTitle(b.title), action: 'browse' }));
+    [...remoteSuggestions, ...resources].filter(r => matches(`${r.title} ${r.subject || ''}`)).slice(0, 4)
+      .forEach(r => push(out, {
+        key: `resource-${r.id}`, icon: r.section === 'notes' ? '📚' : r.section === 'micro' ? '💻' : '📝',
+        label: cleanDisplayTitle(r.title),
+        hint: [r.section === 'notes' ? 'Notes' : r.section === 'micro' ? 'Micro Project' : 'PYQ', r.board, r.semester ? `Sem ${r.semester}` : '', r.academic_year].filter(Boolean).join(' · '),
+        term: cleanDisplayTitle(r.title), action: r.section || 'pyq',
+      }));
+    POPULAR_SEARCHES.filter(matches).slice(0, 3)
+      .forEach(label => push(out, { key: `popular-${label}`, icon: '🔥', label, hint: 'Trending search', term: label, action: 'search' }));
+    return out.slice(0, 9);
+  }
+
+  function chooseSuggestion(item, context) {
+    rememberRecentSearch(item.term);
+    setQuery(item.term);
+    setSearchFocus('');
+    if (item.action === 'browse') navigate('browse');
+    else if (['pyq', 'notes', 'micro'].includes(item.action)) goLibrary(item.action);
+    else if (context === 'home') goLibrary(section);
+  }
+
+  // Rendered as a function (not a nested component) so the input keeps
+  // focus while typing instead of remounting on every keystroke.
+  const renderSmartSearch = ({ context, label, placeholder, className = '', inputClassName = '' }) => {
+    const open = searchFocus === context;
+    const suggestions = open ? searchSuggestions() : [];
+    return (
+      <div className={`relative min-w-0 ${className}`}>
+        <span aria-hidden="true" className="pointer-events-none absolute left-5 top-1/2 -translate-y-1/2 z-10">🔍</span>
+        <input aria-label={label} role="combobox" aria-expanded={open} aria-controls={`smart-search-${context}`}
+          value={query} autoComplete="off"
+          onFocus={() => setSearchFocus(context)}
+          onBlur={(e) => { if (!e.currentTarget.parentElement.contains(e.relatedTarget)) setTimeout(() => setSearchFocus(prev => prev === context ? '' : prev), 180); }}
+          onChange={e => { setQuery(e.target.value); setSearchFocus(context); }}
+          onKeyDown={e => {
+            if (e.key === 'Enter') { rememberRecentSearch(query); setSearchFocus(''); if (context === 'home') goLibrary(section); }
+            if (e.key === 'Escape') setSearchFocus('');
+          }}
+          placeholder={placeholder}
+          className={`w-full bg-white border border-violet-100 rounded-full pl-12 pr-5 py-4 shadow-sm outline-none focus:ring-4 focus:ring-violet-100 ${inputClassName}`} />
+        {open && (
+          <div id={`smart-search-${context}`} role="listbox" aria-label="Search suggestions"
+            className="smart-search-pop absolute left-0 right-0 top-[calc(100%+0.5rem)] z-30 bg-white rounded-3xl shadow-2xl border border-violet-100 p-2 max-h-[min(24rem,70dvh)] overflow-y-auto">
+            <div className="flex items-center gap-2 px-3 pt-2 pb-1">
+              <b className="text-sm text-violet-950">{query.trim() ? '✨ Smart suggestions' : '🕘 Recent & trending'}</b>
+              {suggestionsLoading && <span className="text-xs font-bold text-slate-400">Searching…</span>}
+              {!query.trim() && recentSearches.length > 0 && (
+                <button type="button" onClick={() => setRecentSearches(clearRecentSearches())}
+                  className="ml-auto text-xs font-black text-pink-600">Clear recent</button>
+              )}
+            </div>
+            {suggestions.map(item => (
+              <button key={item.key} type="button" role="option" aria-selected="false"
+                onClick={() => chooseSuggestion(item, context)}
+                className="w-full flex items-center gap-3 text-left px-3 py-2.5 rounded-2xl hover:bg-violet-50 active:bg-violet-100 min-w-0">
+                <span aria-hidden="true" className="w-10 h-10 shrink-0 rounded-2xl bg-violet-50 flex items-center justify-center text-lg">{item.icon}</span>
+                <span className="flex-1 min-w-0">
+                  <b className="block truncate text-[15px] text-violet-950">{item.label}</b>
+                  <span className="block truncate text-xs font-semibold text-slate-500">{item.hint}</span>
+                </span>
+                <span aria-hidden="true" className="shrink-0 font-black text-slate-300">›</span>
+              </button>
+            ))}
+            {!suggestions.length && (
+              <p className="px-3 py-4 text-sm font-semibold text-slate-500">
+                No suggestion yet — press Enter to search “{query.trim()}” in PYQs, notes and projects.
+              </p>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  // ---------- Referral / Streak Rewards + Share Invite (4, 6, 10) ----------
+  const myReferralCode = profile?.referral_code
+    || (user ? makeReferralCode(profile?.full_name || user.email, user.id) : '');
+  const myInviteLink = inviteLink(window.location.origin, myReferralCode);
+  const myInviteMessage = inviteMessage(window.location.origin, myReferralCode);
+  const referral = referralProgress(rewardsSummary?.referral_count || 0);
+  const quizPoints = Number(rewardsSummary?.quiz_points
+    ?? quizAttempts.reduce((sum, a) => sum + Number(a.score || 0), 0));
+  const totalRewardPoints = quizPoints + referral.points + myStreak.bonusPoints;
+
+  async function loadRewardsSummary() {
+    if (!supabase || !user) return;
+    setRewardsLoading(true);
+    const { data, error } = await supabase.rpc('my_rewards_summary');
+    setRewardsLoading(false);
+    if (error) { setRewardsNeedsMigration(true); return; }
+    setRewardsNeedsMigration(false);
+    if (data) setRewardsSummary(data);
+  }
+  useEffect(() => {
+    if (!user?.id) { setLoginDays([]); setRewardsSummary(null); return; }
+    setLoginDays(recordLoginDay(user.id));
+    if (supabase) {
+      supabase.rpc('record_daily_activity', { p_kind: 'login' })
+        .then(() => loadRewardsSummary()).catch(() => loadRewardsSummary());
+    }
+  }, [user?.id]);
+  useEffect(() => {
+    if (user && ['rewards', 'account', 'home'].includes(page)) loadRewardsSummary();
+  }, [page, user?.id]);
+
+  async function copyText(text, successMessage) {
+    try { await navigator.clipboard.writeText(text); setMsg(successMessage); }
+    catch { setMsg(text); }
+  }
+  async function shareStudyHub() {
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: 'StudyHub', text: myInviteMessage, url: myInviteLink });
+        setMsg('🎉 Thanks for sharing StudyHub!');
+        return;
+      }
+      throw new Error('no-share');
+    } catch (error) {
+      if (error?.name === 'AbortError') return;
+      await copyText(myInviteMessage, '🎁 Invite message copied — paste it anywhere to invite friends.');
+    }
+  }
+  const shareOnWhatsApp = () => window.open(whatsappShareUrl(myInviteMessage), '_blank', 'noopener,noreferrer');
+  const shareOnTelegram = () => window.open(telegramShareUrl(myInviteLink, myInviteMessage), '_blank', 'noopener,noreferrer');
+  function requestRewardCoupon() {
+    const text = encodeURIComponent(
+      `StudyHub Referral Reward Request\nName: ${profile?.full_name || displayName}\nEmail: ${user?.email || ''}\nReferral code: ${myReferralCode}\nFriends joined: ${referral.friends}\nReward points: ${referral.points}\nPlease verify and send my reward coupon.`);
+    window.open(`https://t.me/StudyHubOwner?text=${text}`, '_blank', 'noopener,noreferrer');
+    setMsg('Reward request opened in Telegram — send it to admin for verification.');
+  }
+
+  // ---------- Important Questions Predictor (5) ----------
+  async function loadPrediction() {
+    if (!user) return;
+    setPredictionLoading(true);
+    let rows = [];
+    if (supabase) {
+      let q = supabase.from('resources')
+        .select('title,subject,academic_year,session,semester,board,unit,section')
+        .eq('section', 'pyq').eq('published', true)
+        .eq('semester', Number(predSemester));
+      if (predBoard !== 'All') q = q.eq('board', predBoard);
+      const { data, error } = await q.order('academic_year', { ascending: false }).limit(500);
+      if (!error) rows = data || [];
+    }
+    setPrediction(predictImportantQuestions({
+      subject: predSubject, semester: predSemester, board: predBoard, resources: rows,
+    }));
+    setPredictionLoading(false);
+  }
+  useEffect(() => {
+    const subjects = quizSubjectsFor(predDepartment, predSemester);
+    if (subjects.length && !subjects.includes(predSubject)) setPredSubject(subjects[0]);
+  }, [predDepartment, predSemester]);
+  useEffect(() => {
+    if (user && page === 'predictor') loadPrediction();
+  }, [page, user?.id, predDepartment, predSemester, predBoard, predSubject]);
 
   async function signIn(e) {
     e.preventDefault();
@@ -1721,6 +1949,8 @@ export default function App() {
     ['💻', 'Project Builder', '1 project purchased or saved', projectsCount >= 1],
     ['🏆', 'Study Champion', '25 downloads / saved resources', downloadsCount >= 25],
     ['👑', 'Premium Learner', '3 premium purchases', myPurchases.length >= 3],
+    ['🔥', '7-Day Streak', 'Stay active 7 days in a row', myStreak.longest >= 7],
+    ['🎁', 'Referral Star', 'Invite 3 friends with your code', referral.friends >= 3],
   ];
   const L = SETTINGS_LABELS;
   const totalSpent = myOrders.filter(o => o.status === 'paid')
@@ -1858,7 +2088,7 @@ export default function App() {
           <img src="/icon.svg" alt="StudyHub" className="w-9 h-9 sm:w-10 sm:h-10 flex-none shrink-0 rounded-2xl shadow-soft" />
           <button onClick={() => navigate('home')} aria-label="StudyHub home" className="site-header-logo flex-none shrink-0 whitespace-nowrap [overflow-wrap:normal] [word-break:normal] text-[clamp(1.05rem,5.2vw,1.375rem)] sm:text-2xl leading-none font-black tracking-tight text-violet-950">Study<span className="text-violet-600">Hub</span></button>
           <nav aria-label="Desktop" className="site-header-nav ml-2 hidden min-w-0 flex-1 xl:flex items-center gap-0.5 overflow-x-auto no-scrollbar font-bold text-[13px] text-slate-600">
-            {[['home','Home'],['browse','Premium'],['library','Free Library'],['quiz','Daily Quiz'],['doubts','Doubts'],['downloads','My Library'],['account','Profile'],['settings','Settings']].map(([key,label]) => <button key={key} onClick={() => key==='library' ? goLibrary(section) : navigate(key)} className={`flex-none shrink-0 px-2.5 py-2 rounded-full whitespace-nowrap ${['downloads','account','settings'].includes(key) ? 'site-header-nav-secondary' : ''} ${page===key?'bg-violet-100 text-violet-700':'hover:bg-violet-50'}`}>{label}</button>)}
+            {[['home','Home'],['browse','Premium'],['library','Free Library'],['quiz','Daily Quiz'],['predictor','Predictor'],['doubts','Doubts'],['rewards','Rewards'],['downloads','My Library'],['account','Profile'],['settings','Settings']].map(([key,label]) => <button key={key} onClick={() => key==='library' ? goLibrary(section) : navigate(key)} className={`flex-none shrink-0 px-2.5 py-2 rounded-full whitespace-nowrap ${['predictor','rewards','downloads','account','settings'].includes(key) ? 'site-header-nav-secondary' : ''} ${page===key?'bg-violet-100 text-violet-700':'hover:bg-violet-50'}`}>{label}</button>)}
             {isAdmin && <button onClick={() => navigate('admin')} className="flex-none shrink-0 px-2.5 py-2 rounded-full whitespace-nowrap hover:bg-violet-50">Admin{adminOverview.pending ? ` (${adminOverview.pending})` : ''}</button>}
           </nav>
           <span title="Students online now" className="site-header-live ml-auto xl:ml-1 flex-none shrink-0 whitespace-nowrap px-2 sm:px-2.5 py-1.5 rounded-full bg-emerald-50 text-emerald-700 text-[11px] sm:text-xs leading-none font-black">🟢 {liveVisitors.toLocaleString('en-IN')} live</span>
@@ -1875,7 +2105,7 @@ export default function App() {
           <aside className="drawer-enter h-full w-[min(82vw,20rem)] bg-white p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] shadow-2xl overflow-y-auto" onClick={e => e.stopPropagation()}>
             <div className="flex items-center gap-3 min-w-0"><img src="/icon.svg" alt="" className="w-11 h-11 shrink-0 rounded-2xl" /><div className="min-w-0"><b className="block text-xl leading-tight whitespace-nowrap">StudyHub</b><div className="text-xs font-bold text-emerald-600">🟢 {liveVisitors.toLocaleString('en-IN')} live visitors</div></div><button aria-label="Close menu" onClick={() => setMenuOpen(false)} className="ml-auto w-9 h-9 rounded-full bg-violet-50 font-black">✕</button></div>
             <nav className="mt-6 space-y-1 font-extrabold">
-              {[['🏠 Home', () => navigate('home')], ['📝 PYQs', () => goLibrary('pyq')], ['📚 Notes', () => goLibrary('notes')], ['💻 Micro Projects', () => goLibrary('micro')], ['👑 Premium Paid Notes', () => navigate('browse')], ['🎯 Daily Quiz / MCQ', () => navigate('quiz')], ['🙋 Student Doubts', () => navigate('doubts')], ['🔖 My Library', () => navigate(user ? 'downloads' : 'login')], ['🛒 Cart', () => navigate('cart')], ['👤 Profile', () => navigate(user ? 'account' : 'login')], ['⚙️ Settings & Support', () => navigate('settings')], ...(isAdmin ? [['👑 Admin Dashboard', () => navigate('admin')]] : [])].map(([label, action]) => (
+              {[['🏠 Home', () => navigate('home')], ['📝 PYQs', () => goLibrary('pyq')], ['📚 Notes', () => goLibrary('notes')], ['💻 Micro Projects', () => goLibrary('micro')], ['👑 Premium Paid Notes', () => navigate('browse')], ['🎯 Daily Quiz / MCQ', () => navigate('quiz')], ['🔮 Important Questions Predictor', () => navigate('predictor')], ['🙋 Student Doubts', () => navigate('doubts')], ['🎁 Rewards & Invite Friends', () => navigate('rewards')], ['🔖 My Library', () => navigate(user ? 'downloads' : 'login')], ['🛒 Cart', () => navigate('cart')], ['👤 Profile', () => navigate(user ? 'account' : 'login')], ['⚙️ Settings & Support', () => navigate('settings')], ...(isAdmin ? [['👑 Admin Dashboard', () => navigate('admin')]] : [])].map(([label, action]) => (
                 <button key={label} onClick={action} className="w-full text-left px-4 py-3 rounded-2xl hover:bg-violet-50">{label}</button>
               ))}
             </nav>
@@ -1913,7 +2143,7 @@ export default function App() {
         {page !== 'home' && !['library', 'account', 'downloads', 'settings'].includes(page) && (
           <div className="flex items-center gap-2 sm:gap-3 pt-3 md:pt-4 min-w-0">
             <button onClick={goBack} aria-label="Back" className="w-10 h-10 shrink-0 rounded-full bg-white shadow-sm font-black text-lg">←</button>
-            {!['quiz', 'doubts', 'admin', 'cart'].includes(page) && <span className="hidden md:block flex-1 min-w-0 font-black text-violet-950 capitalize leading-tight line-clamp-2">{({ browse: 'Premium Paid Notes', library: section === 'pyq' ? 'PYQ Explorer' : section === 'notes' ? 'Notes Library' : 'Micro Projects', cart: 'Your Cart', login: 'Welcome Back', account: 'My Profile', downloads: 'My Downloads', settings: 'Settings & Support', admin: 'Admin Dashboard', quiz: 'Daily Quiz', doubts: 'Student Doubts', privacy: 'Privacy Policy', terms: 'Terms of Service' })[page] || page}</span>}
+            {!['quiz', 'doubts', 'admin', 'cart', 'predictor', 'rewards'].includes(page) && <span className="hidden md:block flex-1 min-w-0 font-black text-violet-950 capitalize leading-tight line-clamp-2">{({ browse: 'Premium Paid Notes', library: section === 'pyq' ? 'PYQ Explorer' : section === 'notes' ? 'Notes Library' : 'Micro Projects', cart: 'Your Cart', login: 'Welcome Back', account: 'My Profile', downloads: 'My Downloads', settings: 'Settings & Support', admin: 'Admin Dashboard', quiz: 'Daily Quiz', doubts: 'Student Doubts', predictor: 'Important Questions Predictor', rewards: 'Rewards & Invite Friends', privacy: 'Privacy Policy', terms: 'Terms of Service' })[page] || page}</span>}
             <span className="hidden md:inline-flex ml-auto shrink-0 whitespace-nowrap px-2.5 py-1.5 rounded-full bg-emerald-50 text-emerald-700 text-xs font-black">🟢 {liveVisitors.toLocaleString('en-IN')} live</span>
           </div>
         )}
@@ -1926,7 +2156,7 @@ export default function App() {
               <div className="flex-1 min-w-0"><h2 className="text-xl sm:text-2xl font-black leading-tight break-words [overflow-wrap:anywhere] line-clamp-2">Hi, {displayName}! 👋</h2><p className="text-sm text-slate-500">Keep Learning, Keep Growing!</p><p className="text-xs font-black text-emerald-600 mt-0.5">🟢 {liveVisitors.toLocaleString('en-IN')} live visitors</p></div>
               <button onClick={() => { setNotifOpen(true); loadNotifications(); }} aria-label="Notifications" className="relative ml-auto shrink-0 w-11 h-11 rounded-full bg-white shadow-sm text-xl">🔔{unreadNotifications > 0 && <span className="absolute -top-1 -right-1 min-w-5 h-5 px-1 rounded-full bg-pink-600 text-white text-[11px] font-black flex items-center justify-center">{unreadNotifications}</span>}</button>
             </div>
-            <div className="relative mt-4"><span aria-hidden="true" className="pointer-events-none absolute left-5 top-1/2 -translate-y-1/2">🔍</span><input aria-label="Search notes, PYQs and projects" value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>{if(e.key==='Enter') goLibrary(section);}} placeholder="Search for notes, PYQs, projects…" className="w-full bg-white border border-violet-100 rounded-full pl-12 pr-5 py-4 shadow-sm outline-none focus:ring-4 focus:ring-violet-100" /></div>
+            {renderSmartSearch({ context: 'home', label: 'Search notes, PYQs and projects', placeholder: 'Search notes, PYQs, projects… try DSA, Java, Sem 3', className: 'mt-4' })}
             <div className="w-full mt-4 bg-white rounded-3xl p-4 shadow-sm border border-violet-100 grid grid-cols-[3.5rem_minmax(0,1fr)] items-center gap-x-3 gap-y-3 min-w-0 sm:flex sm:gap-3">
               <img src="/icons/icon-192.png" alt="" className="w-14 h-14 rounded-3xl flex-none shrink-0 shadow-soft" />
               <div className="min-w-0 flex-1">
@@ -1939,9 +2169,17 @@ export default function App() {
               <span className="text-3xl shrink-0">👑</span><span className="flex-1 min-w-0"><b className="text-lg block leading-snug">StudyHub Premium</b><span className="block text-sm leading-relaxed text-violet-100">Ad-free · Early Access · More Resources</span></span><span className="text-2xl shrink-0">›</span>
             </button>
             <div className="stagger grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mt-4">
-              {[['📝','PYQs','Previous Year Question Papers',()=>goLibrary('pyq')],['📚','Notes','Subject-wise Study Notes',()=>goLibrary('notes')],['💻','Micro Projects','Mini & Academic Project Ideas',()=>goLibrary('micro')],['🔖','My Library','Saved & Downloaded Resources',()=>navigate('downloads')],['🎯','Daily Quiz','MCQ Practice · Streak & Leaderboard',()=>navigate('quiz')],['🙋','Student Doubts','Ask & Answer Doubts',()=>navigate('doubts')]].map(([icon,title,desc,action])=>(
+              {[['📝','PYQs','Previous Year Question Papers',()=>goLibrary('pyq')],['📚','Notes','Subject-wise Study Notes',()=>goLibrary('notes')],['💻','Micro Projects','Mini & Academic Project Ideas',()=>goLibrary('micro')],['🔖','My Library','Saved & Downloaded Resources',()=>navigate('downloads')],['🎯','Daily Quiz','MCQ Practice · Streak & Leaderboard',()=>navigate('quiz')],['🔮','IMP Predictor','Predicted important questions',()=>navigate('predictor')],['🙋','Student Doubts','Ask & Answer Doubts',()=>navigate('doubts')],['🎁','Rewards','Streak, referral & invite friends',()=>navigate('rewards')]].map(([icon,title,desc,action])=>(
                 <button key={title} onClick={action} type="button" className="single-tap min-w-0 h-full text-left bg-white rounded-3xl p-4 sm:p-5 shadow-sm border border-violet-50 transition active:scale-[.98]"><span className="w-11 h-11 rounded-2xl bg-violet-100 flex items-center justify-center text-2xl">{icon}</span><b className="block mt-3">{title}</b><span className="text-xs sm:text-sm text-slate-500">{desc}</span></button>
               ))}
+            </div>
+            <div className="grid sm:grid-cols-2 gap-3 mt-4">
+              <button type="button" onClick={() => navigate('rewards')} className="single-tap text-left rounded-3xl p-4 text-white bg-gradient-to-r from-orange-500 via-pink-500 to-violet-600 shadow-soft min-w-0">
+                <span className="flex items-center gap-3 min-w-0"><span className="text-3xl shrink-0">🔥</span><span className="flex-1 min-w-0"><b className="block">{myStreak.current} day streak · {totalRewardPoints} reward points</b><span className="block text-sm text-orange-50">{myStreak.activeToday ? 'Active today — keep it going!' : 'Open Daily Quiz today to keep your streak.'}{myStreak.next ? ` Next badge at ${myStreak.next.days} days.` : ''}</span></span><span className="text-2xl shrink-0">›</span></span>
+              </button>
+              <button type="button" onClick={() => navigate('predictor')} className="single-tap text-left rounded-3xl p-4 bg-white border border-violet-100 shadow-sm min-w-0">
+                <span className="flex items-center gap-3 min-w-0"><span className="w-11 h-11 shrink-0 rounded-2xl bg-fuchsia-100 flex items-center justify-center text-2xl">🔮</span><span className="flex-1 min-w-0"><b className="block text-violet-950">Important Questions Predictor</b><span className="block text-sm text-slate-500">See likely important topics for your subject & semester.</span></span><span className="text-2xl shrink-0 text-slate-300">›</span></span>
+              </button>
             </div>
             <div className="flex items-center mt-7 mb-3"><h2 className="min-w-0 text-xl font-black">Recent Uploads</h2><button onClick={()=>goLibrary(section)} className="ml-auto shrink-0 whitespace-nowrap text-violet-700 font-extrabold text-sm">View All →</button></div>
             <div className="stagger space-y-2">
@@ -2004,7 +2242,7 @@ export default function App() {
 
         {page === 'browse' && (<>
           <h2 className="text-3xl font-extrabold pt-4 pb-2">👑 Premium Paid Notes</h2><p className="text-slate-500 mb-4">All published paid notes, IMP questions, projects and bundles. Search by subject, semester or year.</p>
-          <input aria-label="Search premium notes" value={query} onChange={e => setQuery(e.target.value)} placeholder="Search subject, board, semester…" className="w-full border rounded-full px-5 py-3 bg-white" />
+          {renderSmartSearch({ context: 'browse', label: 'Search premium notes', placeholder: 'Search subject, board, semester…', inputClassName: 'py-3.5' })}
           <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2 mt-3 min-w-0">
             {[['Board', board, setBoard, ['All', 'MSBTE', 'DBATU']], ['Type', type, setType, ['All', 'Notes', 'IMP Questions', 'Mini Project', 'Micro Project']], ['Semester', sem, setSem, ['All', '1', '2', '3', '4', '5', '6', '7', '8']], ['Sort', sort, setSort, ['popular', 'price-low', 'price-high']]].map(([label, val, setter, opts]) => (
               <select key={label} aria-label={label} value={val} onChange={e => setter(e.target.value)} className="w-full sm:w-auto min-w-0 border rounded-full px-3 sm:px-4 py-2 bg-white font-semibold">
@@ -2062,7 +2300,7 @@ export default function App() {
           {section==='notes' && <div className="grid grid-cols-2 gap-1 bg-violet-100 p-1 rounded-full mt-4 w-full max-w-none sm:max-w-md">{[['subject','Subject-wise'],['unit','Unit-wise']].map(([k,label])=><button key={k} onClick={()=>{setNotesMode(k); if(k==='unit') setResSort('sem');}} className={`min-w-0 px-1 py-2.5 rounded-full font-extrabold text-sm ${notesMode===k?'bg-violet-700 text-white shadow':'text-violet-800'}`}>{label}</button>)}</div>}
           {section==='notes' && notesMode==='unit' && <div className="flex gap-2 overflow-x-auto no-scrollbar mt-3 pb-1">{['All Units','Unit 1','Unit 2','Unit 3','Unit 4','Unit 5','Unit 6'].map(u=><button key={u} onClick={()=>setQuery(u==='All Units'?'':u)} className={`shrink-0 px-4 py-2 rounded-full font-bold text-sm ${query===u?'bg-violet-700 text-white':'bg-white border border-violet-100'}`}>{u}</button>)}</div>}
           {section==='micro' && <div className="flex gap-2 overflow-x-auto no-scrollbar mt-4 pb-1">{['All','CSE','IT','AIML','EXTC'].map(b=><button key={b} onClick={()=>{setMicroBranch(b); setQuery(b==='All'?'':b==='CSE'?'Computer':b==='IT'?'Information Technology':b);}} className={`shrink-0 px-5 py-2.5 rounded-full font-extrabold text-sm ${microBranch===b?'bg-violet-700 text-white':'bg-white border border-violet-100'}`}>{b}</button>)}</div>}
-          <input aria-label="Search free resources" value={query} onChange={e => setQuery(e.target.value)} placeholder={section==='notes'?'🔍 Search subjects or notes…':section==='micro'?'🔍 Search projects…':'🔍 Search subject, paper, year… e.g. DSA, Summer 2024'} className="w-full border border-violet-100 rounded-full px-5 py-3.5 bg-white mt-4 shadow-sm outline-none focus:ring-4 focus:ring-violet-100" />
+          {renderSmartSearch({ context: 'library', label: 'Search free resources', placeholder: section==='notes'?'Search subjects or notes…':section==='micro'?'Search projects…':'Search subject, paper, year… e.g. DSA, Summer 2024', className: 'mt-4', inputClassName: 'py-3.5' })}
           <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2 mt-3 w-full max-w-none">
             {[['Board', resBoard, setResBoard, ['DBATU', 'MSBTE', ...resOptions.board]],
               ['Semester', resSem, setResSem, ['1', '2', '3', '4', '5', '6', '7', '8']],
@@ -2384,6 +2622,250 @@ export default function App() {
           </section>
         )}
 
+
+        {page === 'predictor' && (
+          <section className="py-6 w-full max-w-none min-w-0 overflow-x-hidden">
+            <div className="rounded-[2rem] p-5 sm:p-7 text-white bg-gradient-to-r from-violet-900 via-violet-700 to-fuchsia-600 shadow-soft relative overflow-hidden">
+              <div aria-hidden="true" className="absolute -right-8 -top-10 text-[9rem] opacity-15 select-none">🔮</div>
+              <div className="relative min-w-0">
+                <span className="inline-flex px-3 py-1 rounded-full bg-white/15 text-xs font-black tracking-wide">PREDICTION · PYQ PATTERN</span>
+                <h2 className="text-3xl sm:text-4xl font-black mt-3 leading-tight">🔮 Important Questions Predictor</h2>
+                <p className="text-violet-100 mt-2 max-w-2xl">Choose your department, semester, board and subject. StudyHub ranks likely important topics from previous-year paper patterns so you revise high-value topics first.</p>
+                <p className="mt-3 inline-flex rounded-2xl bg-amber-300/20 border border-amber-200/40 px-3 py-2 text-sm font-bold text-amber-50">⚠️ Prediction only — not guaranteed. Always revise the full syllabus and your teacher’s guidance.</p>
+              </div>
+            </div>
+
+            <div className="bg-white rounded-[2rem] shadow-soft p-4 sm:p-6 mt-4 w-full min-w-0">
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 min-w-0">
+                <label className="min-w-0"><span className="block text-sm font-black text-violet-950 mb-1.5">Department</span>
+                  <select aria-label="Predictor department" value={predDepartment} onChange={e => setPredDepartment(e.target.value)} className="w-full min-w-0 border border-violet-100 rounded-2xl px-3 py-3 bg-violet-50/60 font-bold">
+                    {QUIZ_DEPARTMENTS.map(d => <option key={d} value={d}>{QUIZ_CATALOG[d].name}</option>)}
+                  </select></label>
+                <label className="min-w-0"><span className="block text-sm font-black text-violet-950 mb-1.5">Semester</span>
+                  <select aria-label="Predictor semester" value={predSemester} onChange={e => setPredSemester(e.target.value)} className="w-full min-w-0 border border-violet-100 rounded-2xl px-3 py-3 bg-violet-50/60 font-bold">
+                    {[1,2,3,4,5,6,7,8].map(x => <option key={x} value={x}>Semester {x}</option>)}
+                  </select></label>
+                <label className="min-w-0"><span className="block text-sm font-black text-violet-950 mb-1.5">Board</span>
+                  <select aria-label="Predictor board" value={predBoard} onChange={e => setPredBoard(e.target.value)} className="w-full min-w-0 border border-violet-100 rounded-2xl px-3 py-3 bg-violet-50/60 font-bold">
+                    {['All','MSBTE','DBATU'].map(x => <option key={x} value={x}>{x === 'All' ? 'All Boards' : x}</option>)}
+                  </select></label>
+                <label className="min-w-0"><span className="block text-sm font-black text-violet-950 mb-1.5">Subject</span>
+                  <select aria-label="Predictor subject" value={predSubject} onChange={e => setPredSubject(e.target.value)} className="w-full min-w-0 border border-violet-100 rounded-2xl px-3 py-3 bg-violet-50/60 font-bold">
+                    {quizSubjectsFor(predDepartment, predSemester).map(subject => <option key={subject} value={subject}>{subject}</option>)}
+                  </select></label>
+              </div>
+              <input aria-label="Search predictor subject" value={predSubjectSearch} onChange={e => setPredSubjectSearch(e.target.value)}
+                placeholder="🔍 Search another subject in this semester…"
+                className="w-full min-w-0 border border-violet-100 rounded-full px-5 py-3.5 bg-white mt-4 font-semibold outline-none focus:ring-4 focus:ring-violet-100" />
+              {predSubjectSearch.trim() && (
+                <div className="flex flex-wrap gap-2 mt-3">
+                  {quizSubjectsFor(predDepartment, predSemester)
+                    .filter(subject => subject.toLowerCase().includes(predSubjectSearch.trim().toLowerCase()))
+                    .map(subject => (
+                      <button key={subject} type="button" onClick={() => { setPredSubject(subject); setPredSubjectSearch(''); }}
+                        className={`px-4 py-2 rounded-full font-bold text-sm ${predSubject === subject ? 'bg-violet-700 text-white' : 'bg-violet-50 text-violet-800'}`}>{subject}</button>
+                    ))}
+                  {!quizSubjectsFor(predDepartment, predSemester).some(subject => subject.toLowerCase().includes(predSubjectSearch.trim().toLowerCase())) &&
+                    <span className="text-sm font-semibold text-slate-500">No subject found in this department/semester.</span>}
+                </div>
+              )}
+              <div className="flex flex-wrap gap-2 mt-4">
+                <button type="button" disabled={predictionLoading} onClick={loadPrediction}
+                  className="flex-1 sm:flex-none px-7 py-3.5 rounded-full bg-gradient-to-r from-violet-800 to-fuchsia-600 text-white font-black shadow-soft disabled:opacity-50">
+                  {predictionLoading ? 'Analysing PYQs…' : '🔮 Predict Important Questions'}
+                </button>
+                <button type="button" onClick={() => { setQuery(predSubject); setResSem(String(predSemester)); setResBoard(predBoard); goLibrary('pyq'); }}
+                  className="flex-1 sm:flex-none px-6 py-3.5 rounded-full bg-violet-100 text-violet-800 font-black">📝 Open PYQs</button>
+                <button type="button" onClick={() => { setQuery(predSubject); setResSem(String(predSemester)); goLibrary('notes'); }}
+                  className="flex-1 sm:flex-none px-6 py-3.5 rounded-full bg-pink-100 text-pink-800 font-black">📚 Open Notes</button>
+              </div>
+            </div>
+
+            {predictionLoading && !prediction && <p role="status" aria-live="polite" className="loading-state mt-5">Analysing previous-year papers…</p>}
+            {prediction && (
+              <>
+                <div className="flex flex-wrap items-center gap-2 mt-6 min-w-0">
+                  <h3 className="text-xl sm:text-2xl font-black text-violet-950 min-w-0 break-words">Predicted topics · {prediction.subject}</h3>
+                  <span className={`px-3 py-1.5 rounded-full text-xs font-black ${prediction.source === 'pyq-frequency' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
+                    {prediction.source === 'pyq-frequency'
+                      ? `Based on ${prediction.paperCount} matching PYQ file(s)${prediction.years.length ? ` · ${prediction.years.slice(0, 4).join(', ')}` : ''}`
+                      : 'Sample pattern — not enough matching PYQ metadata yet'}
+                  </span>
+                </div>
+                <p className="text-sm text-slate-500 mt-1">Confidence shows revision priority from paper pattern/sample topics. It is a study guide, not an exam guarantee.</p>
+                <div className="stagger grid md:grid-cols-2 gap-3 sm:gap-4 mt-4">
+                  {prediction.topics.map((item, index) => (
+                    <article key={item.topic} className="bg-white rounded-[1.75rem] shadow-sm border border-violet-50 p-4 sm:p-5 min-w-0 overflow-hidden">
+                      <div className="flex items-start gap-3 min-w-0">
+                        <span className="w-11 h-11 shrink-0 rounded-2xl bg-gradient-to-br from-violet-700 to-fuchsia-600 text-white grid place-items-center font-black">#{index + 1}</span>
+                        <div className="flex-1 min-w-0">
+                          <h4 className="font-black text-violet-950 leading-snug break-words">{item.topic}</h4>
+                          <div className="flex flex-wrap gap-1.5 mt-2">
+                            <span className={`px-2.5 py-1 rounded-full text-xs font-black ${item.priority === 'High' ? 'bg-pink-100 text-pink-700' : item.priority === 'Medium' ? 'bg-amber-100 text-amber-800' : 'bg-violet-100 text-violet-800'}`}>{item.priority} priority</span>
+                            {item.appearances != null && <span className="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 text-xs font-black">Seen in {item.appearances} paper file(s)</span>}
+                            {item.years.length > 0 && <span className="px-2.5 py-1 rounded-full bg-slate-100 text-slate-600 text-xs font-black">{item.years.slice(0, 3).join(' · ')}</span>}
+                          </div>
+                        </div>
+                        <b className="shrink-0 text-violet-700">{item.confidence}%</b>
+                      </div>
+                      <div className="h-2.5 rounded-full bg-violet-100 mt-4 overflow-hidden" aria-label={`Confidence ${item.confidence} percent`}>
+                        <div className="reward-progress h-full rounded-full bg-gradient-to-r from-violet-700 via-fuchsia-500 to-pink-500" style={{ width: `${item.confidence}%` }} />
+                      </div>
+                      <p className="mt-3 text-sm font-semibold text-slate-600 bg-violet-50/70 rounded-2xl px-4 py-3 break-words"><b className="text-violet-900">Likely question:</b> {item.question}</p>
+                    </article>
+                  ))}
+                </div>
+                <div className="grid sm:grid-cols-2 gap-3 mt-4">
+                  <button type="button" onClick={() => { changeQuizFilter({ department: predDepartment, semester: String(predSemester), subject: predSubject, mode: 'subject' }); navigate('quiz'); }}
+                    className="px-6 py-4 rounded-3xl bg-gradient-to-r from-violet-800 to-fuchsia-600 text-white font-black shadow-soft">🎯 Practice 20 MCQs on {predSubject}</button>
+                  <button type="button" onClick={() => { setDoubtForm(prev => ({ ...prev, subject: DOUBT_SUBJECTS.includes(predSubject) ? predSubject : 'Other', semester: Number(predSemester), title: `Important topics in ${predSubject}?` })); navigate('doubts'); }}
+                    className="px-6 py-4 rounded-3xl bg-white border border-violet-100 text-violet-800 font-black shadow-sm">🙋 Ask a Doubt on this Subject</button>
+                </div>
+              </>
+            )}
+          </section>
+        )}
+
+        {page === 'rewards' && (
+          <section className="py-6 w-full max-w-none md:max-w-4xl mx-auto min-w-0 overflow-x-hidden">
+            <div className="rounded-[2rem] p-5 sm:p-7 text-white bg-gradient-to-r from-orange-500 via-pink-500 to-violet-700 shadow-soft relative overflow-hidden">
+              <div aria-hidden="true" className="absolute -right-6 -top-10 text-[9rem] opacity-15 select-none">🎁</div>
+              <div className="relative min-w-0">
+                <span className="inline-flex px-3 py-1 rounded-full bg-white/15 text-xs font-black tracking-wide">STREAK · REFERRAL · INVITE</span>
+                <h2 className="text-3xl sm:text-4xl font-black mt-3 leading-tight">🎁 Rewards &amp; Invite Friends</h2>
+                <p className="text-pink-50 mt-2">Learn daily, invite friends, earn points and unlock reward milestones.</p>
+                <div className="grid grid-cols-3 gap-2 sm:gap-3 mt-5 text-center">
+                  {[['🔥', `${myStreak.current} day`, 'Current streak'], ['⭐', totalRewardPoints, 'Reward points'], ['👥', referral.friends, 'Friends joined']].map(([icon, value, label]) => (
+                    <div key={label} className="bg-white/15 rounded-3xl px-2 py-4 min-w-0">
+                      <div className="text-2xl">{icon}</div><b className="block text-lg sm:text-2xl leading-tight break-words">{value}</b>
+                      <span className="block text-[11px] sm:text-xs font-bold text-pink-50">{label}</span>
+                    </div>
+                  ))}
+                </div>
+                {rewardsLoading && <p className="text-sm font-bold mt-3">Refreshing your rewards…</p>}
+                {rewardsNeedsMigration && isAdmin && <p className="mt-3 bg-amber-300/20 border border-amber-200/40 rounded-2xl px-3 py-2 text-sm font-bold">Admin: run migration <code>0013_rewards_referrals_streaks.sql</code> for cross-device streak/referral tracking. Local rewards are active meanwhile.</p>}
+              </div>
+            </div>
+
+            <div className="grid lg:grid-cols-2 gap-4 mt-4 items-start">
+              <article className="bg-white rounded-[2rem] shadow-soft p-5 min-w-0 overflow-hidden">
+                <div className="flex items-center gap-3 min-w-0">
+                  <span className="w-12 h-12 shrink-0 rounded-3xl bg-orange-100 grid place-items-center text-2xl">🔥</span>
+                  <div className="flex-1 min-w-0"><h3 className="text-xl font-black text-violet-950">Daily Streak Rewards</h3>
+                  <p className="text-sm text-slate-500">Login or play Daily Quiz every day. Longest streak: {myStreak.longest} day(s) · Active days: {myStreak.totalDays}</p></div>
+                </div>
+                <div className="grid grid-cols-7 gap-1.5 mt-5" aria-label="Last 7 days activity">
+                  {myStreak.week.map(day => (
+                    <div key={day.key} className={`rounded-2xl py-2.5 text-center min-w-0 ${day.active ? 'bg-gradient-to-b from-orange-500 to-pink-500 text-white shadow-sm' : 'bg-violet-50 text-slate-400'} ${day.today ? 'ring-2 ring-violet-500 ring-offset-2' : ''}`}>
+                      <span className="block text-[11px] font-black">{day.label}</span>
+                      <b className="block leading-tight">{day.active ? '🔥' : day.day}</b>
+                    </div>
+                  ))}
+                </div>
+                <p className="text-sm font-bold mt-3">{myStreak.activeToday ? '✅ Today is counted. Great consistency!' : '⏰ Today is not counted yet — play one quiz to protect your streak.'}</p>
+                {myStreak.next ? (
+                  <div className="mt-4">
+                    <div className="flex justify-between gap-3 text-sm font-bold"><span>Next: {myStreak.next.icon} {myStreak.next.title}</span><span>{myStreak.current}/{myStreak.next.days} days</span></div>
+                    <div className="h-3 rounded-full bg-violet-100 mt-2 overflow-hidden"><div className="reward-progress h-full rounded-full bg-gradient-to-r from-orange-500 to-pink-500" style={{ width: `${myStreak.percent}%` }} /></div>
+                    <p className="text-xs font-semibold text-slate-500 mt-1.5">Unlock {myStreak.next.reward}.</p>
+                  </div>
+                ) : <p className="mt-4 bg-emerald-50 text-emerald-800 rounded-2xl px-4 py-3 font-black">👑 All streak milestones unlocked. Champion!</p>}
+                <div className="grid grid-cols-2 gap-2 mt-4">
+                  {STREAK_MILESTONES.map(m => {
+                    const unlocked = myStreak.longest >= m.days;
+                    return <div key={m.days} className={`rounded-3xl p-3.5 min-w-0 ${unlocked ? 'bg-orange-50 border border-orange-100' : 'bg-slate-50 opacity-70'}`}>
+                      <div className="text-2xl">{m.icon}</div><b className="block text-sm mt-1">{m.title} {unlocked ? '✅' : '🔒'}</b>
+                      <span className="block text-xs font-semibold text-slate-500">{m.reward}</span>
+                    </div>;
+                  })}
+                </div>
+                <button type="button" onClick={() => navigate('quiz')} className="w-full mt-4 px-6 py-3.5 rounded-full bg-gradient-to-r from-orange-500 to-pink-500 text-white font-black shadow-soft">🎯 Play Today’s Quiz</button>
+                <p className="text-xs text-slate-500 mt-3">Points: quiz score points + streak milestone bonus ({myStreak.bonusPoints}) + referral points ({referral.points}).</p>
+              </article>
+
+              <article className="bg-white rounded-[2rem] shadow-soft p-5 min-w-0 overflow-hidden">
+                <div className="flex items-center gap-3 min-w-0">
+                  <span className="w-12 h-12 shrink-0 rounded-3xl bg-fuchsia-100 grid place-items-center text-2xl">🎁</span>
+                  <div className="flex-1 min-w-0"><h3 className="text-xl font-black text-violet-950">Referral Rewards</h3>
+                  <p className="text-sm text-slate-500">Earn 50 points for every friend who signs up with your code.</p></div>
+                </div>
+                <div className="mt-4 bg-gradient-to-r from-violet-800 to-fuchsia-600 text-white rounded-3xl p-4">
+                  <span className="text-xs font-black tracking-wide text-violet-100">YOUR REFERRAL CODE</span>
+                  <div className="flex flex-wrap items-center gap-2 mt-2">
+                    <code className="flex-1 min-w-0 bg-white/15 px-4 py-3 rounded-2xl font-black tracking-wide break-all text-center">{myReferralCode}</code>
+                    <button type="button" onClick={() => copyText(myReferralCode, '🎁 Referral code copied: ' + myReferralCode)} className="px-5 py-3 rounded-2xl bg-white text-violet-800 font-black">Copy</button>
+                  </div>
+                  <p className="text-xs text-violet-100 mt-2">Friends can open your invite link — your code fills automatically on Sign Up — or enter it manually.</p>
+                </div>
+                {referral.next ? (
+                  <div className="mt-4">
+                    <div className="flex justify-between gap-3 text-sm font-bold"><span>Next: {referral.next.icon} {referral.next.title}</span><span>{referral.friends}/{referral.next.friends} friends</span></div>
+                    <div className="h-3 rounded-full bg-violet-100 mt-2 overflow-hidden"><div className="reward-progress h-full rounded-full bg-gradient-to-r from-violet-700 to-fuchsia-500" style={{ width: `${referral.percent}%` }} /></div>
+                    <p className="text-xs font-semibold text-slate-500 mt-1.5">{referral.next.friends - referral.friends} more friend(s) to unlock {referral.next.reward}.</p>
+                  </div>
+                ) : <p className="mt-4 bg-emerald-50 text-emerald-800 rounded-2xl px-4 py-3 font-black">👑 All referral milestones unlocked!</p>}
+                <div className="grid grid-cols-2 gap-2 mt-4">
+                  {REFERRAL_MILESTONES.map(m => {
+                    const unlocked = referral.friends >= m.friends;
+                    return <div key={m.friends} className={`rounded-3xl p-3.5 min-w-0 ${unlocked ? 'bg-fuchsia-50 border border-fuchsia-100' : 'bg-slate-50 opacity-70'}`}>
+                      <div className="text-2xl">{m.icon}</div><b className="block text-sm mt-1">{m.friends} friend{m.friends > 1 ? 's' : ''} · {m.title} {unlocked ? '✅' : '🔒'}</b>
+                      <span className="block text-xs font-semibold text-slate-500">{m.reward}</span>
+                    </div>;
+                  })}
+                </div>
+                <div className="mt-4 bg-violet-50 rounded-3xl p-4">
+                  <b className="text-violet-950">🏷️ How coupon rewards work</b>
+                  <p className="text-sm text-slate-600 mt-1">At 3, 5 and 10 friends, tap “Request Reward Coupon”. Admin verifies your referred sign-ups and sends your personal coupon by notification/Telegram. Coupons are not auto-created, so every discount stays verified and fair.</p>
+                  <button type="button" disabled={referral.friends < 3} onClick={requestRewardCoupon}
+                    className="w-full mt-3 px-6 py-3 rounded-full bg-violet-700 text-white font-black disabled:opacity-40">
+                    {referral.friends >= 3 ? '🏷️ Request Reward Coupon' : `Invite ${3 - referral.friends} more friend(s) for coupon reward`}
+                  </button>
+                </div>
+                <h4 className="font-black mt-5">Recent friends joined</h4>
+                <div className="space-y-2 mt-2">
+                  {(rewardsSummary?.recent_referrals || []).map((friend, index) => (
+                    <div key={`${friend.display_name}-${friend.joined_at}-${index}`} className="flex items-center gap-3 bg-violet-50/70 rounded-2xl px-4 py-3 min-w-0">
+                      <span className="w-9 h-9 shrink-0 rounded-full bg-violet-700 text-white grid place-items-center font-black">{initialsOf(friend.display_name, '')}</span>
+                      <b className="flex-1 min-w-0 truncate">{friend.display_name}</b>
+                      <span className="shrink-0 text-xs font-bold text-slate-500">{fmtDate(friend.joined_at)}</span>
+                      <span className="shrink-0 text-xs font-black text-emerald-700">+50 pts</span>
+                    </div>
+                  ))}
+                  {!(rewardsSummary?.recent_referrals || []).length && (
+                    <p className="text-sm font-semibold text-slate-500 bg-slate-50 rounded-2xl px-4 py-3">
+                      {rewardsNeedsMigration && !isAdmin
+                        ? 'No referred friends shown yet. Share your invite below — sign-ups with your code will appear here after tracking is enabled.'
+                        : 'No friends have joined with your code yet. Share your invite below to earn your first 50 points.'}
+                    </p>
+                  )}
+                </div>
+              </article>
+            </div>
+
+            <article className="bg-white rounded-[2rem] shadow-soft p-5 mt-4 min-w-0 overflow-hidden">
+              <div className="flex items-center gap-3 min-w-0">
+                <span className="w-12 h-12 shrink-0 rounded-3xl bg-sky-100 grid place-items-center text-2xl">📣</span>
+                <div className="flex-1 min-w-0"><h3 className="text-xl font-black text-violet-950">Share StudyHub &amp; Invite Friends</h3>
+                <p className="text-sm text-slate-500">Your invite link includes your referral code automatically.</p></div>
+              </div>
+              <div className="flex flex-col sm:flex-row gap-2 mt-4">
+                <input readOnly aria-label="Your StudyHub invite link" value={myInviteLink}
+                  onFocus={e => e.currentTarget.select()}
+                  className="flex-1 min-w-0 border border-violet-100 rounded-full px-5 py-3.5 bg-violet-50/60 font-semibold text-sm" />
+                <button type="button" onClick={() => copyText(myInviteLink, '🔗 Invite link copied — share it with friends.')}
+                  className="px-6 py-3.5 rounded-full bg-violet-100 text-violet-800 font-black">Copy Link</button>
+              </div>
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 mt-3">
+                <button type="button" onClick={shareStudyHub} className="px-4 py-3.5 rounded-3xl bg-gradient-to-r from-violet-800 to-fuchsia-600 text-white font-black shadow-soft">📲 Share</button>
+                <button type="button" onClick={shareOnWhatsApp} className="px-4 py-3.5 rounded-3xl bg-emerald-500 text-white font-black shadow-soft">💬 WhatsApp</button>
+                <button type="button" onClick={shareOnTelegram} className="px-4 py-3.5 rounded-3xl bg-sky-500 text-white font-black shadow-soft">✈️ Telegram</button>
+                <button type="button" onClick={() => copyText(myInviteMessage, '🎁 Invite message copied — paste it anywhere.')} className="px-4 py-3.5 rounded-3xl bg-pink-100 text-pink-800 font-black">📋 Copy Message</button>
+              </div>
+              <p className="text-xs text-slate-500 mt-3 break-words">Invite message preview: “Join me on StudyHub — notes, PYQs, micro projects, daily quiz and student doubts. Use my referral code {myReferralCode} while signing up.”</p>
+            </article>
+          </section>
+        )}
+
         {page === 'doubts' && (
           <section className="py-6 w-full max-w-none min-w-0 overflow-x-hidden">
             <h2 className="text-3xl sm:text-4xl font-black text-violet-950">🙋 Student Doubts</h2>
@@ -2525,7 +3007,17 @@ export default function App() {
                   <button onClick={async () => { const code = profile?.referral_code || makeReferralCode(profile?.full_name || user.email, user.id); const text = `Join StudyHub for notes, PYQs, projects, daily quiz & doubts. Use my referral code ${code} while signing up: ${window.location.origin}`; try { if (navigator.share) await navigator.share({ title: 'StudyHub', text }); else { await navigator.clipboard.writeText(text); setMsg('🎁 Referral invite copied — share it with friends.'); } } catch {} }}
                     className="bg-white/15 px-4 py-2 rounded-full font-black text-sm">Share Invite</button>
                 </div>
-                <p className="text-xs text-violet-100 mt-2">Friends enter this code in the optional Referral Code field while creating their account.{profile?.referred_by_code ? ` You joined with code ${profile.referred_by_code}.` : ''}</p>
+                <div className="grid grid-cols-3 gap-2 mt-3 text-center">
+                  {[['👥', referral.friends, 'Friends'], ['⭐', referral.points, 'Points'], ['🔥', `${myStreak.current} day`, 'Streak']].map(([icon, value, label]) => (
+                    <div key={label} className="bg-white/15 rounded-2xl px-2 py-3 min-w-0"><div>{icon}</div><b className="block leading-tight break-words">{value}</b><span className="block text-[11px] font-bold text-violet-100">{label}</span></div>
+                  ))}
+                </div>
+                <div className="flex flex-wrap gap-2 mt-3">
+                  <button type="button" onClick={() => navigate('rewards')} className="flex-1 min-w-[8rem] bg-white text-violet-800 px-4 py-2.5 rounded-full font-black text-sm">🎁 View Rewards</button>
+                  <button type="button" onClick={shareOnWhatsApp} className="flex-1 min-w-[8rem] bg-emerald-500 text-white px-4 py-2.5 rounded-full font-black text-sm">💬 WhatsApp Invite</button>
+                  <button type="button" onClick={() => copyText(myInviteLink, '🔗 Invite link copied — share it with friends.')} className="flex-1 min-w-[8rem] bg-white/15 px-4 py-2.5 rounded-full font-black text-sm">🔗 Copy Invite Link</button>
+                </div>
+                <p className="text-xs text-violet-100 mt-2">Friends enter this code in the optional Referral Code field while creating their account, or open your invite link and it fills automatically. Earn 50 points per friend; coupon rewards unlock at 3, 5 and 10 friends after admin verification.{profile?.referred_by_code ? ` You joined with code ${profile.referred_by_code}.` : ''}</p>
               </div>
             </div>
 
@@ -2725,6 +3217,9 @@ export default function App() {
               <div className="flex items-center gap-4 p-5 min-w-0"><span className="text-xl shrink-0">🌙</span><span className="flex-1 min-w-0"><b className="block">{L.dark}</b><span className="text-sm text-slate-500">Deep purple night theme</span></span><button role="switch" aria-checked={darkMode} aria-label="Dark mode" onClick={() => setDarkMode(!darkMode)} className={`w-14 h-8 shrink-0 rounded-full p-1 transition ${darkMode ? 'bg-violet-700' : 'bg-slate-300'}`}><span className={`block w-6 h-6 rounded-full bg-white transition ${darkMode ? 'translate-x-6' : ''}`} /></button></div>
               <div className="flex items-center gap-4 p-5 min-w-0"><span className="text-xl shrink-0">🌐</span><span className="flex-1 min-w-0"><b className="block">{L.language}</b><span className="text-sm text-slate-500">English only</span></span><span className="shrink-0 px-3 py-2 rounded-full bg-violet-50 font-bold">English</span></div>
               <InstallAppButton variant="row" />
+              <button onClick={() => navigate('rewards')} className="w-full flex items-center gap-4 p-5 text-left min-w-0"><span className="text-xl shrink-0">🎁</span><span className="flex-1 min-w-0"><b className="block">Rewards &amp; Invite Friends</b><span className="text-sm text-slate-500">🔥 {myStreak.current} day streak · {totalRewardPoints} points · {referral.friends} friends joined</span></span><span className="shrink-0 font-black text-slate-400">›</span></button>
+              <button onClick={shareStudyHub} className="w-full flex items-center gap-4 p-5 text-left min-w-0"><span className="text-xl shrink-0">📣</span><span className="flex-1 min-w-0"><b className="block">Share StudyHub</b><span className="text-sm text-slate-500">Invite friends with your referral code {myReferralCode}</span></span><span className="shrink-0 font-black text-slate-400">›</span></button>
+              <button onClick={() => navigate('predictor')} className="w-full flex items-center gap-4 p-5 text-left min-w-0"><span className="text-xl shrink-0">🔮</span><span className="flex-1 min-w-0"><b className="block">Important Questions Predictor</b><span className="text-sm text-slate-500">Predicted important topics by subject &amp; semester</span></span><span className="shrink-0 font-black text-slate-400">›</span></button>
             </div>
 
             <div className="bg-white rounded-[2rem] shadow-soft mt-4 overflow-hidden divide-y divide-violet-50 w-full max-w-none">

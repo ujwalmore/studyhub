@@ -402,3 +402,12 @@ button, a, [role="button"] { touch-action:manipulation; }
   /* Stagger entrance must not move tap targets under a finger. */
   .stagger > :nth-child(-n+12) { animation-name:sh-fade; }
 }
+
+/* ---------- Smart Search / Rewards / Predictor (features 2,4,5,6,10) ---------- */
+@keyframes sh-smart-pop { from { opacity:0; transform:translateY(-6px) scale(.99); } to { opacity:1; transform:none; } }
+.smart-search-pop { animation:sh-smart-pop .22s var(--sh-ease) both; transform-origin:top center; }
+.reward-progress { transition:width .7s var(--sh-ease); }
+@media (prefers-reduced-motion:reduce) {
+  .smart-search-pop { animation:none !important; }
+  .reward-progress { transition:none !important; }
+}
