@@ -1547,6 +1547,11 @@ export default function App() {
   }, [page, user?.id, predDepartment, predSemester, predBoard, predSubject]);
 
   async function signInWithProvider(provider) {
+    if (provider === 'apple') {
+      setOauthBusy('');
+      setMsg('Apple login is coming soon. Please use Google or email login for now.');
+      return;
+    }
     if (!supabase) { setMsg(`Social login is temporarily unavailable. ${SUPPORT}`); return; }
     setOauthBusy(provider); setMsg('');
     const { error } = await supabase.auth.signInWithOAuth({
