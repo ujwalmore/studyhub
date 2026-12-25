@@ -24,9 +24,47 @@ export function registerServiceWorker() {
   if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
   if (!import.meta.env.PROD) return;
 
-  const register = () => {
-    navigator.serviceWorker.register('/sw.js', { scope: '/' })
-      .catch((error) => console.error('[StudyHub] Service worker registration failed', error));
+  const register = async () => {
+    try {
+      // updateViaCache 'none': the worker script itself is never served
+      // from HTTP cache, so a new deploy is detected on the next check
+      // instead of up to 24h later.
+      const registration = await navigator.serviceWorker.register('/sw.js', {
+        scope: '/',
+        updateViaCache: 'none',
+      });
+
+      // A new worker installed while an old one controls the page means
+      // an update is ready. Notify listeners but do NOT auto-reload:
+      // a reload could interrupt a payment-proof upload or a form.
+      // Navigations are network-first, so the next page load picks up
+      // the new build on its own.
+      registration.addEventListener('updatefound', () => {
+        const worker = registration.installing;
+        if (!worker) return;
+        worker.addEventListener('statechange', () => {
+          if (worker.state === 'installed' && navigator.serviceWorker.controller) {
+            window.dispatchEvent(new CustomEvent('studyhub:update-available'));
+          }
+        });
+      });
+
+      // Installed PWAs can stay open for days; re-check for a new
+      // worker when the app returns to the foreground or reconnects
+      // (throttled to once an hour).
+      let lastCheck = Date.now();
+      const checkForUpdate = () => {
+        if (Date.now() - lastCheck < 60 * 60 * 1000) return;
+        lastCheck = Date.now();
+        registration.update().catch(() => {});
+      };
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') checkForUpdate();
+      });
+      window.addEventListener('online', checkForUpdate);
+    } catch (error) {
+      console.error('[StudyHub] Service worker registration failed', error);
+    }
   };
 
   if (document.readyState === 'complete') register();

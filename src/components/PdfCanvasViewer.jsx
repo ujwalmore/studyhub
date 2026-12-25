@@ -6,6 +6,26 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 
+function hasPdfHeader(bytes) {
+  // The %PDF- header is normally at byte 0, but the spec tolerates leading
+  // junk; search the first KiB like PDF.js does.
+  const limit = Math.min(bytes.length, 1024);
+  const needle = [0x25, 0x50, 0x44, 0x46, 0x2d]; // %PDF-
+  for (let i = 0; i + needle.length <= limit; i += 1) {
+    if (needle.every((byte, j) => bytes[i + j] === byte)) return true;
+  }
+  return false;
+}
+
+function pdfLoadError(message, { reason, status = null, corrupt = false, sourceType = '' } = {}) {
+  const error = new Error(message);
+  error.reason = reason;
+  error.status = status;
+  error.corrupt = corrupt;
+  error.sourceType = sourceType;
+  return error;
+}
+
 /**
  * In-app PDF renderer for iPhone/iPad Safari, where blob: PDFs in an
  * <iframe> commonly render as a blank white page. Pages are drawn to
@@ -15,6 +35,25 @@ const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
  * other pages render only when scrolled near (IntersectionObserver), so a
  * 100-page PYQ does not rasterise every page up front. The caller keeps the
  * source Blob cached, so reopening does not refetch the file.
+ *
+ * Existing props are unchanged: blob, url, title, onDownload,
+ * downloadLabel and className.
+ *
+ * Optional props:
+ * - onRetryRequest(info): called when the student taps Try Again. This is
+ *   how a short-lived signed URL gets refreshed instead of retrying the
+ *   same expired link. `info` is { title, url, blob, reason, status,
+ *   error, attempt }. Return a fresh URL string, a fresh Blob, or
+ *   { url } / { blob } to load that source; return undefined if the parent
+ *   updates the url/blob props itself; return false to cancel the retry.
+ *   It may be async. Throwing keeps the error screen with the failure shown.
+ * - onCorruptCache(info): called when a supplied Blob (or fetched bytes)
+ *   is not a readable PDF, so the parent can evict that entry from its
+ *   resource cache before the next open/retry. `info` is { title, url,
+ *   blob, reason, error, sourceType }. `onCacheEvictRequest` is accepted
+ *   as an alias and called with the same info if provided.
+ * - onPageChange(page, numPages): called when the page indicator changes,
+ *   including the initial page once the document is ready.
  */
 export default function PdfCanvasViewer({
   blob = null,
@@ -23,6 +62,10 @@ export default function PdfCanvasViewer({
   onDownload = null,
   downloadLabel = '↓ Download',
   className = '',
+  onRetryRequest = null,
+  onCorruptCache = null,
+  onCacheEvictRequest = null,
+  onPageChange = null,
 }) {
   const scrollRef = useRef(null);
   const pageRefs = useRef(new Map());
@@ -45,10 +88,51 @@ export default function PdfCanvasViewer({
   const [visiblePages, setVisiblePages] = useState(() => new Set([1, 2]));
   const [retryKey, setRetryKey] = useState(0);
   const [firstPageReady, setFirstPageReady] = useState(false);
+  const [retrying, setRetrying] = useState(false);
+  const [retrySource, setRetrySource] = useState(null);
+  const errorInfoRef = useRef(null);
+  const corruptNotifiedRef = useRef('');
+  const currentPageRef = useRef(1);
+  const numPagesRef = useRef(0);
+  const intendedPageRef = useRef(null);
+  const intendedUntilRef = useRef(0);
+  const pageInputFocusedRef = useRef(false);
+  const skipPageInputBlurRef = useRef(false);
+  const scrollRafRef = useRef(0);
+  const pendingZoomPageRef = useRef(null);
+  const lastNotifiedPageRef = useRef('');
+  const callbacksRef = useRef({});
+  callbacksRef.current = { onRetryRequest, onCorruptCache, onCacheEvictRequest, onPageChange };
+  // A fresh source returned by onRetryRequest applies only to the exact
+  // blob/url props it was requested for; new props always win.
+  const effectiveBlob = retrySource && retrySource.forBlob === blob && retrySource.forUrl === url
+    ? retrySource.blob
+    : blob;
+  const effectiveUrl = retrySource && retrySource.forBlob === blob && retrySource.forUrl === url
+    ? retrySource.url
+    : url;
 
   const pageCssWidth = containerWidth
     ? Math.round(clamp(containerWidth - 24, 240, 920) * zoom)
     : 0;
+
+  useEffect(() => { currentPageRef.current = currentPage; }, [currentPage]);
+  useEffect(() => { numPagesRef.current = numPages; }, [numPages]);
+  useEffect(() => {
+    if (status !== 'ready' || !numPages) return;
+    const key = `${currentPage}/${numPages}`;
+    if (lastNotifiedPageRef.current === key) return;
+    lastNotifiedPageRef.current = key;
+    try { callbacksRef.current.onPageChange?.(currentPage, numPages); } catch { /* optional */ }
+  }, [status, currentPage, numPages]);
+
+  const setIndicatorPage = useCallback((pageNumber) => {
+    const target = clamp(Math.round(pageNumber) || 1, 1, Math.max(1, numPagesRef.current || pageNumber));
+    currentPageRef.current = target;
+    setCurrentPage(target);
+    if (!pageInputFocusedRef.current) setPageInput(String(target));
+    return target;
+  }, []);
 
   // Track the scroll container width (rotation / resize / modal opening).
   useEffect(() => {
@@ -72,46 +156,95 @@ export default function PdfCanvasViewer({
     renderTasksRef.current.clear();
   }, []);
 
+  const notifyCorruptCache = useCallback((info) => {
+    const key = `${info.sourceType}:${info.url || ''}:${info.blob?.size || 0}:${info.blob?.type || ''}:${retryKey}`;
+    if (corruptNotifiedRef.current === key) return;
+    corruptNotifiedRef.current = key;
+    for (const callback of [callbacksRef.current.onCorruptCache, callbacksRef.current.onCacheEvictRequest]) {
+      if (typeof callback !== 'function') continue;
+      try {
+        const returned = callback(info);
+        if (returned && typeof returned.catch === 'function') returned.catch(() => {});
+      } catch (callbackError) {
+        console.error('[StudyHub] PDF corrupt-cache callback failed', callbackError);
+      }
+    }
+  }, [retryKey]);
+
   // Load the document. Free resources arrive as an already-cached Blob.
   // Paid files arrive as a short-lived signed URL: fetch the bytes straight
-  // away (before the URL expires) and parse from memory; if that fetch is
-  // blocked, fall back to PDF.js range-loading the URL directly.
+  // away (before the URL expires) and parse from memory. An HTTP error from
+  // that fetch means the signed link is expired/forbidden, so retrying the
+  // same URL through PDF.js cannot help; only a network/CORS failure falls
+  // back to PDF.js range-loading the URL directly.
   useEffect(() => {
     const generation = loadGenerationRef.current + 1;
     loadGenerationRef.current = generation;
     let cancelled = false;
+    const sourceBlob = effectiveBlob;
+    const sourceUrl = effectiveUrl;
 
     setStatus('loading');
     setError('');
+    errorInfoRef.current = null;
     setProgress(null);
     setNumPages(0);
+    numPagesRef.current = 0;
     setPageSizes([]);
     setCurrentPage(1);
+    currentPageRef.current = 1;
     setPageInput('1');
     setZoom(1);
     setVisiblePages(new Set([1, 2]));
     setFirstPageReady(false);
+    intendedPageRef.current = null;
+    lastNotifiedPageRef.current = '';
     renderedKeysRef.current.clear();
     cancelRenders();
 
     async function openDocument() {
       let source = null;
-      if (blob) {
+      let sourceType = '';
+      if (sourceBlob) {
+        sourceType = 'blob';
         // slice(): PDF.js transfers/detaches the buffer it is given; never
         // hand it the caller's cached bytes directly.
-        source = { data: new Uint8Array(await blob.arrayBuffer()) };
-      } else if (url) {
+        const bytes = new Uint8Array(await sourceBlob.arrayBuffer());
+        if (!bytes.byteLength || !hasPdfHeader(bytes)) {
+          throw pdfLoadError('Cached file is not a readable PDF.', {
+            reason: 'corrupt-cache', corrupt: true, sourceType,
+          });
+        }
+        source = { data: bytes };
+      } else if (sourceUrl) {
+        sourceType = 'url';
+        let response;
         try {
-          const response = await fetch(url, { credentials: 'omit' });
-          if (!response.ok) throw new Error(`HTTP ${response.status}`);
-          const bytes = await response.arrayBuffer();
-          if (!bytes.byteLength) throw new Error('Empty file');
-          source = { data: new Uint8Array(bytes) };
+          response = await fetch(sourceUrl, { credentials: 'omit' });
         } catch {
-          source = { url, rangeChunkSize: 65536, disableAutoFetch: true };
+          // Network/CORS: PDF.js may still range-load it.
+          source = { url: sourceUrl, rangeChunkSize: 65536, disableAutoFetch: true };
+        }
+        if (response) {
+          if (!response.ok) {
+            throw pdfLoadError(`Signed PDF link returned HTTP ${response.status}.`, {
+              reason: response.status === 401 || response.status === 403 || response.status === 410
+                ? 'signed-url-expired'
+                : 'http-error',
+              status: response.status,
+              sourceType,
+            });
+          }
+          const bytes = new Uint8Array(await response.arrayBuffer());
+          if (!bytes.byteLength || !hasPdfHeader(bytes)) {
+            throw pdfLoadError('Downloaded file is not a readable PDF.', {
+              reason: 'corrupt-source', corrupt: true, sourceType,
+            });
+          }
+          source = { data: bytes };
         }
       } else {
-        throw new Error('No PDF source was provided.');
+        throw pdfLoadError('No PDF source was provided.', { reason: 'no-source' });
       }
       if (cancelled || loadGenerationRef.current !== generation) return null;
 
@@ -126,13 +259,26 @@ export default function PdfCanvasViewer({
         if (cancelled || !total) return;
         setProgress(clamp(Math.round((loaded / total) * 100), 0, 100));
       };
-      const doc = await loadingTask.promise;
+      let doc;
+      try {
+        doc = await loadingTask.promise;
+      } catch (loadError) {
+        if (sourceType === 'blob' || loadError?.name === 'InvalidPDFException') {
+          throw pdfLoadError(loadError?.message || 'PDF could not be parsed.', {
+            reason: sourceType === 'blob' ? 'corrupt-cache' : 'corrupt-source',
+            corrupt: true,
+            sourceType,
+          });
+        }
+        throw loadError;
+      }
       if (cancelled || loadGenerationRef.current !== generation) {
         try { await doc.destroy(); } catch { /* ignore */ }
         return null;
       }
       docRef.current = doc;
       setNumPages(doc.numPages);
+      numPagesRef.current = doc.numPages;
 
       // Size page 1 first so it can render immediately; assume the same
       // aspect ratio for the rest until each page is actually visited.
@@ -149,9 +295,30 @@ export default function PdfCanvasViewer({
     openDocument().catch((loadError) => {
       if (cancelled || loadGenerationRef.current !== generation) return;
       console.error('[StudyHub] PDF.js could not open this PDF', loadError);
+      const info = {
+        title,
+        url: sourceUrl || '',
+        blob: sourceBlob || null,
+        reason: loadError?.reason || 'load-failed',
+        status: loadError?.status || null,
+        error: loadError,
+        sourceType: loadError?.sourceType || (sourceBlob ? 'blob' : sourceUrl ? 'url' : ''),
+      };
+      errorInfoRef.current = info;
+      if (loadError?.corrupt) notifyCorruptCache(info);
       setStatus('error');
-      setError('This PDF could not be opened inside StudyHub. Please try again'
-        + (onDownload ? ', or download it instead.' : '.'));
+      if (info.reason === 'signed-url-expired') {
+        setError(callbacksRef.current.onRetryRequest
+          ? 'This secure preview link has expired. Tap Try Again to get a fresh link.'
+          : 'This secure preview link has expired. Please close and reopen the file to get a fresh link.');
+      } else if (loadError?.corrupt) {
+        setError(callbacksRef.current.onRetryRequest
+          ? 'The saved copy of this PDF is damaged and has been cleared. Tap Try Again to fetch a fresh copy.'
+          : 'The saved copy of this PDF is damaged and has been cleared. Please close and reopen the file.');
+      } else {
+        setError('This PDF could not be opened inside StudyHub. Please try again'
+          + (onDownload ? ', or download it instead.' : '.'));
+      }
     });
 
     return () => {
@@ -164,9 +331,48 @@ export default function PdfCanvasViewer({
       docRef.current = null;
       if (doc) doc.destroy().catch(() => { /* ignore */ });
     };
-    // onDownload identity is not a document source; do not reload for it.
+    // title/onDownload/callback identities are not document sources.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [blob, url, retryKey, cancelRenders]);
+  }, [effectiveBlob, effectiveUrl, retryKey, cancelRenders, notifyCorruptCache]);
+
+  const handleRetry = useCallback(async () => {
+    if (retrying) return;
+    const info = {
+      ...(errorInfoRef.current || {}),
+      title,
+      url: effectiveUrl || '',
+      blob: effectiveBlob || null,
+      attempt: retryKey + 1,
+    };
+    setRetrying(true);
+    try {
+      const request = callbacksRef.current.onRetryRequest;
+      if (typeof request === 'function') {
+        const fresh = await request(info);
+        if (fresh === false) return;
+        if (typeof fresh === 'string' && fresh) {
+          setRetrySource({ forBlob: blob, forUrl: url, blob: null, url: fresh });
+        } else if (typeof Blob !== 'undefined' && fresh instanceof Blob) {
+          setRetrySource({ forBlob: blob, forUrl: url, blob: fresh, url: '' });
+        } else if (fresh && typeof fresh === 'object' && (fresh.url || fresh.blob)) {
+          setRetrySource({
+            forBlob: blob,
+            forUrl: url,
+            blob: fresh.blob || null,
+            url: fresh.url || '',
+          });
+        }
+        // undefined/null: parent refreshed the props itself (or the same
+        // source is genuinely worth one more attempt).
+      }
+      setRetryKey((key) => key + 1);
+    } catch (retryError) {
+      console.error('[StudyHub] PDF retry request failed', retryError);
+      setError(`Could not get a fresh preview link. ${retryError?.message || 'Please close and reopen the file.'}`);
+    } finally {
+      setRetrying(false);
+    }
+  }, [retrying, title, effectiveUrl, effectiveBlob, retryKey, blob, url]);
 
   // Which pages are near the viewport (render those, keep the rest as
   // lightweight placeholders), and which page the reader is on.
@@ -195,14 +401,10 @@ export default function PdfCanvasViewer({
         }
         return changed ? next : previous;
       });
-      const mostVisible = entries
-        .filter((entry) => entry.isIntersecting)
-        .sort((a, b) => b.intersectionRatio - a.intersectionRatio)[0];
-      if (mostVisible) {
-        const pageNumber = Number(mostVisible.target.dataset.page);
-        setCurrentPage(pageNumber);
-        setPageInput(String(pageNumber));
-      }
+      // Page indicator is handled by the scroll handler below. Using only
+      // this observer's changed entries made the indicator (and therefore
+      // Next/Previous) jump by more than one page during fast/smooth
+      // scrolling, because unchanged visible pages were not in `entries`.
     }, { root, rootMargin: '900px 0px', threshold: [0.01, 0.35, 0.65] });
 
     for (const el of pageRefs.current.values()) observer.observe(el);
@@ -297,18 +499,86 @@ export default function PdfCanvasViewer({
     return () => { cancelled = true; };
   }, [status, numPages, pageCssWidth, visiblePages]);
 
-  const goToPage = useCallback((pageNumber) => {
-    const target = clamp(Math.round(pageNumber) || 1, 1, Math.max(1, numPages));
-    setCurrentPage(target);
-    setPageInput(String(target));
-    setVisiblePages((previous) => new Set([...previous, target, target + 1].filter((p) => p <= numPages)));
-    pageRefs.current.get(target)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  }, [numPages]);
+  const goToPage = useCallback((pageNumber, behavior = 'smooth') => {
+    const total = Math.max(1, numPagesRef.current || numPages || 1);
+    const target = clamp(Math.round(pageNumber) || 1, 1, total);
+    intendedPageRef.current = target;
+    intendedUntilRef.current = Date.now() + 1500;
+    setIndicatorPage(target);
+    setVisiblePages((previous) => new Set(
+      [...previous, target - 1, target, target + 1].filter((page) => page >= 1 && page <= total),
+    ));
+    const root = scrollRef.current;
+    const pageEl = pageRefs.current.get(target);
+    if (root && pageEl) {
+      // Scroll only the PDF container. scrollIntoView also scrolls the
+      // outer page/modal, which shifted the toolbar on phones.
+      root.scrollTo({ top: Math.max(0, pageEl.offsetTop - 12), behavior });
+    }
+    return target;
+  }, [numPages, setIndicatorPage]);
+
+  const stepPage = useCallback((delta) => {
+    // Always exactly one page from the indicator's current value, using a
+    // ref so rapid taps cannot reuse a stale render's page.
+    goToPage(currentPageRef.current + delta);
+  }, [goToPage]);
+
+  const handleScroll = useCallback(() => {
+    if (scrollRafRef.current) return;
+    scrollRafRef.current = window.requestAnimationFrame(() => {
+      scrollRafRef.current = 0;
+      const root = scrollRef.current;
+      const total = numPagesRef.current;
+      if (!root || !total) return;
+      const anchor = root.scrollTop + Math.min(180, root.clientHeight * 0.35);
+      let page = 1;
+      for (let pageNumber = 1; pageNumber <= total; pageNumber += 1) {
+        const el = pageRefs.current.get(pageNumber);
+        if (!el) continue;
+        if (el.offsetTop <= anchor) page = pageNumber;
+        else break;
+      }
+      const intended = intendedPageRef.current;
+      if (intended && Date.now() < intendedUntilRef.current && page !== intended) {
+        // Smooth Next/Previous passes intermediate pages; keep the
+        // indicator on the destination so another tap steps one more.
+        return;
+      }
+      intendedPageRef.current = null;
+      if (page !== currentPageRef.current) setIndicatorPage(page);
+    });
+  }, [setIndicatorPage]);
+
+  useEffect(() => () => {
+    if (scrollRafRef.current) window.cancelAnimationFrame(scrollRafRef.current);
+  }, []);
+
+  const commitPageInput = useCallback(() => {
+    const parsed = Number(pageInput);
+    if (!pageInput || !Number.isFinite(parsed)) {
+      setPageInput(String(currentPageRef.current));
+      return;
+    }
+    goToPage(parsed);
+  }, [pageInput, goToPage]);
 
   const changeZoom = useCallback((nextZoom) => {
+    pendingZoomPageRef.current = currentPageRef.current;
     renderedKeysRef.current.clear();
     setZoom(clamp(Math.round(nextZoom * 100) / 100, 0.6, 2.5));
   }, []);
+
+  // Keep the reader on the same page after zoom reflows page heights.
+  useEffect(() => {
+    if (status !== 'ready' || !pageCssWidth || !pendingZoomPageRef.current) return undefined;
+    const page = pendingZoomPageRef.current;
+    const frame = window.requestAnimationFrame(() => {
+      pendingZoomPageRef.current = null;
+      goToPage(page, 'auto');
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [status, pageCssWidth, goToPage]);
 
   if (status === 'error') {
     return (
@@ -320,10 +590,11 @@ export default function PdfCanvasViewer({
           <div className={`grid gap-2 mt-5 ${onDownload ? 'grid-cols-2' : 'grid-cols-1'}`}>
             <button
               type="button"
-              onClick={() => setRetryKey((key) => key + 1)}
-              className="py-3 rounded-full bg-violet-700 text-white font-black"
+              disabled={retrying}
+              onClick={handleRetry}
+              className="py-3 rounded-full bg-violet-700 text-white font-black disabled:opacity-50"
             >
-              Try Again
+              {retrying ? 'Refreshing…' : 'Try Again'}
             </button>
             {onDownload && (
               <button
@@ -347,7 +618,7 @@ export default function PdfCanvasViewer({
           type="button"
           aria-label="Previous page"
           disabled={currentPage <= 1}
-          onClick={() => goToPage(currentPage - 1)}
+          onClick={() => stepPage(-1)}
           className="h-10 w-10 rounded-full bg-violet-50 disabled:opacity-35"
         >
           ‹
@@ -358,9 +629,25 @@ export default function PdfCanvasViewer({
             value={pageInput}
             inputMode="numeric"
             aria-label={`Page number, ${numPages || '…'} pages total`}
+            onFocus={(event) => { pageInputFocusedRef.current = true; event.target.select(); }}
             onChange={(event) => setPageInput(event.target.value.replace(/[^\d]/g, '').slice(0, 5))}
-            onBlur={() => goToPage(Number(pageInput))}
-            onKeyDown={(event) => { if (event.key === 'Enter') goToPage(Number(pageInput)); }}
+            onBlur={() => {
+              pageInputFocusedRef.current = false;
+              if (skipPageInputBlurRef.current) { skipPageInputBlurRef.current = false; return; }
+              commitPageInput();
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                skipPageInputBlurRef.current = true;
+                commitPageInput();
+                event.currentTarget.blur();
+              }
+              if (event.key === 'Escape') {
+                skipPageInputBlurRef.current = true;
+                setPageInput(String(currentPageRef.current));
+                event.currentTarget.blur();
+              }
+            }}
             className="h-10 w-14 rounded-full border border-violet-100 bg-white text-center font-black"
           />
           <span className="text-slate-500">/ {numPages || '…'}</span>
@@ -369,7 +656,7 @@ export default function PdfCanvasViewer({
           type="button"
           aria-label="Next page"
           disabled={!numPages || currentPage >= numPages}
-          onClick={() => goToPage(currentPage + 1)}
+          onClick={() => stepPage(1)}
           className="h-10 w-10 rounded-full bg-violet-50 disabled:opacity-35"
         >
           ›
@@ -417,9 +704,16 @@ export default function PdfCanvasViewer({
         tabIndex={0}
         role="document"
         aria-label={`PDF preview: ${title}`}
+        onScroll={handleScroll}
+        onWheel={() => { intendedPageRef.current = null; }}
+        onTouchStart={() => { intendedPageRef.current = null; }}
         onKeyDown={(event) => {
-          if (event.key === 'ArrowRight' || event.key === 'PageDown') goToPage(currentPage + 1);
-          if (event.key === 'ArrowLeft' || event.key === 'PageUp') goToPage(currentPage - 1);
+          const target = event.target;
+          if (target instanceof HTMLElement
+            && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA'
+              || target.tagName === 'SELECT' || target.isContentEditable)) return;
+          if (event.key === 'ArrowRight' || event.key === 'PageDown') { event.preventDefault(); stepPage(1); }
+          if (event.key === 'ArrowLeft' || event.key === 'PageUp') { event.preventDefault(); stepPage(-1); }
         }}
         className="relative min-h-0 flex-1 overflow-auto overscroll-contain px-3 py-3 [-webkit-overflow-scrolling:touch]"
       >

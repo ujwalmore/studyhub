@@ -1,72 +1,92 @@
 {
-  "background_color": "#f5f3ff",
-  "categories": [
-    "education",
-    "productivity"
-  ],
-  "description": "Premium study materials for MSBTE and DBATU students: notes, PYQs, micro projects, daily quiz and student doubts.",
-  "dir": "ltr",
-  "display": "standalone",
-  "icons": [
-    {
-      "src": "/icons/icon-192.png?v=3",
-      "sizes": "192x192",
-      "type": "image/png",
-      "purpose": "any"
-    },
-    {
-      "src": "/icons/icon-512.png?v=3",
-      "sizes": "512x512",
-      "type": "image/png",
-      "purpose": "any"
-    },
-    {
-      "src": "/icons/maskable-512.png?v=3",
-      "sizes": "512x512",
-      "type": "image/png",
-      "purpose": "maskable"
-    },
-    {
-      "src": "/icons/apple-touch-icon.png?v=3",
-      "sizes": "180x180",
-      "type": "image/png",
-      "purpose": "any"
-    }
-  ],
-  "id": "/",
-  "lang": "en",
-  "name": "StudyHub",
-  "orientation": "portrait-primary",
-  "scope": "/",
-  "short_name": "StudyHub",
-  "shortcuts": [
-    {
-      "description": "Open StudyHub Daily Quiz",
-      "icons": [
+    "background_color": "#f5f3ff",
+    "categories": [
+        "education",
+        "productivity"
+    ],
+    "description": "Premium study materials for MSBTE and DBATU students: notes, PYQs, micro projects, daily quiz and student doubts.",
+    "dir": "ltr",
+    "display": "standalone",
+    "display_override": [
+        "standalone",
+        "minimal-ui"
+    ],
+    "icons": [
         {
-          "sizes": "192x192",
-          "src": "/icons/icon-192.png?v=3",
-          "type": "image/png"
-        }
-      ],
-      "name": "Daily Quiz",
-      "short_name": "Quiz",
-      "url": "/?source=pwa-quiz"
-    },
-    {
-      "description": "Open StudyHub PYQ Papers",
-      "icons": [
+            "purpose": "any",
+            "sizes": "192x192",
+            "src": "/icons/icon-192.png?v=4",
+            "type": "image/png"
+        },
         {
-          "sizes": "192x192",
-          "src": "/icons/icon-192.png?v=3",
-          "type": "image/png"
+            "purpose": "any",
+            "sizes": "512x512",
+            "src": "/icons/icon-512.png?v=4",
+            "type": "image/png"
+        },
+        {
+            "purpose": "any",
+            "sizes": "1024x1024",
+            "src": "/icons/icon-1024.png?v=4",
+            "type": "image/png"
+        },
+        {
+            "purpose": "maskable",
+            "sizes": "512x512",
+            "src": "/icons/maskable-512.png?v=4",
+            "type": "image/png"
         }
-      ],
-      "name": "PYQ Papers",
-      "short_name": "PYQs",
-      "url": "/?section=pyq&source=pwa"
-    }
-  ],
-  "start_url": "/?source=pwa",
-  "theme_color": "#6d28d9"
+    ],
+    "id": "/",
+    "lang": "en",
+    "launch_handler": {
+        "client_mode": "focus-existing"
+    },
+    "name": "StudyHub",
+    "orientation": "portrait-primary",
+    "scope": "/",
+    "short_name": "StudyHub",
+    "shortcuts": [
+        {
+            "description": "Open StudyHub PYQ Papers",
+            "icons": [
+                {
+                    "sizes": "192x192",
+                    "src": "/icons/icon-192.png?v=4",
+                    "type": "image/png"
+                }
+            ],
+            "name": "PYQ Papers",
+            "short_name": "PYQs",
+            "url": "/?section=pyq&source=pwa-shortcut"
+        },
+        {
+            "description": "Open StudyHub Notes",
+            "icons": [
+                {
+                    "sizes": "192x192",
+                    "src": "/icons/icon-192.png?v=4",
+                    "type": "image/png"
+                }
+            ],
+            "name": "Notes",
+            "short_name": "Notes",
+            "url": "/?section=notes&source=pwa-shortcut"
+        },
+        {
+            "description": "Open StudyHub Micro Projects",
+            "icons": [
+                {
+                    "sizes": "192x192",
+                    "src": "/icons/icon-192.png?v=4",
+                    "type": "image/png"
+                }
+            ],
+            "name": "Micro Projects",
+            "short_name": "Projects",
+            "url": "/?section=micro&source=pwa-shortcut"
+        }
+    ],
+    "start_url": "/?source=pwa",
+    "theme_color": "#6d28d9"
 }

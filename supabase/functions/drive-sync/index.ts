@@ -1,11 +1,38 @@
-// Admin-triggered / scheduled Drive sync. Same logic as scripts/drive-sync.mjs.
+// Admin-triggered / scheduled Drive sync. Same folders as
+// scripts/drive-sync.mjs (that script is the manual fallback; keep the
+// folder list and MIME allowlists in sync — classification/dedupe here are
+// the reference behaviour).
 // Only the owner admin or an owner-assigned co-admin may trigger it manually.
 // Schedule it daily with Supabase pg_cron + pg_net (see README); the
-// scheduled call must send header `x-sync-secret: <SYNC_SECRET>` (DRIVE_SYNC_SECRET is accepted as a fallback secret name).
+// scheduled call must send header `x-sync-secret: <SYNC_SECRET>`
+// (DRIVE_SYNC_SECRET is accepted as a fallback secret name).
 // The service-role key is never accepted as (or used as a fallback for) the
-// sync secret: if the x-sync-secret header is present, SYNC_SECRET (or DRIVE_SYNC_SECRET fallback) must be
-// configured and match, otherwise the request fails closed with no fallback
-// to the admin-user path.
+// sync secret: if the x-sync-secret header is present, SYNC_SECRET (or
+// DRIVE_SYNC_SECRET fallback) must be configured and match, otherwise the
+// request fails closed with no fallback to the admin-user path.
+//
+// Dedupe: a Drive file can live in several of these folders (shared into
+// both DBATU folders, or into MSBTE and Micro). Files are de-duplicated
+// GLOBALLY by drive_file_id across every selected folder before upsert —
+// previously each folder upserted separately, so the last folder processed
+// silently overwrote section/board and the same file was counted as
+// imported once per folder. The winning copy is chosen deterministically
+// by classification strength (dedicated Micro folder > explicit signal in
+// the file name > explicit signal in the nearest folder name > folder
+// default; earlier folder wins ties), and counts are attributed to the
+// winning source: sum(found) = sum(imported) + sum(skipped) +
+// sum(duplicates), and sum(imported) is the number of unique rows written.
+//
+// Section classification (pyq / notes / micro), strongest signal first:
+//   1. the dedicated Micro folder is always micro;
+//   2. explicit words in the file name (micro/mini project > question
+//      paper / PYQ / model answer > notes / manual / unit N / chapter N);
+//   3. the same words in the nearest ancestor folder name, then outward;
+//   4. the folder default (DBATU/MSBTE -> pyq, Micro -> micro).
+// This applies to every folder, not just MSBTE: notes sitting in a DBATU
+// folder now land in Notes, and a question paper inside a "Notes" folder
+// stays a PYQ. Bare "unit" is not a notes signal ("Unit Operations" is a
+// subject); "unit 3" is.
 //
 // Publishing rules:
 //   - A newly imported file is auto-published only if its MIME type is on the
@@ -14,12 +41,16 @@
 //   - Re-sync preserves the existing published flag exactly, so an admin's
 //     unpublish (or deliberate publish of a held file) is never overridden.
 //   - Stale sweep: resources has no source column, so a single-source sync
-//     cannot tell which rows came from that folder (dbatu-1/dbatu-2 overlap
-//     in section+board). Marking "missing" rows unpublished is therefore
-//     done only after a complete all-source sync in which every folder
-//     listed successfully and returned files; then published rows whose
-//     drive_file_id was seen in no folder are unpublished. Single-source
-//     syncs never unpublish anything.
+//     cannot tell which rows came from that folder. Marking "missing" rows
+//     unpublished is therefore done only after a complete all-source sync
+//     in which every folder listed successfully and returned files; then
+//     published rows whose drive_file_id was seen in no folder are
+//     unpublished. Single-source syncs never unpublish anything.
+//     KNOWN RISK: a manually added resource whose drive_file_id is not in
+//     any synced folder also looks "stale" to this sweep and will be
+//     unpublished by an all-source sync. There is no source column to tell
+//     it apart; add one (and exempt manual rows) before relying on manual
+//     Drive resources surviving a full sync.
 import {
   json, jsonError, methodNotAllowed, preflight, serviceClient, requireUser,
   isAdminUser, timingSafeEqual,
@@ -46,54 +77,121 @@ const AUTO_PUBLISH_MIME = new Set([
   'image/png', 'image/jpeg', 'image/jpg', 'image/gif', 'image/webp',
   'text/plain',
 ]);
+const MAX_FILES_PER_FOLDER = 30_000;
+const MAX_DEPTH = 20;
 
-async function listFolder(
-  folderId: string, apiKey: string, path: string[] = [], visited = new Set<string>(),
-): Promise<any[]> {
-  if (visited.has(folderId)) return []; // folder cycle guard
-  visited.add(folderId);
-  const files: any[] = [];
-  let pageToken = '';
-  do {
-    const q = encodeURIComponent(`'${folderId}' in parents and trashed=false`);
-    const url = `https://www.googleapis.com/drive/v3/files?q=${q}&fields=nextPageToken,files(id,name,mimeType,size)&pageSize=1000&key=${encodeURIComponent(apiKey)}${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ''}`;
-    const res = await fetch(url);
-    if (!res.ok) {
-      await res.body?.cancel().catch(() => {});
-      throw new Error('drive_list_failed');
-    }
-    const data = await res.json();
-    for (const f of data.files || []) {
-      if (f.mimeType === 'application/vnd.google-apps.folder') {
-        files.push(...await listFolder(f.id, apiKey, [...path, f.name], visited));
-      } else {
-        files.push({ ...f, path });
-      }
-    }
-    pageToken = data.nextPageToken || '';
-  } while (pageToken);
-  return files;
+type Folder = typeof FOLDERS[number];
+interface DriveFile { id: string; name: string; mimeType: string; size?: string; path: string[] }
+
+function normalizeMime(value: unknown): string {
+  return typeof value === 'string' ? value.split(';')[0].trim().toLowerCase() : '';
 }
 
-function parseMeta(file: any, folder: any) {
+// List a folder recursively. Cycle guard is the ancestor chain (a folder
+// shared into two branches is listed under both; the global file dedupe
+// sorts out the overlap), pagination tokens must not repeat, and a folder
+// that cannot be listed completely throws — a partial listing must never
+// be treated as the folder's true contents.
+async function listFolder(
+  folderId: string, apiKey: string, path: string[] = [],
+  ancestors = new Set<string>(), depth = 0,
+): Promise<{ files: DriveFile[]; malformed: number }> {
+  if (ancestors.has(folderId)) return { files: [], malformed: 0 }; // cycle
+  if (depth > MAX_DEPTH) throw new Error('drive_list_failed');
+  ancestors.add(folderId);
+  const files: DriveFile[] = [];
+  let malformed = 0;
+  let pageToken = '';
+  const seenTokens = new Set<string>();
+  try {
+    do {
+      const q = encodeURIComponent(`'${folderId}' in parents and trashed=false`);
+      const url = `https://www.googleapis.com/drive/v3/files?q=${q}&fields=nextPageToken,files(id,name,mimeType,size)&pageSize=1000${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ''}`;
+      const res = await fetch(url, {
+        headers: { 'X-Goog-Api-Key': apiKey }, // key in header, never the URL/logs
+        signal: AbortSignal.timeout(30_000),
+      });
+      if (!res.ok) {
+        await res.body?.cancel().catch(() => {});
+        throw new Error('drive_list_failed');
+      }
+      const data = await res.json();
+      for (const f of data.files || []) {
+        if (!f || typeof f.id !== 'string' || !f.id ||
+            typeof f.name !== 'string' || !f.name.trim() ||
+            typeof f.mimeType !== 'string' || !f.mimeType) {
+          malformed += 1;
+          continue;
+        }
+        if (normalizeMime(f.mimeType) === 'application/vnd.google-apps.folder') {
+          const sub = await listFolder(f.id, apiKey, [...path, f.name], ancestors, depth + 1);
+          files.push(...sub.files);
+          malformed += sub.malformed;
+        } else {
+          files.push({ ...f, path });
+        }
+        if (files.length > MAX_FILES_PER_FOLDER) throw new Error('drive_list_failed');
+      }
+      pageToken = typeof data.nextPageToken === 'string' ? data.nextPageToken : '';
+      if (pageToken) {
+        if (seenTokens.has(pageToken)) throw new Error('drive_list_failed');
+        seenTokens.add(pageToken);
+      }
+    } while (pageToken);
+  } finally {
+    ancestors.delete(folderId);
+  }
+  return { files, malformed };
+}
+
+function signalSection(text: string): string | null {
+  const hay = text.toLowerCase().replace(/[_-]+/g, ' ');
+  if (/\bmicro\s*project|\bmini\s*project|\bmicroproject/.test(hay)) return 'micro';
+  if (/question\s*paper|previous\s*year|\bpyq\b|model\s*answer|question\s*bank/.test(hay)) return 'pyq';
+  if (/\bnotes?\b|\bmanual\b|\bunit\s*\d|\bchapter\s*\d|\blecture/.test(hay)) return 'notes';
+  return null;
+}
+
+// Returns the section plus a strength score used to pick the winning copy
+// when the same file appears in more than one folder (see header).
+function classify(file: DriveFile, folder: Folder): { section: string; score: number } {
+  if (folder.key === 'micro') return { section: 'micro', score: 40 };
+  const fromName = signalSection(file.name);
+  if (fromName) return { section: fromName, score: 30 };
+  for (let i = file.path.length - 1; i >= 0; i--) {
+    const fromPath = signalSection(file.path[i]);
+    if (fromPath) return { section: fromPath, score: 20 };
+  }
+  return { section: folder.section, score: 10 };
+}
+
+function parseMeta(file: DriveFile, folder: Folder, syncedAt: string) {
   const hay = [...file.path, file.name].join(' ');
   const year = (hay.match(/20(1[5-9]|2[0-9])/) || [])[0] || '';
   const session = /winter/i.test(hay) ? 'Winter' : /summer/i.test(hay) ? 'Summer' : '';
-  const semMatch = hay.match(/sem(?:ester)?\s*[- ]?([1-8])/i);
-  let section = folder.section;
-  if (folder.key === 'msbte' && /notes|manual|unit/i.test(hay) && !/question|pyq|model answer/i.test(hay)) section = 'notes';
-  const mime = typeof file.mimeType === 'string' ? file.mimeType.split(';')[0].trim().toLowerCase() : '';
+  const semMatch = hay.match(/sem(?:ester)?\s*[- ]?([1-8])/i) ||
+    hay.match(/\b([1-8])(?:st|nd|rd|th)\s*[- ]?sem/i);
+  const unitMatch = hay.match(/unit\s*[- ]?(\d+)/i);
+  const mime = normalizeMime(file.mimeType);
+  const { section, score } = classify(file, folder);
+  const title = file.name.replace(/\.[A-Za-z0-9]{1,10}$/, '').trim() || file.name.trim();
+  const size = file.size === undefined ? NaN : Number(file.size);
   return {
-    drive_file_id: file.id, section,
-    title: file.name.replace(/\.[^.]+$/, ''),
-    department: /information technology|\bIT\b/i.test(hay) ? 'Information Technology' : /computer/i.test(hay) ? 'Computer Engineering' : '',
-    board: folder.board, academic_year: year, session,
-    semester: semMatch ? Number(semMatch[1]) : null,
-    subject: file.path[file.path.length - 1] || file.name.replace(/\.[^.]+$/, ''),
-    unit: '', mime_type: file.mimeType, size_bytes: file.size ? Number(file.size) : null,
-    // New rows: allowlisted types publish immediately, the rest wait for
-    // admin review. Existing rows keep their flag (applied by the caller).
-    published: AUTO_PUBLISH_MIME.has(mime), synced_at: new Date().toISOString(),
+    score,
+    row: {
+      drive_file_id: file.id, section,
+      title: title.slice(0, 300),
+      department: /information technology|\bIT\b/i.test(hay) ? 'Information Technology' : /computer/i.test(hay) ? 'Computer Engineering' : '',
+      board: folder.board, academic_year: year, session,
+      semester: semMatch ? Number(semMatch[1]) : null,
+      subject: (file.path[file.path.length - 1] || title).slice(0, 200),
+      unit: unitMatch ? `Unit ${unitMatch[1]}` : '',
+      mime_type: mime,
+      size_bytes: Number.isFinite(size) && size >= 0 ? size : null,
+      // New rows: allowlisted types publish immediately, the rest wait for
+      // admin review. Existing rows keep their flag (applied by the caller).
+      published: AUTO_PUBLISH_MIME.has(mime), synced_at: syncedAt,
+    },
   };
 }
 
@@ -122,6 +220,12 @@ async function unpublishStale(db: ReturnType<typeof serviceClient>, seenIds: Set
   return stale.length;
 }
 
+interface SourceResult {
+  source: string; found: number; imported: number; added: number;
+  updated: number; heldForReview: number; skipped: number; duplicates: number;
+  error?: string;
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return preflight(req);
   if (req.method !== 'POST') return methodNotAllowed(req);
@@ -147,60 +251,148 @@ Deno.serve(async (req) => {
   const apiKey = Deno.env.get('GOOGLE_DRIVE_API_KEY');
   if (!apiKey) return jsonError(req, 500, 'Service unavailable');
 
-  const body = await req.json().catch(() => ({}));
-  const source = body && typeof body.source === 'string' ? body.source : '';
+  // Strict body: malformed JSON must not silently mean "sync everything"
+  // (which also arms the stale sweep).
+  const rawBody = await req.text().catch(() => '');
+  let body: Record<string, unknown> = {};
+  if (rawBody.trim()) {
+    try {
+      const parsed = JSON.parse(rawBody);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('bad_body');
+      body = parsed;
+    } catch {
+      return jsonError(req, 400, 'Invalid request');
+    }
+  }
+  if (body.source !== undefined && typeof body.source !== 'string') {
+    return jsonError(req, 400, 'Invalid source');
+  }
+  const source = typeof body.source === 'string' ? body.source : '';
   const allSources = !source || source === 'all';
   if (!allSources && !FOLDERS.some((f) => f.key === source)) {
     return jsonError(req, 400, 'Invalid source');
   }
 
   const db = serviceClient();
-  const results: any[] = [];
+  const syncedAt = new Date().toISOString();
+  const selected = FOLDERS.filter((f) => allSources || f.key === source);
+  const results: SourceResult[] = selected.map((folder) => ({
+    source: folder.key, found: 0, imported: 0, added: 0, updated: 0,
+    heldForReview: 0, skipped: 0, duplicates: 0,
+  }));
+  const startedAt = new Map(selected.map((folder) => [folder.key, new Date().toISOString()]));
   const seenIds = new Set<string>();
+  // Global dedupe: drive_file_id -> winning row + attribution.
+  const winners = new Map<string, {
+    row: ReturnType<typeof parseMeta>['row']; source: string; score: number; folderIndex: number;
+  }>();
   let everyFolderOk = true;
-  for (const folder of FOLDERS.filter((f) => allSources || f.key === source)) {
-    const started = new Date().toISOString();
+
+  for (const [folderIndex, folder] of selected.entries()) {
+    const result = results[folderIndex];
     try {
-      const files = await listFolder(folder.id, apiKey);
-      // Every file present in Drive counts as "seen" for the stale sweep,
-      // even skipped/held types: presence, not publishability, is what
-      // proves the row is not stale.
-      files.forEach((f) => { if (f.id) seenIds.add(f.id); });
-      const parsed = files.filter((f) => !SKIP_MIME.has(f.mimeType)).map((f) => parseMeta(f, folder));
-      // Same Drive file can appear in overlapping folders. Dedupe before
-      // upsert: Postgres cannot update the same conflict row twice in one batch.
-      const rows = [...new Map(parsed.map((r) => [r.drive_file_id, r])).values()];
-      // Preserve an admin's published/unpublished choice and count added vs updated.
+      const { files, malformed } = await listFolder(folder.id, apiKey);
+      result.found = files.length + malformed;
+      result.skipped += malformed;
+      if (files.length === 0) everyFolderOk = false; // empty listing: do not trust it for a sweep
+      for (const file of files) {
+        // Every file present in Drive counts as "seen" for the stale sweep,
+        // even skipped/held types: presence, not publishability, is what
+        // proves the row is not stale.
+        seenIds.add(file.id);
+        if (SKIP_MIME.has(normalizeMime(file.mimeType))) {
+          result.skipped += 1;
+          continue;
+        }
+        const { row, score } = parseMeta(file, folder, syncedAt);
+        const current = winners.get(file.id);
+        if (!current) {
+          winners.set(file.id, { row, source: folder.key, score, folderIndex });
+        } else {
+          result.duplicates += 1;
+          // Stronger classification wins; ties keep the earlier folder.
+          if (score > current.score ||
+              (score === current.score && folderIndex < current.folderIndex)) {
+            winners.set(file.id, { row, source: folder.key, score, folderIndex });
+          }
+        }
+      }
+    } catch {
+      everyFolderOk = false;
+      result.error = 'Drive sync failed';
+    }
+  }
+
+  // Upsert the unique winners once, preserving an admin's published choice.
+  let writeFailed = false;
+  const winnerList = [...winners.values()];
+  if (winnerList.length > 0) {
+    try {
       const existing = new Map<string, boolean>();
-      for (let i = 0; i < rows.length; i += 500) {
-        const ids = rows.slice(i, i + 500).map((r) => r.drive_file_id);
-        const { data, error } = await db.from('resources').select('drive_file_id,published').in('drive_file_id', ids);
+      for (let i = 0; i < winnerList.length; i += 500) {
+        const ids = winnerList.slice(i, i + 500).map((w) => w.row.drive_file_id);
+        const { data, error } = await db.from('resources')
+          .select('drive_file_id,published').in('drive_file_id', ids);
         if (error) throw new Error('sync_failed');
         (data || []).forEach((r) => existing.set(r.drive_file_id, r.published));
       }
-      rows.forEach((r) => { if (existing.has(r.drive_file_id)) r.published = existing.get(r.drive_file_id)!; });
-      for (let i = 0; i < rows.length; i += 500) {
-        const { error } = await db.from('resources').upsert(rows.slice(i, i + 500), { onConflict: 'drive_file_id' });
+      for (const winner of winnerList) {
+        const result = results.find((r) => r.source === winner.source)!;
+        result.imported += 1;
+        if (existing.has(winner.row.drive_file_id)) {
+          winner.row.published = existing.get(winner.row.drive_file_id)!;
+          result.updated += 1;
+        } else {
+          result.added += 1;
+          if (!winner.row.published) result.heldForReview += 1;
+        }
+      }
+      for (let i = 0; i < winnerList.length; i += 500) {
+        const { error } = await db.from('resources')
+          .upsert(winnerList.slice(i, i + 500).map((w) => w.row), { onConflict: 'drive_file_id' });
         if (error) throw new Error('sync_failed');
       }
-      const added = rows.filter((r) => !existing.has(r.drive_file_id)).length;
-      const heldForReview = rows.filter((r) => !existing.has(r.drive_file_id) && !r.published).length;
-      const updated = rows.length - added;
-      const { error: runError } = await db.from('sync_runs').insert({
-        source: folder.key, found: files.length, added, updated,
-        skipped: files.length - rows.length, started_at: started, finished_at: new Date().toISOString(),
-      });
-      if (runError) throw new Error('sync_failed');
-      if (files.length === 0) everyFolderOk = false; // empty listing: do not trust it for a sweep
-      results.push({ source: folder.key, found: files.length, imported: rows.length, added, updated, heldForReview });
     } catch {
+      writeFailed = true;
       everyFolderOk = false;
-      const { error: runError } = await db.from('sync_runs').insert({
-        source: folder.key, error: 'Drive sync failed', started_at: started, finished_at: new Date().toISOString(),
-      });
-      if (runError) console.error('[drive-sync] could not record failed run for', folder.key);
-      results.push({ source: folder.key, error: 'Drive sync failed' });
+      console.error('[drive-sync] resource upsert failed');
     }
+  }
+
+  // Record one sync_runs row per source with the final attributed counts.
+  // sync_runs has no duplicates column, so its skipped = skipped + duplicates
+  // (found = imported + skipped there); the response keeps them separate.
+  let runRecordFailed = false;
+  for (const result of results) {
+    const failed = Boolean(result.error) || writeFailed;
+    const { error: runError } = await db.from('sync_runs').insert(failed
+      ? {
+          source: result.source, error: 'Drive sync failed',
+          started_at: startedAt.get(result.source), finished_at: new Date().toISOString(),
+        }
+      : {
+          source: result.source, found: result.found, added: result.added,
+          updated: result.updated, skipped: result.skipped + result.duplicates,
+          started_at: startedAt.get(result.source), finished_at: new Date().toISOString(),
+        });
+    if (runError) {
+      runRecordFailed = true;
+      console.error('[drive-sync] could not record run for', result.source);
+    }
+  }
+
+  const totals = results.reduce((acc, r) => ({
+    found: acc.found + r.found,
+    imported: acc.imported + r.imported,
+    added: acc.added + r.added,
+    updated: acc.updated + r.updated,
+    heldForReview: acc.heldForReview + r.heldForReview,
+    skipped: acc.skipped + r.skipped,
+    duplicates: acc.duplicates + r.duplicates,
+  }), { found: 0, imported: 0, added: 0, updated: 0, heldForReview: 0, skipped: 0, duplicates: 0 });
+
+  if (writeFailed) {
+    return json(req, { ok: false, results, totals, staleSweep: 'skipped', error: 'Drive sync failed' }, 500);
   }
 
   // Stale sweep only on a complete all-source sync (see header). A partial
@@ -213,10 +405,10 @@ Deno.serve(async (req) => {
       staleSweep = 'done';
     } catch {
       console.error('[drive-sync] stale sweep failed');
-      return json(req, { ok: false, results, staleSweep: 'failed', error: 'Drive sync failed' }, 500);
+      return json(req, { ok: false, results, totals, staleSweep: 'failed', error: 'Drive sync failed' }, 500);
     }
   }
 
-  const ok = results.every((r) => !r.error);
-  return json(req, { ok, results, staleUnpublished, staleSweep }, ok ? 200 : 500);
+  const ok = !runRecordFailed && results.every((r) => !r.error);
+  return json(req, { ok, results, totals, staleUnpublished, staleSweep }, ok ? 200 : 500);
 });

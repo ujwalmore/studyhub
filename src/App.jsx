@@ -1,8 +1,8 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { supabase, isConfigured, ADMIN_EMAIL, SUPABASE_URL, SUPABASE_ANON_KEY } from './lib/supabase.js';
-import { seedProducts, seedBundles, resourceSections } from './lib/seed.js';
+import { resourceSections } from './lib/seed.js';
 import { PAYMENT_QR_DATA_URI, PAYMENT_PAYEE } from './lib/paymentQr.js';
-import { QUIZ_DEPARTMENTS, QUIZ_CATALOG, DOUBT_SUBJECTS, seedDoubts, quizStreak, makeReferralCode, quizSubjectsFor } from './lib/quizDoubts.js';
+import { QUIZ_DEPARTMENTS, QUIZ_CATALOG, DOUBT_SUBJECTS, quizStreak, makeReferralCode, quizSubjectsFor } from './lib/quizDoubts.js';
 import DbatuQuiz from './components/DbatuQuiz.jsx';
 import AdminDbatuQuiz from './components/AdminDbatuQuiz.jsx';
 // Lazy: PDF.js (and its worker) only download when a PDF is opened, so the
@@ -16,11 +16,15 @@ const TELEGRAM = 'https://t.me/StudyHubOwner';
 const cleanName = (v) => (v || '').trim().replace(/\s+/g, ' ');
 // Accepts 9876543210 / 91 9876543210 / +91-98765-43210 -> +919876543210, else null.
 const normalizePhone = (v) => {
-  let d = (v || '').replace(/[\s-]/g, '');
+  let d = String(v || '').replace(/[\s\-.()]/g, '');
   if (d.startsWith('+91')) d = d.slice(3);
+  else if (d.startsWith('0091')) d = d.slice(4);
   else if (/^91\d{10}$/.test(d)) d = d.slice(2);
+  else if (/^0[6-9]\d{9}$/.test(d)) d = d.slice(1);
   return /^[6-9]\d{9}$/.test(d) ? '+91' + d : null;
 };
+const safeJson = (key, fallback) => { try { const v = JSON.parse(localStorage.getItem(key) || 'null'); return v ?? fallback; } catch { return fallback; } };
+const safeIdArray = (key) => { const v = safeJson(key, []); return Array.isArray(v) ? [...new Set(v.filter(x => typeof x === 'string' && x))] : []; };
 
 // Technical details (database/function/schema errors) are for the admin and
 // the browser console only. Students/guests always see a friendly message.
@@ -167,7 +171,7 @@ const initialsOf = (name, email) => {
 // Students only ever request explicit safe columns. In particular products
 // never include file_path, resources never include drive_file_id, and
 // notifications never include created_by.
-const PRODUCT_SAFE_COLUMNS = 'id,slug,title,description,board,department,semester,type,price,original_price,rating,sales,emoji,gradient,cover_path,published,featured,created_at';
+const PRODUCT_SAFE_COLUMNS = 'id,slug,title,description,board,department,semester,type,price,original_price,file_ready,emoji,gradient,cover_path,published,featured,created_at';
 const BUNDLE_SAFE_COLUMNS = 'id,title,semester,price,original_price,emoji,gradient,published';
 const RESOURCE_SAFE_COLUMNS = 'id,section,title,department,board,academic_year,session,semester,subject,unit,mime_type,size_bytes,published,synced_at';
 const NOTIFICATION_SAFE_COLUMNS = 'id,title,body,link,recipient_id,created_at';
@@ -467,9 +471,9 @@ function AdminSecurityPolicyContent({ isOwner }) {
 }
 
 export default function App() {
-  const [products, setProducts] = useState(seedProducts);
-  const [bundles, setBundles] = useState(seedBundles);
-  const [coupons, setCoupons] = useState([{ code: 'STUDY20', percent_off: 20, applies_to: 'bundles', active: true }]);
+  const [products, setProducts] = useState([]);
+  const [bundles, setBundles] = useState([]);
+  const [coupons, setCoupons] = useState([]);
   const [resources, setResources] = useState([]);
   const [resourcesSection, setResourcesSection] = useState(null);
   const [section, setSection] = useState(initialSection);
@@ -487,8 +491,16 @@ export default function App() {
   const [type, setType] = useState('All');
   const [sem, setSem] = useState('All');
   const [sort, setSort] = useState('popular');
-  const [cart, setCart] = useState(() => JSON.parse(localStorage.getItem('sh_cart') || '[]'));
+  const [cart, setCart] = useState(() => safeIdArray('sh_cart'));
   const [coupon, setCoupon] = useState('');
+  const [appliedCouponCode, setAppliedCouponCode] = useState('');
+  const [cartQuote, setCartQuote] = useState(null);
+  const [quoteBusy, setQuoteBusy] = useState(false);
+  const [catalogueLoaded, setCatalogueLoaded] = useState(false);
+  const [catalogueError, setCatalogueError] = useState('');
+  const [passwordRecovery, setPasswordRecovery] = useState(() => /type=recovery/.test(window.location.hash));
+  const [profileLoadError, setProfileLoadError] = useState('');
+  const [adminDoubts, setAdminDoubts] = useState([]);
   const [user, setUser] = useState(null);
   const [auth, setAuth] = useState({ fullName: '', phone: '', email: '', password: '', confirm: '', referral: (urlParams.get('ref') || '').toUpperCase() });
   const [authReady, setAuthReady] = useState(!supabase);
@@ -496,12 +508,19 @@ export default function App() {
   const [authBusy, setAuthBusy] = useState(false);
   const [msg, setMsg] = useState('');
   const [viewer, setViewer] = useState(null);
-  const [page, setPage] = useState(urlParams.get('section') ? 'library' : urlParams.get('ref') ? 'signup' : 'home');
+  const [page, setPage] = useState(() => {
+    const requested = urlParams.get('page') || (urlParams.get('source') === 'pwa-quiz' ? 'quiz' : '') || window.location.pathname.replace(/^\//, '');
+    const known = ['home','browse','library','quiz','doubts','predictor','rewards','downloads','account','settings','cart','admin','login','signup','forgot','privacy','terms'];
+    if (known.includes(requested)) return requested;
+    return urlParams.get('section') ? 'library' : urlParams.get('ref') ? 'signup' : 'home';
+  });
   const [payForm, setPayForm] = useState({ utr: '', payerName: '', payerPhone: '' });
   const [proofFile, setProofFile] = useState(null);
   const [submitting, setSubmitting] = useState(false);
   const [myOrders, setMyOrders] = useState([]);
   const [myPurchases, setMyPurchases] = useState([]);
+  const [purchasesLoadedFor, setPurchasesLoadedFor] = useState('');
+  const [bundleProducts, setBundleProducts] = useState([]);
   const [adminPayments, setAdminPayments] = useState([]);
   const [reviewing, setReviewing] = useState(null);
   const [proofViewer, setProofViewer] = useState(null);
@@ -540,7 +559,7 @@ export default function App() {
   const [productSearch, setProductSearch] = useState('');
   const [studentSearch, setStudentSearch] = useState('');
   const [messageSearch, setMessageSearch] = useState('');
-  const emptyProductForm = { id: '', slug: '', title: '', description: '', board: 'MSBTE', department: '', semester: 3, type: 'Notes', price: 49, original_price: '', rating: 4.9, sales: 0, emoji: '📚', gradient: 'from-pink-400 via-violet-500 to-blue-500', cover_path: '', file_path: '', published: false, featured: false };
+  const emptyProductForm = { id: '', slug: '', title: '', description: '', board: 'MSBTE', department: '', semester: 3, type: 'Notes', price: 49, original_price: '', rating: 0, sales: 0, emoji: '📚', gradient: 'from-pink-400 via-violet-500 to-blue-500', cover_path: '', file_path: '', published: false, featured: false };
   const [productForm, setProductForm] = useState(emptyProductForm);
   const [editingProductId, setEditingProductId] = useState(null);
   const [coverFile, setCoverFile] = useState(null);
@@ -590,7 +609,7 @@ export default function App() {
   const [installHelpOpen, setInstallHelpOpen] = useState(false);
   const [installBusy, setInstallBusy] = useState(false);
   const [notifItems, setNotifItems] = useState([]);
-  const [notifReadIds, setNotifReadIds] = useState(() => new Set(JSON.parse(localStorage.getItem('sh_notif_read') || '[]')));
+  const [notifReadIds, setNotifReadIds] = useState(() => new Set(safeIdArray('sh_notif_read')));
   const [notifOpen, setNotifOpen] = useState(false);
   const [adminNotifications, setAdminNotifications] = useState([]);
   const [adminNotifError, setAdminNotifError] = useState('');
@@ -598,11 +617,11 @@ export default function App() {
   const [notifForm, setNotifForm] = useState({ title: '', body: '', link: '', recipientMode: 'all', recipient: '', studentSearch: '' });
   const [notifNeedsMigration, setNotifNeedsMigration] = useState(false);
   // DBATU Quiz / MCQ (attempts and leaderboard; questions use secure RPCs)
-  const [quizAttempts, setQuizAttempts] = useState(() => { try { return JSON.parse(localStorage.getItem('sh_quiz_attempts') || '[]'); } catch { return []; } });
+  const [quizAttempts, setQuizAttempts] = useState(() => { const v = safeJson('sh_quiz_attempts', []); return Array.isArray(v) ? v : []; });
   const [quizLeaderboard, setQuizLeaderboard] = useState([]);
   const [quizNeedsMigration, setQuizNeedsMigration] = useState(false);
   // Student Doubts
-  const [doubts, setDoubts] = useState(() => { try { return JSON.parse(localStorage.getItem('sh_doubts_local') || 'null') || seedDoubts; } catch { return seedDoubts; } });
+  const [doubts, setDoubts] = useState([]);
   const [doubtForm, setDoubtForm] = useState({ title: '', body: '', subject: 'DSA', board: 'Both', semester: 3 });
   const [doubtSearch, setDoubtSearch] = useState('');
   const [doubtSubject, setDoubtSubject] = useState('All');
@@ -640,8 +659,8 @@ export default function App() {
     if (next === pageRef.current) { window.scrollTo({ top: 0 }); return; }
     pageStackRef.current = [...pageStackRef.current.slice(-30), pageRef.current];
     pageRef.current = next; // sync immediately: one tap must navigate, no stale-ref second tap
-    setPage(next); setMenuOpen(false);
-    try { window.history.pushState({ studyhubPage: next }, '', window.location.href); } catch {}
+    setPage(next); setMenuOpen(false); setMsg('');
+    try { const params = new URLSearchParams(); if (next !== 'home') params.set('page', next); if (next === 'library') params.set('section', sectionRef.current); window.history.pushState({ studyhubPage: next }, '', `${window.location.pathname}${params.toString() ? `?${params}` : ''}`); } catch {}
     window.scrollTo({ top: 0 });
   };
   const goBack = () => {
@@ -649,13 +668,14 @@ export default function App() {
     let prev = stack[stack.length - 1] || 'home';
     if (!user && !PUBLIC_PAGES.includes(prev)) prev = 'login';
     pageStackRef.current = stack.slice(0, -1);
-    setPage(prev); setMenuOpen(false); setNotifOpen(false);
+    pageRef.current = prev; setPage(prev); setMenuOpen(false); setNotifOpen(false); setMsg('');
+    try { const params = new URLSearchParams(); if (prev !== 'home') params.set('page', prev); if (prev === 'library') params.set('section', sectionRef.current); window.history.replaceState({ studyhubPage: prev }, '', `${window.location.pathname}${params.toString() ? `?${params}` : ''}`); } catch {}
     window.scrollTo({ top: 0 });
   };
   useEffect(() => {
     const onPop = (e) => {
-      const target = e.state?.studyhubPage;
-      if (target) { setPage(target); return; }
+      const target = e.state?.studyhubPage || new URLSearchParams(window.location.search).get('page');
+      if (target) { pageRef.current = target; setPage(target); return; }
       const stack = pageStackRef.current;
       if (stack.length) { const prev = stack[stack.length - 1]; pageStackRef.current = stack.slice(0, -1); setPage(prev); }
       else setPage('home');
@@ -703,7 +723,7 @@ export default function App() {
     setCouponForm(emptyCouponForm); setEditingCouponCode(null);
     setNotifForm({ title: '', body: '', link: '', recipientMode: 'all', recipient: '', studentSearch: '' });
     setReviewing(null); setProofViewer(null);
-    setCoupons([{ code: 'STUDY20', percent_off: 20, applies_to: 'bundles', active: true }]);
+    setCoupons([]);
   }
   // Logout / account switch: wipe sensitive device storage and every piece
   // of in-memory account/admin state so the next account on this device
@@ -713,11 +733,11 @@ export default function App() {
     clearAdminState();
     setCart([]); setCoupon(''); setSavedResources([]); setDownloadQuery('');
     setNotifItems([]); setNotifReadIds(new Set()); setNotifOpen(false);
-    setQuizAttempts([]); setQuizLeaderboard([]); setDoubts(seedDoubts);
+    setQuizAttempts([]); setQuizLeaderboard([]); setDoubts([]); setAdminDoubts([]);
     setAnswerDrafts({}); setOpenDoubtId(null); setRecentSearches([]);
     setLoginDays([]); setRewardsSummary(null); setPrediction(null);
-    setMyOrders([]); setMyPurchases([]); setProfile(null); setProfileCheckedId(null);
-    setProfileForm({ fullName: '', phone: '', course: '', university: '', avatarUrl: '' });
+    setMyOrders([]); setMyPurchases([]); setPurchasesLoadedFor(''); setBundleProducts([]); setProfile(null); setProfileCheckedId(null);
+    setProfileForm({ fullName: '', phone: '', course: '', university: '', avatarUrl: '' }); setProfileLoadError('');
     setPhoneCompletion({ fullName: '', phone: '' }); setAvatarDraft(null);
     setPayForm({ utr: '', payerName: '', payerPhone: '' }); setProofFile(null);
     setViewer(null); setResourceDetail(null); setMenuOpen(false);
@@ -726,8 +746,8 @@ export default function App() {
     resourceBlobCacheRef.current.clear(); resourceBlobPromiseRef.current.clear();
     if (resourcePrefetchTimerRef.current) clearTimeout(resourcePrefetchTimerRef.current);
     resourcePreviewUrlRef.current = ''; setResourcePreview(null); setResourceFileBusy('');
-    setProducts(seedProducts); setBundles(seedBundles);
-    setCoupons([{ code: 'STUDY20', percent_off: 20, applies_to: 'bundles', active: true }]);
+    setProducts([]); setBundles([]); setCatalogueError('');
+    setCoupons([]);
     setResources([]); setResourcesSection(null); setResTotal(0);
     setResCounts(Object.fromEntries(resourceSections.map(x => [x.key, null])));
     setQuery(''); setResBoard('All'); setResSem('All'); setResSession('All'); setResYear('All');
@@ -749,7 +769,8 @@ export default function App() {
   // drop any admin data already in memory immediately.
   useEffect(() => { if (!isAdmin) clearAdminState(); }, [isAdmin]);
 
-  useEffect(() => { localStorage.setItem('sh_cart', JSON.stringify(cart)); }, [cart]);
+  useEffect(() => { localStorage.setItem('sh_cart', JSON.stringify([...new Set(cart)])); }, [cart]);
+  useEffect(() => { if (!msg) return undefined; const t = setTimeout(() => setMsg(''), 6000); return () => clearTimeout(t); }, [msg]);
   useEffect(() => { localStorage.setItem('sh_dark', darkMode ? '1' : '0'); document.documentElement.dataset.theme = darkMode ? 'dark' : 'light'; }, [darkMode]);
   useEffect(() => { localStorage.removeItem('sh_language'); }, []);
   useEffect(() => { localStorage.setItem('sh_notifications', notifications ? '1' : '0'); }, [notifications]);
@@ -1086,7 +1107,8 @@ export default function App() {
     const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
       // A fresh sign-in may be a different account on a shared device:
       // wipe the previous account's local/admin state before switching.
-      if (event === 'SIGNED_IN' || event === 'SIGNED_OUT') clearSensitiveClientState();
+      if (event === 'PASSWORD_RECOVERY') setPasswordRecovery(true);
+      if (event === 'SIGNED_OUT') clearSensitiveClientState();
       setUser(session?.user || null); setAuthReady(true);
     });
     return () => sub.subscription.unsubscribe();
@@ -1098,16 +1120,29 @@ export default function App() {
   // shown in the cart placeholder; admins load the full list via RPC).
   useEffect(() => {
     if (!supabase || !canAccess) return;
-    // Paid catalogue must always be visible: live published rows when they
-    // exist, otherwise the seed catalogue (never an empty Premium section).
-    supabase.from('products').select(PRODUCT_SAFE_COLUMNS).eq('published', true).then(({ data, error }) => {
-      if (!error && data?.length) setProducts(data.map(p => ({ ...p, emoji: p.emoji || '📚', gradient: p.gradient || 'from-pink-400 via-violet-500 to-blue-500', published: true })));
-      else setProducts(seedProducts);
-    }).catch(() => setProducts(seedProducts));
-    supabase.from('bundles').select(BUNDLE_SAFE_COLUMNS).eq('published', true).then(({ data, error }) => {
-      if (!error && data?.length) setBundles(data.map(b => ({ ...b, emoji: b.emoji || '🎒', gradient: b.gradient || 'from-pink-400 via-violet-500 to-blue-500', published: true })));
-      else setBundles(seedBundles);
-    }).catch(() => setBundles(seedBundles));
+    let cancelled = false;
+    (async () => {
+      setCatalogueLoaded(false); setCatalogueError('');
+      let productRes = await supabase.from('products').select(PRODUCT_SAFE_COLUMNS).eq('published', true);
+      if (productRes.error && /file_ready|column|schema cache/i.test(productRes.error.message || '')) {
+        productRes = await supabase.from('products').select(PRODUCT_SAFE_COLUMNS.replace('file_ready,', '')).eq('published', true);
+        if (!productRes.error) productRes = { ...productRes, data: (productRes.data || []).map(p => ({ ...p, file_ready: false })) };
+      }
+      const [bundleRes, membershipRes] = await Promise.all([
+        supabase.from('bundles').select(BUNDLE_SAFE_COLUMNS).eq('published', true),
+        supabase.from('bundle_products').select('bundle_id,product_id'),
+      ]);
+      if (cancelled) return;
+      if (productRes.error || bundleRes.error) {
+        setProducts([]); setBundles([]); setCatalogueError('Premium catalogue could not be loaded. Please refresh before buying.');
+      } else {
+        setProducts((productRes.data || []).map(p => ({ ...p, emoji: p.emoji || '📚', gradient: p.gradient || 'from-pink-400 via-violet-500 to-blue-500', published: true })));
+        setBundles((bundleRes.data || []).map(b => ({ ...b, emoji: b.emoji || '🎒', gradient: b.gradient || 'from-pink-400 via-violet-500 to-blue-500', published: true })));
+      }
+      if (!membershipRes.error) setBundleProducts(membershipRes.data || []);
+      setCatalogueLoaded(true);
+    })().catch(() => { if (!cancelled) { setProducts([]); setBundles([]); setCatalogueError('Premium catalogue could not be loaded. Please refresh before buying.'); setCatalogueLoaded(true); } });
+    return () => { cancelled = true; };
   }, [canAccess, user?.id]);
 
   // Live tab counts only (head-only count queries, no rows downloaded).
@@ -1116,6 +1151,12 @@ export default function App() {
     if (!supabase || !canAccess) return;
     let cancelled = false;
     (async () => {
+      const rpc = await supabase.rpc('resource_counts').catch(() => ({ data: null, error: true }));
+      if (!cancelled && !rpc.error && rpc.data) {
+        const bySection = rpc.data.bySection || rpc.data.by_section || rpc.data; const rows = Array.isArray(bySection) ? bySection : Object.entries(bySection).map(([section, count]) => ({ section, count }));
+        const next = {}; rows.forEach(r => { if (r.section) next[r.section] = Number(r.count ?? r.total ?? 0); });
+        if (Object.keys(next).length) { setResCounts(prev => ({ ...prev, ...next })); return; }
+      }
       const pairs = await Promise.all(resourceSections.map(async (sec) => {
         let { count, error } = await supabase.from('resources')
           .select('id', { count: 'exact', head: true })
@@ -1174,10 +1215,18 @@ export default function App() {
       if (!offset) { setResources([]); setResourcesSection(requestedSection); setResTotal(0); }
       return;
     }
-    const rows = data || [];
+    const seen = new Set();
+    const rows = (data || []).filter(r => {
+      const title = cleanDisplayTitle(r.title);
+      if (/^(readme|@?diploma[_ ]?msbte[_ ]?book[_ ]?store)$/i.test(title.trim())) return false;
+      if (requestedSection === 'notes' && /\b(mini|micro)\s*project\b/i.test(title)) return false;
+      if (requestedSection === 'micro' && !/(project|proposal|report|micro)/i.test(`${title} ${r.subject || ''}`)) return false;
+      const key = [normalizedTitleKey(title), r.board || '', r.semester || '', r.session || '', r.academic_year || '', r.size_bytes || ''].join('|');
+      if (seen.has(key)) return false; seen.add(key); return true;
+    });
     setResTotal(count ?? rows.length);
     setResourcesSection(requestedSection);
-    setResources(prev => offset ? [...prev, ...rows] : rows);
+    setResources(prev => { if (!offset) return rows; const ids = new Set(prev.map(r => r.id)); const keys = new Set(prev.map(r => normalizedTitleKey(r.title))); return [...prev, ...rows.filter(r => !ids.has(r.id) && !keys.has(normalizedTitleKey(r.title)))]; });
     // Filter options grow from the data actually loaded.
     setResOptions(prev => ({
       board: [...new Set([...prev.board, ...rows.map(r => r.board).filter(Boolean)])].sort(),
@@ -1237,16 +1286,22 @@ export default function App() {
         .eq('id', user.id).maybeSingle());
       if (error) {
         setProfileNeedsMigration(true);
-        ({ data } = await supabase.from('profiles')
+        ({ data, error } = await supabase.from('profiles')
           .select('id, email, role, suspended, created_at')
           .eq('id', user.id).maybeSingle());
       } else setProfileNeedsMigration(false);
     } else { setProfileExtraNeedsMigration(false); setProfileNeedsMigration(false); }
-    const prof = { ...(data || { email: user.email, role: isOwner ? 'admin' : 'student', created_at: user.created_at }),
+    if (error || !data) {
+      setProfile(null); setProfileCheckedId(user.id);
+      setProfileLoadError('Your profile could not be loaded. Please refresh, or log out and log in again.');
+      return null;
+    }
+    setProfileLoadError('');
+    const prof = { ...data,
       full_name: data?.full_name || user.user_metadata?.full_name || '',
       phone: data?.phone || normalizePhone(user.user_metadata?.phone || '') || '',
       course: data?.course || localExtra.course || '', university: data?.university || localExtra.university || '',
-      avatar_url: data?.avatar_url || localExtra.avatarUrl || '',
+      avatar_url: data?.avatar_url || (localExtra.avatarRemoved ? '' : (user.user_metadata?.avatar_url || user.user_metadata?.picture || '')),
       referral_code: data?.referral_code || makeReferralCode(data?.full_name || user.user_metadata?.full_name || user.email, user.id),
       referred_by_code: data?.referred_by_code || user.user_metadata?.referral_code_used || '' };
     setProfile(prof);
@@ -1265,11 +1320,17 @@ export default function App() {
       const [{ data: orders }, { data: purchases }] = await Promise.all([
         supabase.from('orders').select('id,amount_paise,coupon,status,created_at,paid_at, order_items(item_id,item_kind,price), manual_payments(utr,status,amount,created_at)')
           .eq('user_id', user.id).order('created_at', { ascending: false }),
-        supabase.from('purchases').select('product_id, created_at').eq('user_id', user.id)
+        supabase.from('purchases').select('product_id, created_at, products(id,title,emoji,type,board,semester,price,published,file_ready)').eq('user_id', user.id)
           .order('created_at', { ascending: false }),
       ]);
+      let purchaseRows = purchases;
+      if (!purchaseRows) {
+        const retry = await supabase.from('purchases').select('product_id, created_at, products(id,title,emoji,type,board,semester,price,published)').eq('user_id', user.id).order('created_at', { ascending: false });
+        purchaseRows = retry.data || [];
+      }
       setMyOrders(orders || []);
-      setMyPurchases(purchases || []);
+      setMyPurchases(purchaseRows);
+      setPurchasesLoadedFor(user.id);
       await loadProfile();
     } finally { setAccountLoading(false); }
   }
@@ -1394,12 +1455,10 @@ export default function App() {
         paymentsRes, ordersRes, productsRes, bundlesRes, bundleProductsRes,
         couponsRes, resourcesRes, messagesRes, syncRes, statsRes,
       ] = await Promise.all([
-        supabase.from('manual_payments')
-          .select('id,order_id,user_id,amount,utr,screenshot_path,payer_name,payer_phone,status,reviewed_at,created_at, orders(email, amount_paise, status, coupon, order_items(item_id,item_kind,price))')
-          .order('created_at', { ascending: false }).limit(500),
-        supabase.from('orders')
-          .select('id,user_id,email,amount_paise,coupon,status,created_at,paid_at, order_items(item_id,item_kind,price), manual_payments(utr,status,amount,payer_name,payer_phone,created_at)')
-          .order('created_at', { ascending: false }).limit(500),
+        supabase.rpc('admin_list_manual_payments', { p_status: null, p_limit: 200, p_offset: 0 }),
+        isOwner
+          ? supabase.from('orders').select('id,user_id,email,amount_paise,coupon,status,created_at,paid_at, order_items(item_id,item_kind,price), manual_payments(utr,status,amount,payer_name,payer_phone,created_at)').order('created_at', { ascending: false }).limit(500)
+          : Promise.resolve({ data: [], error: null }),
         supabase.rpc('admin_list_products'),
         supabase.from('bundles').select(BUNDLE_SAFE_COLUMNS).order('semester').order('title'),
         supabase.from('bundle_products').select('bundle_id,product_id'),
@@ -1412,8 +1471,15 @@ export default function App() {
         supabase.from('sync_runs').select('id,source,found,added,updated,skipped,error,started_at,finished_at').order('started_at', { ascending: false }).limit(20),
         supabase.rpc('admin_dashboard_stats'),
       ]);
-      take('Payments', paymentsRes, setAdminPayments);
-      take('Orders', ordersRes, setAdminOrders);
+      takeRpc('Payments', paymentsRes, ['payments'], rows => setAdminPayments(rows.map(r => ({
+        ...r, order_id: r.order_id || r.orderId, user_id: r.user_id || r.userId,
+        payer_name: r.payer_name || r.payerName, payer_phone: r.payer_phone || r.payerPhone,
+        screenshot_path: r.screenshot_path || r.screenshotPath, reviewed_at: r.reviewed_at || r.reviewedAt,
+        created_at: r.created_at || r.createdAt,
+        orders: { email: r.studentEmail || r.orders?.email || '', coupon: r.coupon || r.orders?.coupon || null, status: r.orderStatus || r.orders?.status,
+          order_items: (r.items || r.orders?.order_items || []).map(i => ({ item_id: i.item_id || i.id, item_kind: i.item_kind || i.kind, price: i.price, title_snapshot: i.title })) },
+      }))));
+      take('Orders', ordersRes, rows => setAdminOrders(isOwner ? rows : rows.map(r => ({ ...r, email: maskEmail(r.email) }))));
       takeRpc('Products', productsRes, ['products'], rows => {
         setAdminProducts(rows);
         const published = rows.filter(p => p.published);
@@ -1485,7 +1551,7 @@ export default function App() {
       // Resource counts by section from the admin RPC rows (published
       // only, matching what students see). No direct resources-table
       // reads for admin data.
-      if (adminResourceRows.length || !resourcesRes.error) {
+      if (!statsRes.data?.resourcesBySection && (adminResourceRows.length || !resourcesRes.error)) {
         const counts = Object.fromEntries(resourceSections.map(sec => [
           sec.key,
           adminResourceRows.filter(r => r.section === sec.key && r.published !== false).length,
@@ -1498,7 +1564,35 @@ export default function App() {
     } finally { setAdminLoading(false); }
   }
   const loadAdminPayments = loadAdminDashboard;
-  useEffect(() => { if (canAccess && (page === 'account' || page === 'downloads')) loadAccountData(); }, [page, canAccess, user?.id]);
+  useEffect(() => { if (canAccess && ['home','browse','cart','account','downloads'].includes(page)) loadAccountData(); }, [page, canAccess, user?.id]);
+  // Entitlements must be known on Home/Browse/Search too, not only after
+  // visiting Account/Downloads, so buyer cards unlock and non-buyer cards lock.
+  useEffect(() => {
+    if (!supabase || !canAccess || !user?.id || purchasesLoadedFor === user.id) return;
+    let cancelled = false;
+    supabase.from('purchases').select('product_id, created_at, products(id,title,emoji,type,board,semester,price,published,file_ready)').eq('user_id', user.id)
+      .order('created_at', { ascending: false })
+      .then(({ data, error }) => {
+        if (cancelled || error) return;
+        setMyPurchases(data || []);
+        setPurchasesLoadedFor(user.id);
+      }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [canAccess, user?.id, purchasesLoadedFor]);
+  const purchasedProductIds = new Set(myPurchases.map(pr => pr.product_id));
+  const purchasesReady = isAdmin || purchasesLoadedFor === user?.id;
+  const canViewPaidProduct = (item) => isAdmin || Number(item?.price || 0) <= 0 || purchasedProductIds.has(item?.id);
+  const bundleAccess = (bundle) => {
+    const ids = bundleProducts.filter(x => x.bundle_id === bundle.id).map(x => x.product_id);
+    const owned = ids.filter(id => purchasedProductIds.has(id)).length;
+    return { total: ids.length, owned, unlocked: isAdmin || (ids.length > 0 && owned === ids.length) };
+  };
+  const pendingItemIds = new Set(myOrders.filter(o => { const mp = Array.isArray(o.manual_payments) ? o.manual_payments[0] : o.manual_payments; return o.status === 'pending_approval' || mp?.status === 'pending'; }).flatMap(o => (o.order_items || []).map(i => i.item_id)));
+  const productFileReady = (item) => item?.file_ready === true;
+  const bundleFileReady = (bundle) => { const ids = bundleProducts.filter(x => x.bundle_id === bundle.id).map(x => x.product_id); return ids.length > 0 && ids.every(id => { const prod = products.find(x => x.id === id); return prod?.published !== false && productFileReady(prod); }); };
+  const itemFileReady = (item) => bundles.some(b => b.id === item?.id) ? bundleFileReady(item) : productFileReady(item);
+  const bundleContents = (bundle) => bundleProducts.filter(x => x.bundle_id === bundle.id).map(x => products.find(p => p.id === x.product_id)).filter(Boolean);
+  const bundleValue = (bundle) => bundleContents(bundle).reduce((sum, p) => sum + Number(p.price || 0), 0);
   useEffect(() => { if (user) { setProfileCheckedId(null); loadProfile(); } else { setProfile(null); setProfileCheckedId(null); setMyOrders([]); setMyPurchases([]); } }, [user?.id, profileReloadKey]);
   useEffect(() => { if (page === 'admin' && isAdmin && canAccess) loadAdminDashboard(); }, [page, canAccess, user?.id, profile?.role, profile?.suspended]);
   useEffect(() => { if (page === 'admin' && adminTab === 'notifications' && isAdmin && canAccess) loadAdminNotifications(); }, [page, adminTab, canAccess, user?.id, profile?.role, profile?.suspended]);
@@ -1520,7 +1614,7 @@ export default function App() {
   }
   useEffect(() => { if (page === 'admin' && adminTab === 'security' && isOwner && canAccess) loadAdminAuditLog(); }, [page, adminTab, isOwner, canAccess, user?.id]);
   useEffect(() => { if (!isOwner && (adminTab === 'team' || adminTab === 'messages')) setAdminTab('overview'); }, [isOwner, adminTab]);
-  useEffect(() => { if (user && ['login', 'signup', 'forgot'].includes(page)) setPage('home'); }, [user?.id, page]);
+  useEffect(() => { if (user && !passwordRecovery && ['login', 'signup', 'forgot'].includes(page)) setPage('home'); }, [user?.id, page, passwordRecovery]);
 
   const paidProducts = products.filter(p => p.published !== false && Number(p.price) > 0);
   const paidBundles = bundles.filter(b => b.published !== false && Number(b.price) > 0);
@@ -1537,22 +1631,56 @@ export default function App() {
       (`${p.title} ${p.board} sem ${p.semester} semester ${p.semester} ${p.type} ${p.department || ''}`.toLowerCase().includes(q.replace(/\b(?:sem(?:ester)?)\s*[- ]?[1-8]\b/g, '').replace(/\b20(?:1[5-9]|2[0-6])\b/g, '').trim() || q)));
     if (sort === 'price-low') list = [...list].sort((a, b) => a.price - b.price);
     if (sort === 'price-high') list = [...list].sort((a, b) => b.price - a.price);
-    if (sort === 'popular') list = [...list].sort((a, b) => (b.sales || 0) - (a.sales || 0));
+    if (sort === 'popular') list = [...list].sort((a, b) => Number(b.featured || 0) - Number(a.featured || 0) || String(b.created_at || '').localeCompare(String(a.created_at || '')));
     return list;
   }, [products, board, type, sem, query, sort]);
 
-  const cartItems = cart.map(id => [...products, ...bundles].find(p => p.id === id)).filter(Boolean);
-  const subtotal = cartItems.reduce((s, p) => s + Number(p.price), 0);
-  const bundleSubtotal = cartItems.filter(p => bundles.some(b => b.id === p.id)).reduce((s, p) => s + Number(p.price), 0);
-  const appliedCoupon = coupons.find(c => c.active !== false && c.code?.toUpperCase() === coupon.trim().toUpperCase());
-  const discount = appliedCoupon
-    ? Math.round((appliedCoupon.applies_to === 'all' ? subtotal : bundleSubtotal) * Number(appliedCoupon.percent_off || 0) / 100)
-    : 0;
-  const total = subtotal - discount;
-
+  const cartItems = [...new Set(cart)].map(id => [...products, ...bundles].find(p => p.id === id)).filter(Boolean);
+  const staleCartIds = catalogueLoaded ? [...new Set(cart)].filter(id => ![...products, ...bundles].some(p => p.id === id)) : [];
+  const localSubtotal = cartItems.reduce((sum, p) => sum + Number(p.price || 0), 0);
+  const quoteForCart = cartQuote && cartQuote.cartKey === [...new Set(cart)].sort().join('|') && cartQuote.couponCode === appliedCouponCode ? cartQuote : null;
+  const subtotal = Number(quoteForCart?.subtotal ?? localSubtotal);
+  const discount = Number(quoteForCart?.discount ?? 0);
+  const total = Number(quoteForCart?.total ?? localSubtotal);
+  const quoteReady = !!quoteForCart && quoteForCart.valid !== false && !(quoteForCart.errors || []).length;
+  async function refreshCartQuote(code = appliedCouponCode) {
+    if (!supabase || !canAccess || !cart.length) { setCartQuote(null); return null; }
+    setQuoteBusy(true);
+    try {
+      const { data, error } = await supabase.rpc('quote_cart', { p_item_ids: [...new Set(cart)], p_coupon: code || null });
+      if (error) throw error;
+      const row = Array.isArray(data) ? data[0] : data;
+      const normalized = {
+        cartKey: [...new Set(cart)].sort().join('|'), couponCode: code || '',
+        subtotal: Number(row?.subtotal ?? row?.subtotal_amount ?? localSubtotal),
+        discount: Number(row?.discount ?? row?.discount_amount ?? 0),
+        total: Number(row?.total ?? row?.total_amount ?? row?.amount ?? localSubtotal),
+        valid: row?.purchasable !== false && row?.valid !== false && row?.ok !== false,
+        couponValid: row?.coupon?.valid ?? row?.coupon_valid ?? row?.couponValid ?? (!code || Number(row?.discount || 0) > 0),
+        errors: [...(row?.blockers || []).map(b => typeof b === 'string' ? b : b.message || b.reason || b.code || 'This item cannot be purchased yet.'), ...(row?.errors || row?.problems || (row?.error ? [row.error] : []))],
+        items: row?.items || [],
+      };
+      setCartQuote(normalized);
+      return normalized;
+    } catch (error) {
+      const normalized = { cartKey: [...new Set(cart)].sort().join('|'), couponCode: code || '', subtotal: localSubtotal, discount: 0, total: localSubtotal, valid: false, couponValid: false, errors: ['Price could not be verified with the server. Please refresh before paying.'] };
+      setCartQuote(normalized); return normalized;
+    } finally { setQuoteBusy(false); }
+  }
+  useEffect(() => { if (page === 'cart' && canAccess && cart.length) refreshCartQuote(appliedCouponCode); }, [page, canAccess, cart.join('|'), appliedCouponCode]);
+  useEffect(() => { if (staleCartIds.length) setCart(prev => prev.filter(id => !staleCartIds.includes(id))); }, [staleCartIds.join('|')]);
   const addToCart = (id) => {
+    const item = [...products, ...bundles].find(p => p.id === id);
+    if (!catalogueLoaded || catalogueError) { setMsg('Catalogue is still loading. Please wait and try again.'); return; }
+    if (!item) { setMsg('This item is not available.'); return; }
+    if (purchasedProductIds.has(id) || (bundles.some(b => b.id === id) && bundleAccess(item).unlocked)) { setMsg('✅ Already owned — open it from My Downloads.'); return; }
+    if (pendingItemIds.has(id)) { setMsg('⏳ Payment already pending admin approval for this item.'); return; }
+    if (!itemFileReady(item)) { setMsg('🔒 This premium note is not ready to buy yet. Please check back after admin uploads the file.'); return; }
+    const bundleIds = bundles.some(b => b.id === id) ? bundleProducts.filter(x => x.bundle_id === id).map(x => x.product_id) : [];
+    if (bundleIds.some(pid => cart.includes(pid) || purchasedProductIds.has(pid) || pendingItemIds.has(pid))) { setMsg('This bundle overlaps an item already owned, pending, or in your cart.'); return; }
+    if (cart.some(cid => bundleProducts.some(x => x.bundle_id === cid && x.product_id === id))) { setMsg('This note is already included in a bundle in your cart.'); return; }
     if (cart.includes(id)) { setMsg('Already in your cart'); return; }
-    setCart([...cart, id]); setMsg('Added to cart');
+    setCart([...new Set([...cart, id])]); setCartQuote(null); setMsg('Added to cart');
   };
 
 
@@ -1581,31 +1709,49 @@ export default function App() {
     setQuizNeedsMigration(!!attemptError);
     if (Array.isArray(board)) setQuizLeaderboard(board);
   }
-  useEffect(() => { if (canAccess && page === 'quiz') loadQuiz(); }, [page, canAccess, user?.id]);
+  useEffect(() => { if (canAccess && ['quiz','home','account','rewards'].includes(page)) loadQuiz(); }, [page, canAccess, user?.id]);
 
   // ---------- Student Doubts ----------
   const saveLocalDoubts = (rows) => { setDoubts(rows); localStorage.setItem('sh_doubts_local', JSON.stringify(rows)); };
   async function loadDoubts() {
     if (!canAccess || !supabase) return;
-    const { data, error } = await supabase.from('doubts')
-      .select(isAdmin ? DOUBT_ADMIN_COLUMNS : DOUBT_SAFE_COLUMNS)
-      .order('pinned', { ascending: false }).order('created_at', { ascending: false }).limit(200);
-    if (error) { setDoubtsNeedsMigration(true); return; }
+    let data; let error;
+    if (isAdmin) {
+      const rpc = await supabase.rpc('admin_list_doubts', { p_limit: 500 });
+      if (!rpc.error) { data = Array.isArray(rpc.data) ? rpc.data : rpc.data?.doubts; }
+      else {
+        const direct = await supabase.from('doubts').select(DOUBT_ADMIN_COLUMNS)
+          .order('pinned', { ascending: false }).order('created_at', { ascending: false }).limit(500);
+        data = direct.data; error = direct.error;
+      }
+    } else {
+      const direct = await supabase.from('doubts').select(DOUBT_SAFE_COLUMNS)
+        .eq('hidden', false)
+        .order('pinned', { ascending: false }).order('created_at', { ascending: false }).limit(200);
+      data = direct.data; error = direct.error;
+    }
+    if (error) { setDoubtsNeedsMigration(true); if (isAdmin) setMsg(friendlyError(error, 'Could not load doubts.', true)); return; }
     setDoubtsNeedsMigration(false);
     const rows = data || [];
-    const authorIds = [...new Set(rows.flatMap(d => [d.user_id, ...(d.doubt_answers || []).map(a => a.user_id)]).filter(Boolean))];
+    const authorIds = [...new Set(rows.flatMap(d => [d.user_id || d.userId, ...(d.doubt_answers || d.answers || []).map(a => a.user_id || a.userId)]).filter(Boolean))];
     let avatarById = {};
     if (authorIds.length) {
       const { data: publicAvatars } = await supabase.rpc('get_public_avatars', { p_user_ids: authorIds });
       avatarById = Object.fromEntries((publicAvatars || []).map(row => [row.id, row.avatar_url || '']));
     }
     if (profile?.avatar_url) avatarById[user.id] = profile.avatar_url;
-    setDoubts(rows.map(d => ({
+    const mapped = rows.map(d => ({
       ...d,
-      author_avatar_url: avatarById[d.user_id] || '',
-      answers: (d.doubt_answers || []).filter(a => !a.hidden || isAdmin || a.user_id === user.id)
-        .map(a => ({ ...a, author_avatar_url: avatarById[a.user_id] || '' })),
-    })));
+      user_id: d.user_id || d.userId,
+      author_name: d.author_name || d.authorName,
+      reports_count: d.reports_count ?? d.reportsCount ?? 0,
+      created_at: d.created_at || d.createdAt,
+      author_avatar_url: avatarById[d.user_id || d.userId] || '',
+      answers: (d.doubt_answers || d.answers || []).filter(a => !a.hidden || isAdmin || (a.user_id || a.userId) === user.id)
+        .map(a => ({ ...a, user_id: a.user_id || a.userId, author_name: a.author_name || a.authorName, is_admin_answer: a.is_admin_answer ?? a.isAdminAnswer, created_at: a.created_at || a.createdAt, author_avatar_url: avatarById[a.user_id || a.userId] || '' })),
+    }));
+    setDoubts(mapped.filter(d => !d.hidden || d.user_id === user.id));
+    if (isAdmin) setAdminDoubts(mapped);
   }
   useEffect(() => { if (canAccess && (page === 'doubts' || (page === 'admin' && adminTab === 'doubts'))) loadDoubts(); }, [page, adminTab, canAccess, user?.id, profile?.role]);
   async function askDoubt(e) {
@@ -1617,57 +1763,48 @@ export default function App() {
       title: doubtForm.title.trim(), body: doubtForm.body.trim(), subject: doubtForm.subject,
       board: doubtForm.board, semester: Number(doubtForm.semester) || null,
     };
-    if (supabase && !doubtsNeedsMigration) {
-      const { error } = await supabase.from('doubts').insert(row);
-      if (!error) { setDoubtForm({ title: '', body: '', subject: 'DSA', board: 'Both', semester: 3 }); setMsg('✅ Doubt posted. Students/admin can answer now.'); loadDoubts(); return; }
-      setDoubtsNeedsMigration(true);
-      if (isAdmin) { setMsg(friendlyError(error, 'Could not post doubt. Run migration 0010 first.', true)); return; }
-    }
-    saveLocalDoubts([{ id: `local-${Date.now()}`, ...row, status: 'open', pinned: false, hidden: false, reports_count: 0, created_at: new Date().toISOString(), answers: [] }, ...doubts]);
-    setDoubtForm({ title: '', body: '', subject: 'DSA', board: 'Both', semester: 3 });
-    setMsg('✅ Doubt saved on this device. It will sync for all students after migration 0010 is run.');
+    if (!supabase) { setMsg('Doubts are temporarily unavailable. Your draft is kept here.'); return; }
+    const { error } = await supabase.from('doubts').insert(row);
+    if (error) { setMsg(friendlyError(error, 'Could not post doubt. Your draft is kept here.', isAdmin)); return; }
+    setDoubtForm({ title: '', body: '', subject: 'DSA', board: 'Both', semester: 3 }); setMsg('✅ Doubt posted. Students/admin can answer now.'); loadDoubts();
   }
   async function answerDoubt(doubt) {
     const body = (answerDrafts[doubt.id] || '').trim();
     if (body.length < 2) { setMsg('Please write an answer first.'); return; }
     const row = { doubt_id: doubt.id, user_id: user.id, author_name: profile?.full_name || displayName, body, is_admin_answer: !!isAdmin };
-    if (supabase && !doubtsNeedsMigration && !String(doubt.id).startsWith('local-') && !String(doubt.id).startsWith('seed-')) {
-      const { error } = await supabase.from('doubt_answers').insert(row);
-      if (!error) { setAnswerDrafts(prev => ({ ...prev, [doubt.id]: '' })); setDoubts(prev => prev.map(d => d.id === doubt.id ? { ...d, answers: [...(d.answers || []), { id: `pending-${Date.now()}`, ...row, hidden: false, created_at: new Date().toISOString() }] } : d)); setMsg('✅ Answer posted.'); await loadDoubts(); return; }
-      setDoubtsNeedsMigration(true);
-    }
-    saveLocalDoubts(doubts.map(d => d.id === doubt.id
-      ? { ...d, answers: [...(d.answers || []), { id: `local-a-${Date.now()}`, ...row, hidden: false, created_at: new Date().toISOString() }] } : d));
-    setAnswerDrafts(prev => ({ ...prev, [doubt.id]: '' }));
-    setMsg('✅ Answer saved on this device.');
+    if (!supabase) { setMsg('Answers are temporarily unavailable. Your draft is kept here.'); return; }
+    const { error } = await supabase.from('doubt_answers').insert(row);
+    if (error) { setMsg(friendlyError(error, 'Could not post answer. Your draft is kept here.', isAdmin)); return; }
+    setAnswerDrafts(prev => ({ ...prev, [doubt.id]: '' })); setMsg('✅ Answer posted.'); await loadDoubts();
   }
   async function updateDoubt(doubt, patch, label) {
-    if (supabase && !doubtsNeedsMigration && !String(doubt.id).startsWith('local-') && !String(doubt.id).startsWith('seed-')) {
+    if (supabase) {
       const { error } = await supabase.from('doubts').update({ ...patch, updated_at: new Date().toISOString() }).eq('id', doubt.id);
       if (error) { setMsg(friendlyError(error, `Could not ${label} doubt.`, isAdmin)); return; }
       setDoubts(prev => prev.map(d => d.id === doubt.id ? { ...d, ...patch } : d));
       await loadDoubts();
-    } else saveLocalDoubts(doubts.map(d => d.id === doubt.id ? { ...d, ...patch } : d));
+    } else { setMsg('Doubts are temporarily unavailable.'); return; }
     setMsg(`✅ Doubt ${label}.`);
   }
   async function deleteDoubt(doubt) {
     if (!window.confirm('Delete this doubt and its answers?')) return;
-    if (supabase && !doubtsNeedsMigration && !String(doubt.id).startsWith('local-') && !String(doubt.id).startsWith('seed-')) {
+    if (supabase) {
       const { error } = await supabase.from('doubts').delete().eq('id', doubt.id);
       if (error) { setMsg(friendlyError(error, 'Could not delete doubt.', isAdmin)); return; }
       setDoubts(prev => prev.filter(d => d.id !== doubt.id));
       await loadDoubts();
-    } else saveLocalDoubts(doubts.filter(d => d.id !== doubt.id));
+    } else { setMsg('Doubts are temporarily unavailable.'); return; }
     setMsg('Doubt deleted.');
   }
   async function reportDoubt(doubt) {
-    if (supabase && !doubtsNeedsMigration && !String(doubt.id).startsWith('local-') && !String(doubt.id).startsWith('seed-')) {
+    if (supabase) {
       const { error } = await supabase.rpc('report_doubt', { p_doubt_id: doubt.id, p_reason: 'Reported from StudyHub' });
-      if (!error) { setMsg('🚩 Reported. Admin will review it.'); loadDoubts(); return; }
+      if (error) { setMsg(friendlyError(error, 'Could not report this doubt.', isAdmin)); return; }
+      setMsg('🚩 Reported. Admin will review it.'); loadDoubts(); return;
     }
-    saveLocalDoubts(doubts.map(d => d.id === doubt.id ? { ...d, reports_count: (d.reports_count || 0) + 1 } : d));
-    setMsg('🚩 Reported. Admin will review it.');
+    setMsg('Reporting is temporarily unavailable.');
   }
+  const filteredAdminDoubts = adminDoubts;
   const filteredDoubts = doubts.filter(d => {
     if (d.hidden && !isAdmin && d.user_id !== user?.id) return false;
     const q = doubtSearch.trim().toLowerCase();
@@ -1720,7 +1857,7 @@ export default function App() {
     quizSubjectsFor('All', 'All').filter(matches).slice(0, 4)
       .forEach(label => push(out, { key: `subject-${label}`, icon: '📚', label, hint: 'Subject · PYQs & notes', term: label, action: 'pyq' }));
     products.filter(p => matches(`${p.title} ${p.type} ${p.board} sem ${p.semester}`)).slice(0, 3)
-      .forEach(p => push(out, { key: `product-${p.id}`, icon: p.emoji || '👑', label: cleanDisplayTitle(p.title), hint: `Premium · ${p.board} · Sem ${p.semester} · ${inr(p.price)}`, term: cleanDisplayTitle(p.title), action: 'browse' }));
+      .forEach(p => push(out, { key: `product-${p.id}`, icon: p.emoji || '👑', label: cleanDisplayTitle(p.title), hint: `Premium ${canViewPaidProduct(p) ? '· Unlocked' : '🔒 Locked'} · ${p.board} · Sem ${p.semester} · ${inr(p.price)}`, term: cleanDisplayTitle(p.title), action: 'browse' }));
     bundles.filter(b => matches(`${b.title} sem ${b.semester}`)).slice(0, 2)
       .forEach(b => push(out, { key: `bundle-${b.id}`, icon: '🎒', label: cleanDisplayTitle(b.title), hint: `Bundle · Sem ${b.semester} · ${inr(b.price)}`, term: cleanDisplayTitle(b.title), action: 'browse' }));
     [...remoteSuggestions, ...resources].filter(r => matches(`${r.title} ${r.subject || ''}`)).slice(0, 4)
@@ -2000,8 +2137,11 @@ export default function App() {
     if (!supabase) { setMsg(isAdmin ? 'Payment service is not configured yet. Cart total ' + inr(total) : `Payments are temporarily unavailable. ${SUPPORT}`); return; }
     if (!user) { navigate('login'); setMsg('Please log in first so purchases bind to your account.'); return; }
     if (profile?.suspended && !isAdmin) { setMsg('Your account is suspended. Please contact support on Telegram @StudyHubOwner.'); return; }
-    const utr = payForm.utr.trim().toUpperCase();
-    if (!/^[A-Z0-9]{6,30}$/.test(utr)) { setMsg('Enter a valid UTR / transaction ID from your UPI app (6–30 letters or numbers).'); return; }
+    const utr = payForm.utr.replace(/\D/g, '');
+    if (!/^\d{12}$/.test(utr)) { setMsg('Enter the exact 12-digit UTR / transaction ID from your UPI app.'); return; }
+    const freshQuote = await refreshCartQuote(appliedCouponCode);
+    if (!freshQuote || freshQuote.valid === false || (freshQuote.errors || []).length) { setMsg(freshQuote?.errors?.[0] || 'Price could not be verified. Do not pay yet; refresh and try again.'); return; }
+    if (Number(freshQuote.total) !== Number(total)) { setMsg(`Price changed to ${inr(freshQuote.total)}. Please check the new total before paying.`); return; }
     const payerName = cleanName(payForm.payerName);
     if (payerName.length < 2) { setMsg('Please enter your full name (at least 2 characters). Name is compulsory.'); return; }
     const payerPhone = normalizePhone(payForm.payerPhone);
@@ -2022,7 +2162,7 @@ export default function App() {
       }
       const { data, error } = await supabase.rpc('submit_manual_payment', {
         p_item_ids: cart,
-        p_coupon: coupon.trim().toUpperCase() || null,
+        p_coupon: appliedCouponCode || null,
         p_utr: utr,
         p_screenshot_path: screenshotPath,
         p_payer_name: payerName,
@@ -2033,7 +2173,7 @@ export default function App() {
         setMsg(friendlyError(error, 'Could not submit your payment.', isAdmin));
         return;
       }
-      setCart([]); setCoupon(''); setProofFile(null);
+      setCart([]); setCoupon(''); setAppliedCouponCode(''); setCartQuote(null); setProofFile(null); loadAccountData();
       setPayForm({ utr: '', payerName, payerPhone });
       // Payer name/phone belong to this payment only: never overwrite the
       // student's profile with them (the payer may be someone else).
@@ -2044,7 +2184,9 @@ export default function App() {
 
   async function reviewPayment(payment, approve) {
     if (!supabase || reviewing) return;
-    if (!window.confirm(`${approve ? 'Approve' : 'Reject'} payment of ${inr(payment.amount)} (UTR ${payment.utr})?`)) return;
+    const duplicateUtr = adminPayments.filter(x => x.id !== payment.id && String(x.utr) === String(payment.utr));
+    if (!/^\d{12}$/.test(String(payment.utr || ''))) { setMsg('⚠️ This UTR is not exactly 12 digits. Verify carefully before approval.'); }
+    if (!window.confirm(`${approve ? 'Approve' : 'Reject'} payment of ${inr(payment.amount)} (UTR ${payment.utr})?${duplicateUtr.length ? `\n\nWARNING: Same UTR appears in ${duplicateUtr.length} other payment record(s).` : ''}`)) return;
     setReviewing(payment.id);
     const { error } = await supabase.rpc('review_manual_payment', { p_payment_id: payment.id, p_approve: approve });
     setReviewing(null);
@@ -2174,7 +2316,8 @@ export default function App() {
     if (coverFile && !['image/jpeg', 'image/png', 'image/webp'].includes(coverFile.type)) { setMsg('Cover must be a JPG, PNG or WebP image.'); return; }
     if (coverFile && coverFile.size > 5 * 1024 * 1024) { setMsg('Cover image is over 5 MB. Please upload a smaller image.'); return; }
     if (productFile && productFile.size > 50 * 1024 * 1024) { setMsg('Product file is over 50 MB. Upload a smaller PDF/ZIP or use Supabase Storage directly.'); return; }
-    if (productFile && !/\.(pdf|zip|docx?|pptx?)$/i.test(productFile.name)) { setMsg('Product file must be PDF, ZIP, DOC, DOCX, PPT or PPTX.'); return; }
+    if (productFile && !/\.pdf$/i.test(productFile.name)) { setMsg('Paid product file must be PDF so buyers can open it view-only inside StudyHub.'); return; }
+    if (productForm.published && !productFile && !String(productForm.file_path || '').trim()) { setMsg('Upload the private PDF before publishing this product. Students must not pay for a missing file.'); return; }
     setAdminBusy('product-save');
     try {
       let coverPath = productForm.cover_path.trim() || null;
@@ -2199,8 +2342,8 @@ export default function App() {
         type: cleanName(productForm.type) || 'Notes',
         price: Math.round(price),
         original_price: originalPrice === null ? null : Math.round(originalPrice),
-        rating: Math.round(Math.min(5, Math.max(0, Number.isFinite(Number(productForm.rating)) && productForm.rating !== '' ? Number(productForm.rating) : 4.9)) * 10) / 10,
-        sales: Math.max(0, Math.round(Number(productForm.sales) || 0)),
+        rating: 0,
+        sales: 0,
         emoji: productForm.emoji.trim() || '📚',
         gradient: productForm.gradient.trim() || 'from-pink-400 via-violet-500 to-blue-500',
         cover_path: coverPath, file_path: filePath,
@@ -2219,6 +2362,7 @@ export default function App() {
   }
   async function quickProduct(product, patch, label) {
     if (!supabase || !isAdmin || adminBusy) return;
+    if (patch.published && !String(product.file_path || '').trim()) { setMsg('Upload the private PDF before publishing this product.'); return; }
     setAdminBusy(`product-${product.id}`);
     const { error } = await supabase.from('products').update(patch).eq('id', product.id);
     setAdminBusy('');
@@ -2265,6 +2409,12 @@ export default function App() {
     const semester = bundleForm.semester === '' ? null : Number(bundleForm.semester);
     const originalPrice = bundleForm.original_price === '' ? null : Number(bundleForm.original_price);
     const productIds = [...new Set(bundleForm.product_ids)];
+    const included = productIds.map(id => adminProducts.find(x => x.id === id)).filter(Boolean);
+    const includedValue = included.reduce((sum, x) => sum + Number(x.price || 0), 0);
+    const claimedSubjects = Number((title.match(/\((\d+)\s+subjects?\)/i) || [])[1] || 0);
+    if (claimedSubjects && claimedSubjects !== productIds.length) { setMsg(`Bundle title says ${claimedSubjects} subjects but ${productIds.length} product(s) are included. Fix the title or contents.`); return; }
+    if (bundleForm.published && included.some(x => !x.published || !String(x.file_path || '').trim())) { setMsg('Every bundle product must be published with a private PDF before publishing the bundle.'); return; }
+    if (bundleForm.published && includedValue > 0 && price >= includedValue) { setMsg(`Bundle price must be less than separate total ${inr(includedValue)}.`); return; }
     if (!title || !id || !Number.isFinite(price) || price < 0) { setMsg('Bundle title, ID and a valid price are required. Confirm the price before publishing.'); return; }
     if (semester !== null && (!Number.isInteger(semester) || semester < 1 || semester > 8)) { setMsg('Semester must be between 1 and 8.'); return; }
     if (originalPrice !== null && (!Number.isFinite(originalPrice) || originalPrice < 0)) { setMsg('Original price must be ₹0 or more.'); return; }
@@ -2552,12 +2702,14 @@ export default function App() {
   // Prefetch only on intent (hover/focus/touch), never for the whole list.
   function prefetchResource(resource) {
     if (!resource?.id || !supabase || !user) return;
+    if (Number(resource.size_bytes || 0) > 5 * 1024 * 1024) return;
+    if (navigator.connection?.saveData || /2g/.test(navigator.connection?.effectiveType || '')) return;
     if (resourceBlobCacheRef.current.has(resource.id) || resourceBlobPromiseRef.current.has(resource.id)) return;
     getCachedResource(resource).catch(() => { /* preview click will retry and show the error */ });
   }
   function schedulePrefetchResource(resource) {
     if (resourcePrefetchTimerRef.current) clearTimeout(resourcePrefetchTimerRef.current);
-    resourcePrefetchTimerRef.current = setTimeout(() => prefetchResource(resource), 250);
+    resourcePrefetchTimerRef.current = setTimeout(() => prefetchResource(resource), 600);
   }
   function cancelPrefetchResource() {
     if (resourcePrefetchTimerRef.current) clearTimeout(resourcePrefetchTimerRef.current);
@@ -2566,7 +2718,6 @@ export default function App() {
     onPointerEnter: () => schedulePrefetchResource(resource),
     onPointerLeave: cancelPrefetchResource,
     onFocus: () => schedulePrefetchResource(resource),
-    onTouchStart: () => prefetchResource(resource),
   });
 
   async function openResourceFile(resource, mode = 'preview') {
@@ -2609,7 +2760,25 @@ export default function App() {
   }
 
   async function openViewer(item) {
-    if (!supabase) { setViewer({ item, url: null, note: isAdmin ? 'No private file is uploaded for this product yet.' : 'This file will be available inside StudyHub after purchase and approval.' }); return; }
+    // Paid content is visible only to admin-approved buyers (and admins).
+    // Catalogue/price/Add to Cart stay visible; never even request a signed
+    // URL for a non-buyer. Server get-view-url re-checks entitlement.
+    let unlocked = canViewPaidProduct(item);
+    if (!unlocked && supabase && user?.id && !purchasesReady) {
+      const { data, error } = await supabase.from('purchases')
+        .select('product_id, created_at').eq('user_id', user.id)
+        .order('created_at', { ascending: false });
+      if (!error) {
+        setMyPurchases(data || []);
+        setPurchasesLoadedFor(user.id);
+        unlocked = (data || []).some(pr => pr.product_id === item.id);
+      }
+    }
+    if (!unlocked) {
+      setViewer({ item, url: null, locked: true, note: '🔒 This premium note is locked. Buy it and wait for admin payment approval — then it will open view-only inside StudyHub.' });
+      return false;
+    }
+    if (!supabase) { setViewer({ item, url: null, note: isAdmin ? 'No private file is uploaded for this product yet.' : 'This file will be available inside StudyHub after purchase and approval.' }); return false; }
     const { data, error } = await supabase.functions.invoke('get-view-url', { body: { productId: item.id } });
     if (error || !data?.url) {
       const detail = error ? await readEdgeFunctionError(error) : { status: null, message: String(data?.error || '') };
@@ -2627,9 +2796,10 @@ export default function App() {
       } else {
         setMsg('Could not open file. Please try again. If it still fails, contact support on Telegram @StudyHubOwner.');
       }
-      return;
+      return false;
     }
     setViewer({ item, url: data.url });
+    return { url: data.url };
   }
 
   const pendingPayments = myOrders.filter(o => {
@@ -2824,6 +2994,26 @@ export default function App() {
       </div>
     );
   }
+  if (passwordRecovery && user) {
+    return (<div className="exact-auth min-h-screen w-full overflow-x-hidden relative"><main className="demo-auth exact-auth-main page-enter relative w-full max-w-[520px] min-w-0 mx-auto min-h-[100dvh] flex flex-col"><section className="bg-white/90 rounded-[2rem] shadow-soft p-6 mt-8">
+      <h1 className="text-2xl font-black text-violet-950">Set a New Password</h1>
+      <p className="text-sm text-slate-600 mt-2">Your reset link is verified. Choose a new password to finish.</p>
+      {msg && <div role="status" className="mt-4 bg-violet-50 border border-violet-200 rounded-2xl px-4 py-3 font-semibold text-sm">{msg}</div>}
+      <form className="mt-5 space-y-3" onSubmit={async (e) => { e.preventDefault(); if (passwordForm.next.length < 6) { setMsg('New password must be at least 6 characters.'); return; } if (passwordForm.next !== passwordForm.confirm) { setMsg('New password and confirm password do not match.'); return; } setChangingPassword(true); const { error } = await supabase.auth.updateUser({ password: passwordForm.next }); setChangingPassword(false); if (error) { setMsg(friendlyError(error, 'Could not set new password.')); return; } setPasswordRecovery(false); setPasswordForm({ next: '', confirm: '' }); try { window.history.replaceState({}, '', window.location.pathname); } catch {} setMsg('✅ Password updated. Welcome back!'); navigate('home'); }}>
+        <input required aria-label="New password" type="password" autoComplete="new-password" placeholder="New Password" value={passwordForm.next} onChange={e => setPasswordForm({ ...passwordForm, next: e.target.value })} className="w-full border border-violet-100 rounded-2xl px-4 py-4 bg-white font-semibold" />
+        <input required aria-label="Confirm new password" type="password" autoComplete="new-password" placeholder="Confirm New Password" value={passwordForm.confirm} onChange={e => setPasswordForm({ ...passwordForm, confirm: e.target.value })} className="w-full border border-violet-100 rounded-2xl px-4 py-4 bg-white font-semibold" />
+        <button disabled={changingPassword} className="w-full bg-gradient-to-r from-violet-800 to-violet-600 text-white py-3.5 rounded-full font-black disabled:opacity-50">{changingPassword ? 'Saving…' : 'Save New Password →'}</button>
+      </form>
+    </section></main></div>);
+  }
+  if (profileLoadError && user && profileCheckedId === user.id) {
+    return (<div className="exact-auth min-h-screen w-full overflow-x-hidden relative"><main className="demo-auth exact-auth-main page-enter relative w-full max-w-[520px] min-w-0 mx-auto min-h-[100dvh] flex flex-col"><section className="bg-white/90 rounded-[2rem] shadow-soft p-6 mt-8 text-center">
+      <div className="text-6xl">⚠️</div><h1 className="text-2xl font-black text-violet-950 mt-3">Profile Could Not Load</h1>
+      <p className="text-sm text-slate-600 mt-3">{profileLoadError}</p>
+      <button onClick={() => { setProfileLoadError(''); setProfileCheckedId(null); setProfileReloadKey(k => k + 1); }} className="w-full mt-6 bg-gradient-to-r from-violet-800 to-violet-600 text-white py-3.5 rounded-full font-black">Try Again</button>
+      <button onClick={() => signOutAndClear('')} className="w-full mt-3 bg-violet-100 text-violet-800 py-3.5 rounded-full font-black">Logout / Use Another Account</button>
+    </section></main></div>);
+  }
   if (needsPhoneCompletion) {
     const inputCls = "w-full border border-violet-100 rounded-2xl pl-12 pr-12 py-4 bg-white/80 outline-none focus:ring-4 focus:ring-violet-200 font-semibold";
     return (
@@ -2960,15 +3150,15 @@ export default function App() {
             <div className="flex items-center mt-7 mb-3"><h2 className="min-w-0 text-xl font-black">Recent Uploads</h2><button onClick={()=>goLibrary(section)} className="ml-auto shrink-0 whitespace-nowrap text-violet-700 font-extrabold text-sm">View All →</button></div>
             <div className="stagger space-y-2">
               {(resources.length ? resources.slice(0,3) : products.slice(0,3).map(p=>({id:p.id,title:p.title,subject:p.type,board:p.board,semester:p.semester,product:p}))).map(r=>(
-                <div key={r.id} className="bg-white rounded-3xl p-4 shadow-sm flex items-center gap-3 max-w-full min-w-0 overflow-hidden"><span className="w-11 h-11 shrink-0 rounded-2xl bg-red-50 flex items-center justify-center font-black text-red-600 text-xs">PDF</span><div className="flex-1 min-w-0 max-w-full"><b className="block max-w-full break-words [overflow-wrap:anywhere] line-clamp-2">{cleanDisplayTitle(r.title)}</b><span className="block max-w-full break-words [overflow-wrap:anywhere] line-clamp-2 text-xs text-slate-500">{[cleanDisplaySubject(r.subject,r.title),r.board,r.semester?`Sem ${r.semester}`:''].filter(Boolean).join(' · ')}</span></div>{r.product ? <button aria-label="View" onClick={()=>openViewer(r.product)} className="w-10 h-10 rounded-full bg-violet-100 font-black text-violet-700">›</button> : <button type="button" aria-label="Download" disabled={!!resourceFileBusy} onClick={()=>openResourceFile(r,'download')} className="w-10 h-10 rounded-full bg-violet-100 flex items-center justify-center font-black text-violet-700 disabled:opacity-40">{resourceFileBusy===`${r.id}:download`?'…':'↓'}</button>}</div>
+                <div key={r.id} className="bg-white rounded-3xl p-4 shadow-sm flex items-center gap-3 max-w-full min-w-0 overflow-hidden"><span className="w-11 h-11 shrink-0 rounded-2xl bg-red-50 flex items-center justify-center font-black text-red-600 text-xs">PDF</span><div className="flex-1 min-w-0 max-w-full"><b className="block max-w-full break-words [overflow-wrap:anywhere] line-clamp-2">{cleanDisplayTitle(r.title)}</b><span className="block max-w-full break-words [overflow-wrap:anywhere] line-clamp-2 text-xs text-slate-500">{[cleanDisplaySubject(r.subject,r.title),r.board,r.semester?`Sem ${r.semester}`:''].filter(Boolean).join(' · ')}</span></div>{r.product ? <button aria-label={canViewPaidProduct(r.product) ? 'View' : 'Locked premium note'} title={canViewPaidProduct(r.product) ? 'View' : 'Locked — buy and wait for admin approval'} onClick={()=>openViewer(r.product)} className="w-10 h-10 rounded-full bg-violet-100 font-black text-violet-700">{canViewPaidProduct(r.product) ? '›' : '🔒'}</button> : <button type="button" aria-label="Download" disabled={!!resourceFileBusy} onClick={()=>openResourceFile(r,'download')} className="w-10 h-10 rounded-full bg-violet-100 flex items-center justify-center font-black text-violet-700 disabled:opacity-40">{resourceFileBusy===`${r.id}:download`?'…':'↓'}</button>}</div>
               ))}
             </div>
           </section>
 
           <div className="flex items-center mt-9 mb-3"><h2 className="min-w-0 text-xl sm:text-2xl font-black">👑 Premium Paid Notes</h2><button onClick={() => navigate('browse')} className="ml-auto shrink-0 whitespace-nowrap text-violet-700 font-extrabold text-sm">View All →</button></div>
-          <p className="text-sm text-slate-500 -mt-1 mb-3">Paid notes, IMP questions and projects — pay by UPI, admin approves, files open view-only inside StudyHub.</p>
+          <p className="text-sm text-slate-500 -mt-1 mb-3">Paid notes, IMP questions and projects — pay by UPI, admin approves, files open view-only inside StudyHub.</p>{catalogueError && <p role="alert" className="bg-pink-50 border border-pink-200 text-pink-900 rounded-2xl p-3 text-sm font-bold mb-3">{catalogueError}</p>}{!catalogueLoaded && <p className="text-sm font-semibold text-slate-500 mb-3">Loading premium catalogue…</p>}
           <div className="stagger grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-            {paidProducts.map(p => <ProductCard key={p.id} p={p} onAdd={addToCart} onView={openViewer} />)}
+            {paidProducts.map(p => <ProductCard key={p.id} p={p} unlocked={canViewPaidProduct(p)} owned={purchasedProductIds.has(p.id)} pending={pendingItemIds.has(p.id)} fileReady={productFileReady(p)} inCart={cart.includes(p.id)} onAdd={addToCart} onView={openViewer} />)}
           </div>
           {!paidProducts.length && <p className="empty-state">Premium paid notes are being added. Please check back shortly.</p>}
           <div className="stagger grid md:grid-cols-3 gap-4 mt-4">
@@ -2976,23 +3166,25 @@ export default function App() {
               <div key={b.id} className="bg-white rounded-3xl p-4 shadow-soft min-w-0 overflow-hidden">
                 <Cover item={b} />
                 <div className="mt-3 flex flex-wrap items-baseline gap-x-2 gap-y-1 min-w-0"><span className="text-2xl font-extrabold">{inr(b.price)}</span>{b.original_price && <s className="text-slate-400">{inr(b.original_price)}</s>}<span className="ml-auto text-xs font-black text-violet-700 bg-violet-50 px-2 py-1 rounded-full">BUNDLE</span></div>
-                <button onClick={() => addToCart(b.id)} className="mt-3 w-full bg-violet-600 text-white py-2.5 rounded-full font-bold">Add Bundle to Cart</button>
+                {(() => { const access = bundleAccess(b); const contents = bundleContents(b); const value = bundleValue(b); return <div className="mt-2 text-xs font-bold text-slate-500"><p>{contents.length} included note{contents.length === 1 ? '' : 's'}{value > Number(b.price) ? ` · Separate total ${inr(value)} · Save ${inr(value - Number(b.price))}` : ''}</p>{!!contents.length && <p className="mt-1 font-semibold line-clamp-2">Includes: {contents.map(x => cleanDisplayTitle(x.title)).join(', ')}</p>}<p className="mt-1">{access.unlocked ? '✅ Bundle notes unlocked in My Downloads' : bundleFileReady(b) ? `🔒 Bundle notes locked${access.total ? ` (${access.owned}/${access.total} owned)` : ''} — unlock after purchase + admin approval` : '⏳ Bundle files coming soon · Not ready to buy'}</p></div>; })()}
+                <button disabled={!bundleFileReady(b) || bundleAccess(b).unlocked || pendingItemIds.has(b.id) || cart.includes(b.id)} onClick={() => addToCart(b.id)} className="mt-3 w-full bg-violet-600 text-white py-2.5 rounded-full font-bold disabled:opacity-50">{bundleAccess(b).unlocked ? 'Owned' : pendingItemIds.has(b.id) ? 'Pending Approval' : !bundleFileReady(b) ? 'Coming Soon' : cart.includes(b.id) ? 'In Cart' : 'Add Bundle to Cart'}</button>
               </div>
             ))}
           </div>
 
-          <h2 className="text-2xl font-extrabold mt-12 mb-4">🔥 Trending Right Now</h2>
+          <h2 className="text-2xl font-extrabold mt-12 mb-4">⭐ Featured Premium Notes</h2>
           <div className="stagger grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-            {[...products].sort((a, b) => (b.sales || 0) - (a.sales || 0)).slice(0, 4).map(p => <ProductCard key={p.id} p={p} onAdd={addToCart} onView={openViewer} />)}
+            {[...paidProducts].sort((a, b) => Number(b.featured || 0) - Number(a.featured || 0)).slice(0, 4).map(p => <ProductCard key={p.id} p={p} unlocked={canViewPaidProduct(p)} owned={purchasedProductIds.has(p.id)} pending={pendingItemIds.has(p.id)} fileReady={productFileReady(p)} inCart={cart.includes(p.id)} onAdd={addToCart} onView={openViewer} />)}
           </div>
 
-          <h2 className="text-2xl font-extrabold mt-12 mb-4">🎁 Bundle &amp; Save up to 30%</h2>
+          <h2 className="text-2xl font-extrabold mt-12 mb-4">🎁 Premium Bundles</h2>
           <div className="grid md:grid-cols-3 gap-4">
             {bundles.map(b => (
               <div key={b.id} className="bg-white rounded-3xl p-4 shadow-soft min-w-0 overflow-hidden">
                 <Cover item={b} />
                 <div className="mt-3 flex flex-wrap items-baseline gap-x-2 gap-y-1 min-w-0"><span className="text-2xl font-extrabold">{inr(b.price)}</span><s className="text-slate-400">{inr(b.original_price)}</s></div>
-                <button onClick={() => addToCart(b.id)} className="mt-3 w-full bg-violet-600 text-white py-2.5 rounded-full font-bold">Add Bundle to Cart</button>
+                {(() => { const access = bundleAccess(b); const contents = bundleContents(b); const value = bundleValue(b); return <div className="mt-2 text-xs font-bold text-slate-500"><p>{contents.length} included note{contents.length === 1 ? '' : 's'}{value > Number(b.price) ? ` · Separate total ${inr(value)} · Save ${inr(value - Number(b.price))}` : ''}</p>{!!contents.length && <p className="mt-1 font-semibold line-clamp-2">Includes: {contents.map(x => cleanDisplayTitle(x.title)).join(', ')}</p>}<p className="mt-1">{access.unlocked ? '✅ Bundle notes unlocked in My Downloads' : bundleFileReady(b) ? `🔒 Bundle notes locked${access.total ? ` (${access.owned}/${access.total} owned)` : ''} — unlock after purchase + admin approval` : '⏳ Bundle files coming soon · Not ready to buy'}</p></div>; })()}
+                <button disabled={!bundleFileReady(b) || bundleAccess(b).unlocked || pendingItemIds.has(b.id) || cart.includes(b.id)} onClick={() => addToCart(b.id)} className="mt-3 w-full bg-violet-600 text-white py-2.5 rounded-full font-bold disabled:opacity-50">{bundleAccess(b).unlocked ? 'Owned' : pendingItemIds.has(b.id) ? 'Pending Approval' : !bundleFileReady(b) ? 'Coming Soon' : cart.includes(b.id) ? 'In Cart' : 'Add Bundle to Cart'}</button>
               </div>
             ))}
           </div>
@@ -3028,7 +3220,7 @@ export default function App() {
             <button onClick={() => { setQuery(''); setBoard('All'); setType('All'); setSem('All'); }} className="col-span-2 sm:col-span-1 px-4 py-2 rounded-full bg-pink-100 font-bold">Clear All</button>
           </div>
           <div className="stagger grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mt-6">
-            {filtered.map(p => <ProductCard key={p.id} p={p} onAdd={addToCart} onView={openViewer} />)}
+            {filtered.map(p => <ProductCard key={p.id} p={p} unlocked={canViewPaidProduct(p)} owned={purchasedProductIds.has(p.id)} pending={pendingItemIds.has(p.id)} fileReady={productFileReady(p)} inCart={cart.includes(p.id)} onAdd={addToCart} onView={openViewer} />)}
           </div>
           {!filtered.length && <p className="py-10 text-center text-slate-500">No paid notes match — try Clear All.</p>}
           <h3 className="text-2xl font-extrabold mt-10 mb-4">🎁 Premium Bundles</h3>
@@ -3037,7 +3229,8 @@ export default function App() {
               <div key={b.id} className="bg-white rounded-3xl p-4 shadow-soft min-w-0 overflow-hidden">
                 <Cover item={b} />
                 <div className="mt-3 flex flex-wrap items-baseline gap-x-2 gap-y-1 min-w-0"><span className="text-2xl font-extrabold">{inr(b.price)}</span>{b.original_price && <s className="text-slate-400">{inr(b.original_price)}</s>}</div>
-                <button onClick={() => addToCart(b.id)} className="mt-3 w-full bg-violet-600 text-white py-2.5 rounded-full font-bold">Add Bundle to Cart</button>
+                {(() => { const access = bundleAccess(b); const contents = bundleContents(b); const value = bundleValue(b); return <div className="mt-2 text-xs font-bold text-slate-500"><p>{contents.length} included note{contents.length === 1 ? '' : 's'}{value > Number(b.price) ? ` · Separate total ${inr(value)} · Save ${inr(value - Number(b.price))}` : ''}</p>{!!contents.length && <p className="mt-1 font-semibold line-clamp-2">Includes: {contents.map(x => cleanDisplayTitle(x.title)).join(', ')}</p>}<p className="mt-1">{access.unlocked ? '✅ Bundle notes unlocked in My Downloads' : bundleFileReady(b) ? `🔒 Bundle notes locked${access.total ? ` (${access.owned}/${access.total} owned)` : ''} — unlock after purchase + admin approval` : '⏳ Bundle files coming soon · Not ready to buy'}</p></div>; })()}
+                <button disabled={!bundleFileReady(b) || bundleAccess(b).unlocked || pendingItemIds.has(b.id) || cart.includes(b.id)} onClick={() => addToCart(b.id)} className="mt-3 w-full bg-violet-600 text-white py-2.5 rounded-full font-bold disabled:opacity-50">{bundleAccess(b).unlocked ? 'Owned' : pendingItemIds.has(b.id) ? 'Pending Approval' : !bundleFileReady(b) ? 'Coming Soon' : cart.includes(b.id) ? 'In Cart' : 'Add Bundle to Cart'}</button>
               </div>
             ))}
           </div>
@@ -3163,16 +3356,19 @@ export default function App() {
             ))}
             {!cartItems.length && <p className="text-slate-500">Cart is empty.</p>}
             <div className="flex gap-2 mt-4">
-              <input aria-label="Coupon code" value={coupon} onChange={e => setCoupon(e.target.value)} placeholder="Coupon code (try STUDY20)" className="flex-1 min-w-0 border rounded-full px-4 py-2.5 bg-white" />
+              <input aria-label="Coupon code" value={coupon} onChange={e => { setCoupon(e.target.value.toUpperCase()); }} placeholder="Coupon code (if admin gave you one)" className="flex-1 min-w-0 border rounded-full px-4 py-2.5 bg-white" />
+              <button type="button" disabled={quoteBusy || !cartItems.length} onClick={async () => { const code = coupon.trim().toUpperCase(); setAppliedCouponCode(code); const q = await refreshCartQuote(code); setMsg(!code ? 'Coupon cleared.' : q?.couponValid ? '✅ Coupon applied. Server-verified total updated.' : 'Coupon is not valid for this cart.'); }} className="shrink-0 px-5 rounded-full bg-violet-700 text-white font-extrabold disabled:opacity-40">{quoteBusy ? 'Checking…' : 'Apply'}</button>
+              {!!appliedCouponCode && <button type="button" onClick={() => { setCoupon(''); setAppliedCouponCode(''); }} className="shrink-0 px-4 rounded-full bg-pink-100 font-extrabold">Clear</button>}
             </div>
-            {coupon.trim() && !appliedCoupon && <p className="text-xs font-semibold text-slate-500 mt-2">This code will be verified when you submit payment. If admin gave you this code, confirm the final amount with admin before paying.</p>}
+            {!!cartItems.length && <p className={`text-xs font-semibold mt-2 ${quoteReady ? 'text-emerald-700' : 'text-amber-700'}`}>{quoteBusy ? 'Verifying price with server…' : quoteReady ? '✅ Price verified by server before payment.' : (quoteForCart?.errors?.[0] || 'Price verification is required before paying.')}</p>}
+            <button type="button" disabled={!cart.length} onClick={() => { setCart([]); setCoupon(''); setAppliedCouponCode(''); setCartQuote(null); }} className="mt-3 text-sm font-extrabold text-pink-700 disabled:opacity-40">Clear Cart</button>
             <div className="bg-white rounded-3xl p-5 mt-4 shadow-soft space-y-1 font-semibold">
               <div className="flex justify-between gap-3"><span>Subtotal</span><span className="shrink-0">{inr(subtotal)}</span></div>
-              {discount > 0 && appliedCoupon && <div className="flex justify-between gap-3 text-emerald-600"><span className="min-w-0 break-words">{appliedCoupon.code} ({appliedCoupon.percent_off}% off {appliedCoupon.applies_to === 'all' ? 'everything' : 'bundles'})</span><span className="shrink-0">−{inr(discount)}</span></div>}
+              {discount > 0 && appliedCouponCode && <div className="flex justify-between gap-3 text-emerald-600"><span className="min-w-0 break-words">{appliedCouponCode} discount</span><span className="shrink-0">−{inr(discount)}</span></div>}
               <div className="flex justify-between gap-3 text-xl font-extrabold"><span>Total</span><span className="shrink-0">{inr(total)}</span></div>
               <p className="text-xs text-slate-500 text-center">Manual UPI payment · Admin approval · Paid files open view-only inside StudyHub.</p>
             </div>
-            {cartItems.length > 0 && (!user ? (
+            {cartItems.length > 0 && !quoteReady && user ? (<div className="bg-amber-50 border border-amber-200 rounded-3xl p-5 mt-4 text-center"><b>Price verification required</b><p className="text-sm text-slate-600 mt-1">Do not pay yet. We must verify items, file readiness and coupon on the server first.</p><button type="button" disabled={quoteBusy} onClick={() => refreshCartQuote(appliedCouponCode)} className="mt-4 bg-violet-700 text-white px-6 py-3 rounded-full font-extrabold disabled:opacity-40">{quoteBusy ? 'Verifying…' : 'Verify Price'}</button></div>) : cartItems.length > 0 && (!user ? (
               <div className="bg-white rounded-3xl p-5 mt-4 shadow-soft text-center">
                 <p className="font-bold mb-3">Please log in first so purchases bind to your account.</p>
                 <button onClick={() => navigate('login')} className="bg-violet-600 text-white px-8 py-3 rounded-full font-extrabold">Login to Pay</button>
@@ -3190,7 +3386,7 @@ export default function App() {
                   <li>After approval, files unlock in My Profile (view-only).</li>
                 </ol>
                 <label className="block mt-4 font-bold text-sm">UTR / Transaction ID *</label>
-                <input required aria-label="UTR or transaction ID" value={payForm.utr} onChange={e => setPayForm({ ...payForm, utr: e.target.value })} placeholder="e.g. 412345678901" className="w-full border rounded-full px-4 py-3 mt-1" autoComplete="off" />
+                <input required aria-label="UTR or transaction ID" value={payForm.utr} onChange={e => setPayForm({ ...payForm, utr: e.target.value })} placeholder="12-digit UTR, e.g. 412345678901" inputMode="numeric" pattern="[0-9]{12}" maxLength={12} className="w-full border rounded-full px-4 py-3 mt-1" autoComplete="off" />
                 <label className="block mt-3 font-bold text-sm">Payment screenshot (optional, max 5 MB)</label>
                 <input aria-label="Upload payment screenshot" type="file" accept="image/jpeg,image/png,image/webp" onChange={e => setProofFile(e.target.files?.[0] || null)} className="w-full border rounded-full px-4 py-2.5 mt-1 bg-white" />
                 <div className="grid md:grid-cols-2 gap-3 mt-3">
@@ -3234,12 +3430,12 @@ export default function App() {
                 <h2 className="text-3xl sm:text-4xl font-black text-violet-950">Daily Quiz</h2>
                 <p className="exact-page-subtitle">DBATU-affiliated B.Tech departments, Years 1–4 and Semesters 1–8. Each published subject has exactly 50 verified MCQs; every attempt draws 20 random questions.</p>
               </div>
-              <div className="exact-stat-grid"><div><b>🔥 {myQuizStreak}</b><span>Day Streak</span></div><div><b>{quizAttempts.reduce((a,x)=>a+Number(x.score||0),0)}</b><span>Total Points</span></div><div><b>{quizAttempts[0]?.score ?? '—'}</b><span>Last Score</span></div></div>
+              <div className="exact-stat-grid"><div><b>🔥 {myQuizStreak}</b><span>Day Streak</span></div><div><b>{totalRewardPoints}</b><span>Total Points</span></div><div><b>{quizAttempts[0]?.score ?? '—'}</b><span>Last Score</span></div></div>
             </div>
             {quizNeedsMigration && isAdmin && <p className="mt-4 bg-amber-50 border border-amber-200 text-amber-900 rounded-3xl p-4 text-sm font-semibold">Quiz attempts could not be refreshed. Please check the DBATU quiz database setup and refresh.</p>}
 
             <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_320px] gap-4 mt-5 items-start w-full min-w-0">
-              <DbatuQuiz supabase={supabase} user={user} isAdmin={isAdmin} setMsg={setMsg} onAttemptSaved={loadQuiz} />
+              <DbatuQuiz key={user?.id || 'guest'} supabase={supabase} user={user} isAdmin={isAdmin} setMsg={setMsg} accountId={user?.id || ''} onAttemptSaved={async payload => { if (!payload?.userId || payload.userId === user?.id) { await loadQuiz(); await loadRewardsSummary(); } }} onPointsChanged={async payload => { if (!payload?.userId || payload.userId === user?.id) { await loadQuiz(); await loadRewardsSummary(); } }} />
 
               <aside className="space-y-4 w-full min-w-0 max-w-full overflow-hidden">
                 <div className="bg-white rounded-[2rem] shadow-soft p-4 sm:p-5 w-full min-w-0 overflow-hidden">
@@ -3521,7 +3717,7 @@ export default function App() {
           <section className="py-6 w-full max-w-none min-w-0 overflow-x-hidden">
             <h2 className="exact-page-title">Student Doubts</h2><p className="exact-page-subtitle">Ask a doubt — other students and the StudyHub team will answer.</p>
             
-            {doubtsNeedsMigration && isAdmin && <p className="mt-4 bg-amber-50 border border-amber-200 text-amber-900 rounded-3xl p-4 text-sm font-semibold">Admin: run <code>supabase/migrations/0010_quiz_doubts_auth.sql</code> so doubts/answers sync for all students. Local saving is active meanwhile.</p>}
+            {doubtsNeedsMigration && isAdmin && <p className="mt-4 bg-amber-50 border border-amber-200 text-amber-900 rounded-3xl p-4 text-sm font-semibold">Admin: run <code>supabase/migrations/0010_quiz_doubts_auth.sql</code> so doubts/answers sync for all students. Doubts are not saved locally.</p>}
 
             <form onSubmit={askDoubt} className="bg-white rounded-[2rem] shadow-soft p-4 sm:p-6 mt-5">
               <h3 className="text-[26px] font-black">Ask your doubt</h3><label className="exact-field-label">Subject</label><select aria-label="Subject" value={doubtForm.subject} onChange={e => setDoubtForm({ ...doubtForm, subject: e.target.value })} className="w-full border bg-white font-bold">
@@ -3532,9 +3728,6 @@ export default function App() {
               <label className="exact-field-label">Write in detail</label><textarea required rows={3} value={doubtForm.body} onChange={e => setDoubtForm({ ...doubtForm, body: e.target.value })}
                 placeholder="What did you not understand, and where are you stuck?..." className="w-full border border-violet-100 rounded-2xl px-4 py-3.5 bg-violet-50/50 mt-3 font-semibold" />
               <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2 mt-3 min-w-0">
-                <select aria-label="Subject" value={doubtForm.subject} onChange={e => setDoubtForm({ ...doubtForm, subject: e.target.value })} className="w-full sm:w-auto min-w-0 border rounded-full px-3 sm:px-4 py-2.5 bg-white font-bold">
-                  {DOUBT_SUBJECTS.map(x => <option key={x}>{x}</option>)}
-                </select>
                 <select aria-label="Board" value={doubtForm.board} onChange={e => setDoubtForm({ ...doubtForm, board: e.target.value })} className="w-full sm:w-auto min-w-0 border rounded-full px-3 sm:px-4 py-2.5 bg-white font-bold">
                   {['Both', 'MSBTE', 'DBATU'].map(x => <option key={x}>{x}</option>)}
                 </select>
@@ -3774,7 +3967,7 @@ export default function App() {
             <h3 className="text-xl font-extrabold mt-8 mb-2">📚 My Purchased Notes &amp; Projects</h3>
             {accountLoading && !myPurchases.length ? <p role="status" aria-live="polite" className="loading-state">Loading your purchases…</p>
             : myPurchases.length ? myPurchases.map(pr => {
-              const item = products.find(x => x.id === pr.product_id);
+              const item = products.find(x => x.id === pr.product_id) || pr.products;
               return (
                 <div key={pr.product_id} className="bg-white rounded-2xl p-4 mb-2 flex flex-wrap items-center gap-3 shadow-sm max-w-full min-w-0 overflow-hidden">
                   <span className="text-3xl shrink-0">{item?.emoji || '📚'}</span>
@@ -3850,7 +4043,7 @@ export default function App() {
             <input aria-label="Search downloads" value={downloadQuery} onChange={e=>setDownloadQuery(e.target.value)} placeholder="🔍 Search in downloads…" className="w-full border border-violet-100 rounded-full px-5 py-3.5 bg-white mt-4 shadow-sm" />
             {!user ? <div className="bg-white rounded-3xl p-6 mt-4 text-center shadow-sm"><p className="font-bold">Log in to see purchased notes &amp; projects.</p><button onClick={()=>navigate('login')} className="mt-4 bg-violet-700 text-white px-7 py-3 rounded-full font-black">Login</button></div> : <>
               <h3 className="font-black mt-6 mb-2">Purchased Notes &amp; Projects</h3>
-              {myPurchases.filter(pr=>{const item=products.find(x=>x.id===pr.product_id); return (item?.title||pr.product_id).toLowerCase().includes(downloadQuery.toLowerCase());}).map(pr=>{const item=products.find(x=>x.id===pr.product_id); return <div key={pr.product_id} className="bg-white rounded-3xl p-4 mb-2 shadow-sm flex flex-wrap items-center gap-3 max-w-full min-w-0 overflow-hidden"><span className="w-11 h-14 shrink-0 rounded-2xl bg-red-50 text-red-600 font-black text-xs flex items-center justify-center">PDF</span><div className="flex-1 basis-40 min-w-0"><b className="block max-w-full break-words [overflow-wrap:anywhere] line-clamp-2">{cleanDisplayTitle(item?.title||pr.product_id)}</b><span className="block max-w-full break-words [overflow-wrap:anywhere] text-xs text-slate-500">Purchased {fmtDate(pr.created_at)} · View-only</span></div><button onClick={()=>item&&openViewer(item)} className="shrink-0 whitespace-nowrap px-4 py-2 rounded-full bg-violet-700 text-white font-bold text-sm">View</button></div>;})}
+              {myPurchases.filter(pr=>{const item=products.find(x=>x.id===pr.product_id)||pr.products; return (item?.title||pr.product_id).toLowerCase().includes(downloadQuery.toLowerCase());}).map(pr=>{const item=products.find(x=>x.id===pr.product_id)||pr.products; return <div key={pr.product_id} className="bg-white rounded-3xl p-4 mb-2 shadow-sm flex flex-wrap items-center gap-3 max-w-full min-w-0 overflow-hidden"><span className="w-11 h-14 shrink-0 rounded-2xl bg-red-50 text-red-600 font-black text-xs flex items-center justify-center">PDF</span><div className="flex-1 basis-40 min-w-0"><b className="block max-w-full break-words [overflow-wrap:anywhere] line-clamp-2">{cleanDisplayTitle(item?.title||pr.product_id)}</b><span className="block max-w-full break-words [overflow-wrap:anywhere] text-xs text-slate-500">Purchased {fmtDate(pr.created_at)} · View-only</span></div><button onClick={()=>item&&openViewer(item)} className="shrink-0 whitespace-nowrap px-4 py-2 rounded-full bg-violet-700 text-white font-bold text-sm">View</button></div>;})}
               {!myPurchases.length && <p className="bg-white rounded-3xl p-5 shadow-sm text-slate-500">No purchases yet. Approved payments will appear here.</p>}
             </>}
             <h3 className="font-black mt-7 mb-2">Saved Free Resources</h3>
@@ -4121,7 +4314,7 @@ export default function App() {
                         {product.featured && <span className="px-2.5 py-1 rounded-full text-[11px] font-black bg-amber-100">⭐ FEATURED</span>}
                         <span className={`px-2.5 py-1 rounded-full text-[11px] font-black ${product.file_path ? 'bg-violet-100' : 'bg-pink-100'}`}>{product.file_path ? '🔒 FILE READY' : '⚠️ NO FILE'}</span>
                       </div>
-                      <div className="text-sm text-slate-600 mt-2 break-words [overflow-wrap:anywhere]">{product.board} · {product.department} · Sem {product.semester} · {product.type}<br /><b className="text-violet-950 text-lg">{inr(product.price)}</b>{product.original_price ? <s className="ml-2">{inr(product.original_price)}</s> : null} · ⭐ {product.rating ?? 4.9} · {product.sales || 0} sales<br />ID: <code>{product.id}</code>{product.file_path && <><br />File: <code className="break-all">{product.file_path}</code></>}</div>
+                      <div className="text-sm text-slate-600 mt-2 break-words [overflow-wrap:anywhere]">{product.board} · {product.department} · Sem {product.semester} · {product.type}<br /><b className="text-violet-950 text-lg">{inr(product.price)}</b>{product.original_price ? <s className="ml-2">{inr(product.original_price)}</s> : null} · {product.file_path ? '✅ Private PDF attached' : '⚠️ No private PDF'}<br />ID: <code>{product.id}</code>{product.file_path && <><br />File: <code className="break-all">{product.file_path}</code></>}</div>
                       <div className="grid grid-cols-2 gap-2 mt-3">
                         <button onClick={() => editProduct(product)} className="py-2.5 rounded-full bg-violet-700 text-white font-extrabold text-sm">✏️ Edit</button>
                         <button disabled={adminBusy === `product-${product.id}`} onClick={() => quickProduct(product, { published: !product.published }, product.published ? 'unpublished' : 'published')} className="py-2.5 rounded-full bg-violet-100 font-extrabold text-sm disabled:opacity-40">{product.published ? 'Unpublish' : 'Publish'}</button>
@@ -4396,20 +4589,20 @@ export default function App() {
 
 
               {adminTab === 'quiz' && (
-                <AdminDbatuQuiz supabase={supabase} user={user} setMsg={setMsg} navigate={navigate} />
+                <AdminDbatuQuiz key={user?.id || 'guest'} accountId={user?.id || ''} supabase={supabase} user={user} setMsg={setMsg} navigate={navigate} />
               )}
 
               {adminTab === 'doubts' && (<>
                 <div className="flex flex-wrap items-center gap-3 mt-4">
                   <h3 className="text-2xl font-black">🙋 Student Doubts</h3>
-                  <span className="px-3 py-1 rounded-full bg-violet-100 font-bold text-sm">{doubts.length} doubt(s)</span>
-                  <span className="px-3 py-1 rounded-full bg-pink-100 text-pink-700 font-bold text-sm">🚩 {doubts.reduce((a, d) => a + Number(d.reports_count || 0), 0)} report(s)</span>
+                  <span className="px-3 py-1 rounded-full bg-violet-100 font-bold text-sm">{adminDoubts.length} doubt(s)</span>
+                  <span className="px-3 py-1 rounded-full bg-pink-100 text-pink-700 font-bold text-sm">🚩 {adminDoubts.reduce((a, d) => a + Number(d.reports_count || 0), 0)} report(s)</span>
                   <button onClick={loadDoubts} className="ml-auto px-4 py-2 rounded-full bg-white border border-violet-200 font-extrabold text-sm">↻ Refresh</button>
                   <button onClick={() => navigate('doubts')} className="px-4 py-2 rounded-full bg-violet-700 text-white font-extrabold text-sm">Open Doubts Page</button>
                 </div>
                 {doubtsNeedsMigration && <p className="mt-3 bg-amber-50 border border-amber-200 text-amber-900 rounded-3xl p-4 text-sm font-semibold">Run migration <code>0010_quiz_doubts_auth.sql</code> so doubts sync for all students.</p>}
                 <div className="space-y-3 mt-4">
-                  {[...doubts].sort((a, b) => Number(b.reports_count || 0) - Number(a.reports_count || 0)).map(d => (
+                  {[...adminDoubts].sort((a, b) => Number(b.reports_count || 0) - Number(a.reports_count || 0)).map(d => (
                     <div key={d.id} className="bg-white rounded-3xl p-4 sm:p-5 shadow-soft min-w-0">
                       <div className="flex flex-wrap gap-2 text-xs font-black">
                         {d.pinned && <span className="px-2.5 py-1 rounded-full bg-amber-100">📌 PINNED</span>}
@@ -4436,7 +4629,7 @@ export default function App() {
                       </div>
                     </div>
                   ))}
-                  {!doubts.length && <p className="bg-white rounded-3xl p-6 shadow-soft text-slate-500">No student doubts yet.</p>}
+                  {!adminDoubts.length && <p className="bg-white rounded-3xl p-6 shadow-soft text-slate-500">No student doubts yet.</p>}
                 </div>
               </>)}
 
@@ -4533,7 +4726,7 @@ export default function App() {
 
       <a href={TELEGRAM} target="_blank" rel="noreferrer" aria-label="Telegram support" className="telegram-float fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom))] md:bottom-5 right-3 md:right-5 w-11 h-11 md:w-12 md:h-12 rounded-full bg-sky-500/95 text-white text-lg md:text-xl flex items-center justify-center shadow-soft z-40">✈️</a>
       <nav aria-label="Main" className="bottom-nav fixed bottom-0 inset-x-0 z-50 bg-white/95 backdrop-blur-xl border-t border-violet-100 px-1.5 pt-2 pb-[calc(.65rem+env(safe-area-inset-bottom))] grid grid-cols-5 gap-1 shadow-[0_-10px_35px_rgba(76,29,149,.12)]">
-        {[['home','Home',()=>navigate('home')],['pyq','PYQs',()=>goLibrary('pyq',{clearFilters:true})],['quiz','Quiz',()=>navigate('quiz')],['doubts','Doubts',()=>navigate('doubts')],['account','Profile',()=>navigate(user?'account':'login')]].map(([key,label,action])=>{const active=(key==='home'&&page==='home')||(key==='pyq'&&page==='library')||(key===page)||(key==='account'&&(page==='account'||page==='login'||page==='settings'||page==='downloads')); return <button type="button" key={key} onClick={action} aria-current={active ? 'page' : undefined} className={`single-tap min-w-0 min-h-[58px] px-1 py-1.5 rounded-2xl flex flex-col items-center justify-center gap-0.5 text-[11px] leading-[14px] font-extrabold whitespace-nowrap [overflow-wrap:normal] ${active?'text-violet-700 bg-violet-100':'text-slate-500'}`}><svg aria-hidden="true" className="exact-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={({home:'M4 11 12 4l8 7v9h-6v-6H10v6H4z',pyq:'M7 3h7l4 4v14H7zM14 3v5h5M10 12h5M10 16h5',quiz:'M12 20a8 8 0 1 1 8-8 8 8 0 0 1-8 8ZM9.5 9a2.5 2.5 0 1 1 3.4 2.3c-.8.3-.9.8-.9 1.7M12 17h.01',doubts:'M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5Z',account:'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM4 21c1-4 4-6 8-6s7 2 8 6'})[key]}/></svg><span className="pointer-events-none block leading-[14px]">{label}</span></button>;})}
+        {[['home','Home',()=>navigate('home')],['pyq','PYQs',()=>goLibrary('pyq',{clearFilters:true})],['quiz','Quiz',()=>navigate('quiz')],['doubts','Doubts',()=>navigate('doubts')],['account','Profile',()=>navigate(user?'account':'login')]].map(([key,label,action])=>{const active=(key==='home'&&page==='home')||(key==='pyq'&&page==='library')||(key==='quiz'&&page==='quiz')||(key==='doubts'&&page==='doubts')||(key==='account'&&['account','login','signup','forgot','settings','downloads'].includes(page)); return <button type="button" key={key} onClick={action} aria-current={active ? 'page' : undefined} className={`single-tap min-w-0 min-h-[58px] px-1 py-1.5 rounded-2xl flex flex-col items-center justify-center gap-0.5 text-[11px] leading-[14px] font-extrabold whitespace-nowrap [overflow-wrap:normal] ${active?'text-violet-700 bg-violet-100':'text-slate-500'}`}><svg aria-hidden="true" className="exact-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={({home:'M4 11 12 4l8 7v9h-6v-6H10v6H4z',pyq:'M7 3h7l4 4v14H7zM14 3v5h5M10 12h5M10 16h5',quiz:'M12 20a8 8 0 1 1 8-8 8 8 0 0 1-8 8ZM9.5 9a2.5 2.5 0 1 1 3.4 2.3c-.8.3-.9.8-.9 1.7M12 17h.01',doubts:'M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5Z',account:'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM4 21c1-4 4-6 8-6s7 2 8 6'})[key]}/></svg><span className="pointer-events-none block leading-[14px]">{label}</span></button>;})}
       </nav>
       {resourceDetail && (
         <div className="overlay-enter fixed inset-0 z-[60] bg-violet-950/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={()=>setResourceDetail(null)}>
@@ -4600,6 +4793,8 @@ export default function App() {
                     url={resourcePreview.blob ? '' : resourcePreview.url}
                     title={cleanDisplayTitle(resourcePreview.resource.title)}
                     onDownload={() => downloadBlobUrl(resourcePreview.url, resourcePreview.filename)}
+                    onCorruptCache={() => { const hit = resourceBlobCacheRef.current.get(resourcePreview.resource.id); if (hit) URL.revokeObjectURL(hit.url); resourceBlobCacheRef.current.delete(resourcePreview.resource.id); }}
+                    onRetryRequest={async () => { const hit = resourceBlobCacheRef.current.get(resourcePreview.resource.id); if (hit) URL.revokeObjectURL(hit.url); resourceBlobCacheRef.current.delete(resourcePreview.resource.id); await openResourceFile(resourcePreview.resource, 'preview'); }}
                     className="absolute inset-0"
                   />
                 </Suspense>
@@ -4649,7 +4844,7 @@ export default function App() {
           <div className="pop-enter bg-white rounded-3xl max-w-3xl w-full min-w-0 max-h-[calc(100dvh-1rem)] sm:max-h-[calc(100dvh-1.5rem)] overflow-auto viewer-print-block">
             <div className="flex items-center gap-3 p-4 border-b sticky top-0 bg-white">
               <b className="flex-1 min-w-0 max-w-full break-words [overflow-wrap:anywhere] line-clamp-2">{cleanDisplayTitle(viewer.item.title)}</b>
-              <span className="hidden sm:inline shrink-0 text-xs font-bold text-violet-600">👀 View-only inside StudyHub</span>
+              <span className="hidden sm:inline shrink-0 text-xs font-bold text-violet-600">{viewer.locked ? '🔒 Locked premium note' : '👀 View-only inside StudyHub'}</span>
               <button onClick={() => setViewer(null)} className="shrink-0 whitespace-nowrap px-4 py-1.5 rounded-full bg-pink-100 font-bold">✕ Close</button>
             </div>
             <div className="relative no-select">
@@ -4662,6 +4857,7 @@ export default function App() {
                       key={viewer.url}
                       url={viewer.url}
                       title={cleanDisplayTitle(viewer.item.title)}
+                      onRetryRequest={() => openViewer(viewer.item)}
                       className="h-[62dvh] sm:h-[70dvh]"
                     />
                   </Suspense>
@@ -4671,7 +4867,7 @@ export default function App() {
                 {user?.email || 'StudyHub Student'} · StudyHub
               </div>
             </div>
-            <p className="p-4 text-sm text-slate-500">🔒 Licensed for viewing inside StudyHub only. Please do not share screenshots — your email is watermarked on every page.</p>
+            <p className="p-4 text-sm text-slate-500">{viewer.locked ? '🔒 Only students who purchased this note and received admin approval can view it.' : '🔒 Licensed for viewing inside StudyHub only. Please do not share screenshots — your email is watermarked on every page.'}</p>
           </div>
         </div>
       )}
@@ -4679,17 +4875,17 @@ export default function App() {
   );
 }
 
-function ProductCard({ p, onAdd, onView }) {
+function ProductCard({ p, unlocked = false, owned = false, pending = false, fileReady = false, inCart = false, onAdd, onView }) {
   return (
     <div className="bg-white rounded-3xl p-3 shadow-soft flex flex-col max-w-full min-w-0 overflow-hidden">
       <Cover item={p} />
       <div className="font-extrabold mt-3 leading-tight max-w-full min-w-0 break-words [overflow-wrap:anywhere] line-clamp-3">{cleanDisplayTitle(p.title)}</div>
       <div className="text-xs text-slate-500 max-w-full break-words [overflow-wrap:anywhere] line-clamp-2">{p.board} · {p.department} · Sem {p.semester} · {p.type}</div>
-      <div className="text-sm mt-1">⭐ {p.rating ?? 4.9} · {(p.sales || 0).toLocaleString('en-IN')} students</div>
+      <div className="text-xs font-bold mt-1 text-slate-500">{owned ? '✅ Owned · View-only' : pending ? '⏳ Pending admin approval' : fileReady ? '🔒 Locked · Unlock after admin approval' : '⏳ File coming soon · Not ready to buy'}</div>
       <div className="mt-2 flex flex-wrap items-baseline gap-x-2 gap-y-1"><span className="text-xl font-extrabold">{inr(p.price)}</span>{p.original_price && <s className="text-slate-400 text-sm">{inr(p.original_price)}</s>}</div>
       <div className="mt-auto pt-3 grid grid-cols-1 min-[400px]:grid-cols-2 gap-2">
-        <button onClick={() => onView(p)} className="min-w-0 max-w-full whitespace-nowrap py-2 px-2 rounded-full bg-violet-100 font-bold text-sm text-center">👀 View</button>
-        <button onClick={() => onAdd(p.id)} className="min-w-0 max-w-full whitespace-nowrap py-2 px-2 rounded-full bg-violet-600 text-white font-bold text-sm text-center">Add to Cart</button>
+        <button onClick={() => onView(p)} aria-label={unlocked ? `View ${p.title}` : `Locked: ${p.title}. Buy and wait for admin approval to view.`} className="min-w-0 max-w-full whitespace-nowrap py-2 px-2 rounded-full bg-violet-100 font-bold text-sm text-center">{unlocked ? '👀 View' : '🔒 Locked'}</button>
+        <button disabled={owned || pending || !fileReady || inCart} onClick={() => onAdd(p.id)} className="min-w-0 max-w-full whitespace-nowrap py-2 px-2 rounded-full bg-violet-600 text-white font-bold text-sm text-center disabled:opacity-50">{owned ? 'Owned' : pending ? 'Pending' : !fileReady ? 'Coming Soon' : inCart ? 'In Cart' : 'Add to Cart'}</button>
       </div>
     </div>
   );

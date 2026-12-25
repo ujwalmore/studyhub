@@ -612,3 +612,144 @@ body{background:var(--x-bg)!important;color:var(--x-ink);font-family:system-ui,-
 .exact-social-tile:last-child svg{width:58px;height:42px}
 .exact-social-busy{position:absolute;right:12px;top:8px;color:#6d28d9;font-weight:900}
 @media(max-width:380px){.exact-social{gap:12px}.exact-social-tile{height:78px;border-radius:22px}}
+
+/* ---------- PWA / dark-mode / admin-width / mobile-input fixes ----------
+   Final layer: wins over the exact-parity layer above, which hard-coded
+   light surfaces (#fff cards/nav/forms, --x-* light variables, a 520px
+   main column even for admin) and left dark mode unreadable. */
+
+/* Admin desktop width: the exact-parity layer capped .preview-shell>main
+   at 520px for every shell, so admin tables/forms stayed phone-width on
+   desktop while header/footer used the 1120px admin width. Main and the
+   bottom nav now follow --preview-width; admin widens on desktop. */
+.preview-shell.admin-shell { --preview-width:1120px; }
+.preview-shell.admin-shell > main { max-width:var(--preview-width); }
+.preview-shell.admin-shell nav.bottom-nav { width:min(100vw,var(--preview-width)); }
+@media (min-width:1024px) {
+  .preview-shell.admin-shell { --preview-width:1280px; }
+  .preview-shell.admin-shell > main { padding-inline:2rem; }
+}
+.preview-shell.admin-shell table { display:block; overflow-x:auto; -webkit-overflow-scrolling:touch; }
+
+/* Mobile inputs at 16px: iOS Safari auto-zooms the page when a focused
+   input/select/textarea is under 16px (body is 15.5px on phones and
+   many fields use text-sm). 16px exactly stops the zoom without
+   changing the layout. */
+@media (max-width:767px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
+  select,
+  textarea { font-size:16px !important; }
+}
+
+/* Dark mode readable: remap the exact-parity variables and every
+   hard-coded light surface/text utility the earlier dark rules missed. */
+html[data-theme="dark"] {
+  --x-ink:#f5f3ff;
+  --x-muted:#c4b5fd;
+  --x-bg:#120826;
+  --x-lav:rgba(124,58,237,.30);
+  --x-border:rgba(167,139,250,.25);
+}
+html[data-theme="dark"] body { background:linear-gradient(180deg,#120826,#1e1b4b 55%,#170b33) !important; color:#ede9fe; }
+html[data-theme="dark"] .exact-auth { background:linear-gradient(180deg,#120826,#1e1b4b); }
+html[data-theme="dark"] .exact-auth-blob-a { background:#5b21b6; }
+html[data-theme="dark"] .exact-auth-blob-b { background:#4c1d95; }
+html[data-theme="dark"] .exact-auth-main h1,
+html[data-theme="dark"] .exact-auth-main h2,
+html[data-theme="dark"] .preview-shell h2,
+html[data-theme="dark"] .demo-main h2 { color:#f5f3ff; }
+html[data-theme="dark"] .exact-auth-main .text-center p,
+html[data-theme="dark"] .exact-page-subtitle,
+html[data-theme="dark"] .exact-or,
+html[data-theme="dark"] .exact-auth-switch,
+html[data-theme="dark"] .exact-stat-grid span { color:#c4b5fd; }
+html[data-theme="dark"] .exact-auth-main form input,
+html[data-theme="dark"] .preview-shell :where(input,select,textarea),
+html[data-theme="dark"] .preview-shell form.bg-white input,
+html[data-theme="dark"] .preview-shell form.bg-white select,
+html[data-theme="dark"] .preview-shell form.bg-white textarea {
+  background:rgba(30,20,64,.96) !important;
+  color:#ede9fe !important;
+  border-color:rgba(167,139,250,.28) !important;
+}
+html[data-theme="dark"] input::placeholder,
+html[data-theme="dark"] textarea::placeholder { color:#a78bfa !important; opacity:1; }
+html[data-theme="dark"] select option { background:#1e1b4b; color:#ede9fe; }
+html[data-theme="dark"] input:disabled,
+html[data-theme="dark"] select:disabled,
+html[data-theme="dark"] textarea:disabled { color:#8b7bb8 !important; opacity:.75; }
+html[data-theme="dark"] input:-webkit-autofill {
+  -webkit-text-fill-color:#ede9fe;
+  -webkit-box-shadow:0 0 0 60px #241452 inset;
+  caret-color:#ede9fe;
+}
+/* Cards / panels / nav that the exact layer painted #fff. */
+html[data-theme="dark"] .preview-shell :where(.bg-white.rounded-3xl,.bg-white\/90.rounded-3xl,.bg-white\/95.rounded-3xl),
+html[data-theme="dark"] .exact-stat-grid > div,
+html[data-theme="dark"] .exact-social-tile,
+html[data-theme="dark"] .preview-shell form.bg-white,
+html[data-theme="dark"] .preview-shell section.py-5 .grid.grid-cols-3 > button {
+  background:rgba(38,24,74,.94) !important;
+  border-color:rgba(167,139,250,.22) !important;
+  color:#ede9fe;
+}
+html[data-theme="dark"] .preview-shell nav.bottom-nav {
+  background:rgba(24,13,52,.97);
+  border-top-color:rgba(167,139,250,.22);
+  box-shadow:0 -8px 30px rgba(0,0,0,.35);
+}
+html[data-theme="dark"] .preview-shell nav.bottom-nav > button { color:#c4b5fd; }
+html[data-theme="dark"] .preview-shell nav.bottom-nav > button[aria-current="page"] {
+  background:rgba(124,58,237,.35);
+  color:#f5f3ff;
+}
+html[data-theme="dark"] .preview-shell > header,
+html[data-theme="dark"] .exact-home-header { color:#ede9fe; }
+html[data-theme="dark"] .preview-shell > footer { color:#c4b5fd; }
+html[data-theme="dark"] .exact-resource-pills span { background:rgba(124,58,237,.32); color:#ddd6fe; }
+html[data-theme="dark"] .exact-resource-pills .exact-free { background:rgba(16,185,129,.22); color:#6ee7b7; }
+html[data-theme="dark"] .preview-shell table th { background:rgba(124,58,237,.30); color:#ede9fe; }
+html[data-theme="dark"] .preview-shell table td { color:#ede9fe; border-color:rgba(167,139,250,.18); }
+/* Light tint backgrounds -> translucent dark tints. */
+html[data-theme="dark"] .bg-violet-50,
+html[data-theme="dark"] .bg-violet-50\/50,
+html[data-theme="dark"] .bg-violet-50\/60,
+html[data-theme="dark"] .bg-violet-50\/70,
+html[data-theme="dark"] .bg-violet-100,
+html[data-theme="dark"] .bg-fuchsia-100 { background-color:rgba(109,40,217,.30) !important; }
+html[data-theme="dark"] .bg-pink-100 { background-color:rgba(219,39,119,.24) !important; }
+html[data-theme="dark"] .bg-emerald-50,
+html[data-theme="dark"] .bg-emerald-100 { background-color:rgba(16,185,129,.20) !important; }
+html[data-theme="dark"] .bg-amber-50,
+html[data-theme="dark"] .bg-amber-100 { background-color:rgba(245,158,11,.20) !important; }
+html[data-theme="dark"] .bg-red-50 { background-color:rgba(239,68,68,.20) !important; }
+html[data-theme="dark"] .bg-slate-50,
+html[data-theme="dark"] .bg-slate-100,
+html[data-theme="dark"] .bg-slate-200 { background-color:rgba(148,163,184,.20) !important; }
+/* Dark text utilities -> readable light equivalents. (Solid violet/
+   pink/emerald buttons keep white text: .text-white is untouched.) */
+html[data-theme="dark"] .text-slate-300,
+html[data-theme="dark"] .text-slate-400,
+html[data-theme="dark"] .text-slate-500,
+html[data-theme="dark"] .text-slate-600,
+html[data-theme="dark"] .text-slate-700 { color:#c4b5fd !important; }
+html[data-theme="dark"] .text-violet-600,
+html[data-theme="dark"] .text-violet-700,
+html[data-theme="dark"] .text-violet-800,
+html[data-theme="dark"] .text-violet-900,
+html[data-theme="dark"] .text-violet-950 { color:#ddd6fe !important; }
+html[data-theme="dark"] .text-pink-600,
+html[data-theme="dark"] .text-pink-700 { color:#f9a8d4 !important; }
+html[data-theme="dark"] .text-emerald-600,
+html[data-theme="dark"] .text-emerald-700,
+html[data-theme="dark"] .text-emerald-800 { color:#6ee7b7 !important; }
+html[data-theme="dark"] .text-amber-700,
+html[data-theme="dark"] .text-amber-800,
+html[data-theme="dark"] .text-amber-900 { color:#fcd34d !important; }
+html[data-theme="dark"] .text-red-600 { color:#fca5a5 !important; }
+html[data-theme="dark"] .border-violet-50,
+html[data-theme="dark"] .border-violet-100,
+html[data-theme="dark"] .border-violet-200,
+html[data-theme="dark"] .border-amber-200,
+html[data-theme="dark"] .divide-violet-50 > :not([hidden]) ~ :not([hidden]) { border-color:rgba(167,139,250,.22) !important; }
+html[data-theme="dark"] ::selection { background:#5b21b6; color:#f5f3ff; }

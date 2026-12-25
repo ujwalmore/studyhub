@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  bankPublishState,
   DBATU_QUIZ_PROGRAMME_SLUGS,
   DBATU_QUESTIONS_PER_BANK,
   fetchAllRows,
@@ -20,7 +21,33 @@ const emptyQuestion = {
 };
 const slugify = (value) => normalizeQuizText(value).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 100);
 
-export default function AdminDbatuQuiz({ supabase, user, setMsg, navigate }) {
+/**
+ * DBATU quiz admin.
+ *
+ * Existing props are unchanged: supabase, user, setMsg and navigate.
+ *
+ * Optional props:
+ * - accountId: stable admin account id. Defaults to user?.id. Changing it
+ *   (or user.id) clears loaded rows, filters and every form before reloading,
+ *   so a kept-alive admin screen cannot show or save the previous account's
+ *   work. `studyhub:account-changed` / `studyhub:account-switch` window
+ *   events (optional detail { userId } or { accountId }) do the same.
+ * - resetKey: change to force that reset without an account change.
+ * - onCountsChanged(payload): called after each successful reload with
+ *   { userId, programmes, mappings, banks, publishedBanks, totalQuestions,
+ *   publishedQuestions, draftQuestions, archivedQuestions, attemptsLoaded,
+ *   sessionsLoaded }. The same payload is dispatched as the
+ *   `studyhub:dbatu-quiz-admin-counts` window event.
+ */
+export default function AdminDbatuQuiz({
+  supabase,
+  user,
+  setMsg,
+  navigate,
+  accountId,
+  resetKey,
+  onCountsChanged,
+}) {
   const [tab, setTab] = useState('subjects');
   const [programmes, setProgrammes] = useState([]);
   const [banks, setBanks] = useState([]);
@@ -45,6 +72,17 @@ export default function AdminDbatuQuiz({ supabase, user, setMsg, navigate }) {
   const [importFilename, setImportFilename] = useState('');
   const [importReplace, setImportReplace] = useState(false);
   const [importPreview, setImportPreview] = useState(null);
+  const generationRef = useRef(0);
+  const questionsGenerationRef = useRef(0);
+  const busyRef = useRef('');
+  const loadAdminQuizRef = useRef(null);
+  const accountKey = accountId ?? user?.id ?? '';
+  const accountKeyRef = useRef(accountKey);
+  accountKeyRef.current = accountKey;
+  const previousAccountRef = useRef(accountKey);
+  const previousResetKeyRef = useRef(resetKey);
+  const notify = (message) => { try { setMsg?.(message); } catch { /* optional */ } };
+  const setBusyState = (value) => { busyRef.current = value; setBusy(value); };
 
   const programmeById = useMemo(() => new Map(programmes.map(p => [p.id, p])), [programmes]);
   const bankById = useMemo(() => new Map(banks.map(b => [b.id, b])), [banks]);
@@ -54,24 +92,48 @@ export default function AdminDbatuQuiz({ supabase, user, setMsg, navigate }) {
     draft: Number(row.draft_count || 0),
   }])), [bankStats]);
   const totalQuestionCount = useMemo(() => bankStats.reduce((sum, row) => sum + Number(row.total_count || 0), 0), [bankStats]);
+  const publishedQuestionCount = useMemo(() => bankStats.reduce((sum, row) => sum + Number(row.published_count || 0), 0), [bankStats]);
+  const draftQuestionCount = useMemo(() => bankStats.reduce((sum, row) => sum + Number(row.draft_count || 0), 0), [bankStats]);
+  const archivedQuestionCount = Math.max(0, totalQuestionCount - publishedQuestionCount - draftQuestionCount);
+  const mappingsByBank = useMemo(() => {
+    const map = new Map();
+    for (const mapping of mappings) {
+      if (!mapping.subject_bank_id) continue;
+      if (!map.has(mapping.subject_bank_id)) map.set(mapping.subject_bank_id, []);
+      map.get(mapping.subject_bank_id).push(mapping);
+    }
+    return map;
+  }, [mappings]);
 
-  async function loadQuestions(bankId = questionForm.subject_bank_id, queryText = search) {
+  async function loadQuestions(
+    bankId = questionForm.subject_bank_id,
+    queryText = search,
+    difficulty = difficultyFilter,
+    status = statusFilter,
+    generation = generationRef.current,
+  ) {
     if (!supabase) return;
+    const request = questionsGenerationRef.current + 1;
+    questionsGenerationRef.current = request;
     let query = supabase.from('quiz_questions').select('*')
       .not('subject_bank_id', 'is', null)
       .order('created_at', { ascending: true })
       .limit(200);
     if (bankId) query = query.eq('subject_bank_id', bankId);
-    if (queryText.trim()) query = query.ilike('question', `%${queryText.trim()}%`);
-    if (difficultyFilter !== 'All') query = query.eq('difficulty', difficultyFilter);
-    if (['draft', 'published', 'archived'].includes(statusFilter)) query = query.eq('status', statusFilter);
+    const trimmed = String(queryText || '').trim();
+    if (trimmed) query = query.ilike('question', `%${trimmed.replace(/[%_\\]/g, '\\$&')}%`);
+    if (difficulty !== 'All') query = query.eq('difficulty', difficulty);
+    if (['draft', 'published', 'archived'].includes(status)) query = query.eq('status', status);
     const { data, error } = await query;
-    if (error) { setMsg(`Could not load questions. (Admin detail: ${error.message})`); return; }
+    if (request !== questionsGenerationRef.current || generation !== generationRef.current) return;
+    if (error) { notify(`Could not load questions. (Admin detail: ${error.message})`); return; }
     setQuestions(data || []);
   }
 
-  async function loadAdminQuiz() {
+  async function loadAdminQuiz({ reloadQuestions = false } = {}) {
     if (!supabase) return;
+    const generation = generationRef.current;
+    const owner = accountKey;
     setLoading(true);
     try {
       const [programmeRows, bankRows, mappingRows, statsResult, attemptResult, sessionResult] = await Promise.all([
@@ -85,65 +147,214 @@ export default function AdminDbatuQuiz({ supabase, user, setMsg, navigate }) {
       if (statsResult.error) throw statsResult.error;
       if (attemptResult.error) throw attemptResult.error;
       if (sessionResult.error) throw sessionResult.error;
+      if (generation !== generationRef.current || owner !== accountKeyRef.current) return;
       const allowedProgrammes = programmeRows.filter(isAllowedDbatuProgramme)
         .sort((a, b) => DBATU_QUIZ_PROGRAMME_SLUGS.indexOf(a.slug) - DBATU_QUIZ_PROGRAMME_SLUGS.indexOf(b.slug));
       const allowedProgrammeIds = new Set(allowedProgrammes.map(p => p.id));
       const allowedMappings = mappingRows.filter(m => allowedProgrammeIds.has(m.programme_id));
       const allowedBankIds = new Set(allowedMappings.map(m => m.subject_bank_id).filter(Boolean));
       const allowedBanks = bankRows.filter(bank => allowedBankIds.has(bank.id));
+      const allowedStats = (statsResult.data || []).filter(row => allowedBankIds.has(row.subject_bank_id));
+      const allowedAttempts = (attemptResult.data || []).filter(row => !row.programme_id || allowedProgrammeIds.has(row.programme_id));
+      const allowedSessions = (sessionResult.data || []).filter(row => !row.programme_id || allowedProgrammeIds.has(row.programme_id));
       setProgrammes(allowedProgrammes);
       setBanks(allowedBanks);
       setMappings(allowedMappings);
-      setBankStats((statsResult.data || []).filter(row => allowedBankIds.has(row.subject_bank_id)));
-      setAttempts((attemptResult.data || []).filter(row => !row.programme_id || allowedProgrammeIds.has(row.programme_id)));
-      setSessions((sessionResult.data || []).filter(row => !row.programme_id || allowedProgrammeIds.has(row.programme_id)));
+      setBankStats(allowedStats);
+      setAttempts(allowedAttempts);
+      setSessions(allowedSessions);
       setSubjectForm(current => ({ ...current, programme_id: allowedProgrammeIds.has(current.programme_id) ? current.programme_id : (allowedProgrammes[0]?.id || '') }));
       const firstBankId = allowedBankIds.has(questionForm.subject_bank_id) ? questionForm.subject_bank_id : (allowedBanks[0]?.id || '');
       setQuestionForm(current => ({ ...current, subject_bank_id: allowedBankIds.has(current.subject_bank_id) ? current.subject_bank_id : firstBankId }));
       setImportBankId(current => allowedBankIds.has(current) ? current : (allowedBanks[0]?.id || ''));
-      if (tab === 'questions') await loadQuestions(firstBankId, search);
+      const countsPayload = {
+        userId: owner,
+        accountId: owner,
+        programmes: allowedProgrammes.length,
+        mappings: allowedMappings.length,
+        banks: allowedBanks.length,
+        publishedBanks: allowedBanks.filter(bank => bank.status === 'published').length,
+        totalQuestions: allowedStats.reduce((sum, row) => sum + Number(row.total_count || 0), 0),
+        publishedQuestions: allowedStats.reduce((sum, row) => sum + Number(row.published_count || 0), 0),
+        draftQuestions: allowedStats.reduce((sum, row) => sum + Number(row.draft_count || 0), 0),
+        archivedQuestions: Math.max(0, allowedStats.reduce((sum, row) => sum + Number(row.total_count || 0) - Number(row.published_count || 0) - Number(row.draft_count || 0), 0)),
+        attemptsLoaded: allowedAttempts.length,
+        sessionsLoaded: allowedSessions.length,
+      };
+      try {
+        const returned = onCountsChanged?.(countsPayload);
+        if (returned && typeof returned.catch === 'function') returned.catch(() => {});
+        window.dispatchEvent(new window.CustomEvent('studyhub:dbatu-quiz-admin-counts', { detail: countsPayload }));
+      } catch { /* counts listeners are optional */ }
+      if (reloadQuestions || tab === 'questions') {
+        await loadQuestions(firstBankId, search, difficultyFilter, statusFilter, generation);
+      }
     } catch (error) {
+      if (generation !== generationRef.current || owner !== accountKeyRef.current) return;
       console.error('[StudyHub Admin DBATU Quiz]', error);
-      setMsg(`DBATU quiz admin could not load. Run migration 0018 and catalogue seed. (Admin detail: ${error.message || error})`);
+      notify(`DBATU quiz admin could not load. Run migration 0018 and catalogue seed. (Admin detail: ${error.message || error})`);
     } finally {
-      setLoading(false);
+      if (generation === generationRef.current && owner === accountKeyRef.current) setLoading(false);
     }
   }
 
-  useEffect(() => { loadAdminQuiz(); }, []);
-  useEffect(() => { if (tab === 'questions') loadQuestions(questionForm.subject_bank_id, search); }, [tab, questionForm.subject_bank_id, difficultyFilter, statusFilter]);
+  loadAdminQuizRef.current = loadAdminQuiz;
 
-  const matchesCommon = (text, programmeId, year, semester, status) => {
-    const query = search.trim().toLowerCase();
-    return (!query || text.toLowerCase().includes(query))
-      && (programmeFilter === 'All' || programmeId === programmeFilter)
-      && (yearFilter === 'All' || Number(year) === Number(yearFilter))
-      && (semesterFilter === 'All' || Number(semester) === Number(semesterFilter))
-      && (statusFilter === 'All' || status === statusFilter);
+  function resetForAccountSwitch() {
+    generationRef.current += 1;
+    questionsGenerationRef.current += 1;
+    setBusyState('');
+    setTab('subjects');
+    setProgrammes([]);
+    setBanks([]);
+    setMappings([]);
+    setQuestions([]);
+    setBankStats([]);
+    setAttempts([]);
+    setSessions([]);
+    setSearch('');
+    setProgrammeFilter('All');
+    setYearFilter('All');
+    setSemesterFilter('All');
+    setStatusFilter('All');
+    setDifficultyFilter('All');
+    setProgrammeForm(emptyProgramme);
+    setSubjectForm(emptySubject);
+    setQuestionForm(emptyQuestion);
+    setImportBankId('');
+    setImportText('');
+    setImportFilename('');
+    setImportReplace(false);
+    setImportPreview(null);
+    return generationRef.current;
+  }
+
+  useEffect(() => {
+    if (previousAccountRef.current === accountKey) {
+      loadAdminQuiz();
+      return;
+    }
+    previousAccountRef.current = accountKey;
+    resetForAccountSwitch();
+    setLoading(Boolean(accountKey));
+    if (accountKey) loadAdminQuizRef.current?.();
+    // Reload helpers intentionally read current props/state.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [accountKey, supabase]);
+
+  useEffect(() => {
+    if (previousResetKeyRef.current === resetKey) return;
+    previousResetKeyRef.current = resetKey;
+    resetForAccountSwitch();
+    setLoading(Boolean(accountKeyRef.current));
+    if (accountKeyRef.current) loadAdminQuizRef.current?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resetKey]);
+
+  useEffect(() => {
+    const onAccountEvent = (event) => {
+      const detail = event?.detail || {};
+      const nextAccount = detail.accountId ?? detail.userId ?? detail.id;
+      resetForAccountSwitch();
+      if (!nextAccount || String(nextAccount) === String(accountKeyRef.current)) {
+        setLoading(Boolean(accountKeyRef.current));
+        if (accountKeyRef.current) loadAdminQuizRef.current?.();
+      } else {
+        setLoading(true);
+      }
+    };
+    window.addEventListener('studyhub:account-changed', onAccountEvent);
+    window.addEventListener('studyhub:account-switch', onAccountEvent);
+    return () => {
+      window.removeEventListener('studyhub:account-changed', onAccountEvent);
+      window.removeEventListener('studyhub:account-switch', onAccountEvent);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Status values mean different things per tab; drop a filter that the new
+  // tab cannot represent instead of silently showing an empty list.
+  const statusOptionsByTab = {
+    subjects: ['published', 'draft', 'awaited', 'official', 'excluded', 'archived'],
+    questions: ['published', 'draft', 'archived'],
+    import: ['published', 'draft', 'awaited', 'archived'],
+    programmes: ['published', 'draft', 'awaited', 'archived'],
+    quizzes: [],
+  };
+  useEffect(() => {
+    if (statusFilter !== 'All' && !statusOptionsByTab[tab]?.includes(statusFilter)) setStatusFilter('All');
+    // statusOptionsByTab is derived from the tab name only.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab]);
+
+  useEffect(() => {
+    if (tab !== 'questions') return undefined;
+    const timer = window.setTimeout(() => {
+      loadQuestions(questionForm.subject_bank_id, search, difficultyFilter, statusFilter);
+    }, 300);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, questionForm.subject_bank_id, search, difficultyFilter, statusFilter]);
+
+  const queryText = search.trim().toLowerCase();
+  const matchesSearch = (text) => !queryText || String(text || '').toLowerCase().includes(queryText);
+  const matchesProgrammeYearSemester = (programmeId, year, semester) => (
+    (programmeFilter === 'All' || programmeId === programmeFilter)
+    && (yearFilter === 'All' || Number(year) === Number(yearFilter))
+    && (semesterFilter === 'All' || Number(semester) === Number(semesterFilter))
+  );
+  const bankMatchesFilters = (bank) => {
+    if (!bank) return false;
+    const bankMappings = mappingsByBank.get(bank.id) || [];
+    return matchesSearch(`${bank.title} ${bank.course_code || ''} ${bank.status || ''} ${bankMappings.map(m => `${m.title_as_printed} ${programmeById.get(m.programme_id)?.name || ''}`).join(' ')}`)
+      && (statusFilter === 'All' || bank.status === statusFilter)
+      && bankMappings.some(m => matchesProgrammeYearSemester(m.programme_id, m.year, m.semester));
   };
 
-  const filteredProgrammes = programmes.filter(p => matchesCommon(`${p.name} ${p.slug} ${p.family || ''}`, p.id, '', '', p.status)
-    && yearFilter === 'All' && semesterFilter === 'All');
+  // Year/semester do not apply to a programme itself, so they are disabled
+  // on that tab and ignored here rather than hiding every programme.
+  const filteredProgrammes = programmes.filter(p => matchesSearch(`${p.name} ${p.slug} ${p.family || ''} ${p.status || ''}`)
+    && (programmeFilter === 'All' || p.id === programmeFilter)
+    && (statusFilter === 'All' || p.status === statusFilter));
   const filteredMappings = mappings.filter(m => {
     const bank = bankById.get(m.subject_bank_id);
-    return matchesCommon(`${m.title_as_printed} ${m.course_code || ''} ${programmeById.get(m.programme_id)?.name || ''}`, m.programme_id, m.year, m.semester, bank?.status || m.status);
+    return matchesSearch(`${m.title_as_printed} ${m.course_code || ''} ${programmeById.get(m.programme_id)?.name || ''} ${bank?.title || ''}`)
+      && matchesProgrammeYearSemester(m.programme_id, m.year, m.semester)
+      // Subject status filter matches either side: "official" is a mapping
+      // status, "published/draft" are bank statuses.
+      && (statusFilter === 'All' || m.status === statusFilter || bank?.status === statusFilter);
   });
   const filteredQuestions = questions.filter(q => {
     const bank = bankById.get(q.subject_bank_id);
-    const mapping = mappings.find(m => m.subject_bank_id === q.subject_bank_id);
-    return matchesCommon(`${q.question} ${bank?.title || ''} ${q.unit || ''}`, mapping?.programme_id, mapping?.year, mapping?.semester, q.status || (q.published ? 'published' : 'draft'))
+    const bankMappings = mappingsByBank.get(q.subject_bank_id) || [];
+    return matchesSearch(`${q.question} ${bank?.title || ''} ${q.unit || ''}`)
+      // A shared bank can be mapped to several programmes/semesters; match
+      // if any mapping matches, not just the first one found.
+      && (!bankMappings.length
+        ? programmeFilter === 'All' && yearFilter === 'All' && semesterFilter === 'All'
+        : bankMappings.some(m => matchesProgrammeYearSemester(m.programme_id, m.year, m.semester)))
+      && (statusFilter === 'All' || (q.status || (q.published ? 'published' : 'draft')) === statusFilter)
       && (difficultyFilter === 'All' || q.difficulty === difficultyFilter);
   });
+  const filteredImportBanks = banks.filter(bankMatchesFilters);
+  const filteredQuestionBanks = banks.filter(bank => (mappingsByBank.get(bank.id) || [])
+    .some(m => matchesProgrammeYearSemester(m.programme_id, m.year, m.semester)));
+  const filteredAttempts = attempts.filter(attempt => {
+    const year = attempt.semester ? Math.ceil(Number(attempt.semester) / 2) : '';
+    return matchesSearch(`${attempt.subject || ''} ${bankById.get(attempt.subject_bank_id)?.title || ''} ${programmeById.get(attempt.programme_id)?.name || ''}`)
+      && matchesProgrammeYearSemester(attempt.programme_id, year, attempt.semester);
+  });
+  const filteredSessions = sessions.filter(session => programmeFilter === 'All' || session.programme_id === programmeFilter);
 
   async function saveProgramme(e) {
     e.preventDefault();
-    if (busy) return;
-    setBusy('programme');
+    if (busyRef.current) return;
     const slug = slugify(programmeForm.slug || programmeForm.name);
     if (!DBATU_QUIZ_PROGRAMME_SLUGS.includes(slug)) {
-      setMsg('Only the 8 approved DBATU scopes can be managed: First Year, Computer/CSE, IT, EXTC, Electrical, Mechanical, Civil and AI & ML / AI & DS.');
+      notify('Only the 8 approved DBATU scopes can be managed: First Year, Computer/CSE, IT, EXTC, Electrical, Mechanical, Civil and AI & ML / AI & DS.');
       return;
     }
+    setBusyState('programme');
     const row = {
       slug,
       name: programmeForm.name.trim(),
@@ -160,29 +371,37 @@ export default function AdminDbatuQuiz({ supabase, user, setMsg, navigate }) {
       ? supabase.from('quiz_programmes').update(row).eq('id', programmeForm.id)
       : supabase.from('quiz_programmes').insert(row);
     const { error } = await query;
-    setBusy('');
-    if (error) { setMsg(`Could not save department. (Admin detail: ${error.message})`); return; }
+    setBusyState('');
+    if (error) { notify(`Could not save department. (Admin detail: ${error.message})`); return; }
     setProgrammeForm(emptyProgramme);
-    setMsg('✅ Department/programme saved.');
+    notify('✅ Department/programme saved.');
     loadAdminQuiz();
   }
 
   async function deleteProgramme(programme) {
+    if (busyRef.current) return;
     if (!window.confirm(`Delete ${programme.name}? Subject mappings for it will also be removed.`)) return;
     const { error } = await supabase.from('quiz_programmes').delete().eq('id', programme.id);
-    if (error) { setMsg(`Could not delete department. (Admin detail: ${error.message})`); return; }
-    setMsg('Department deleted.');
+    if (error) { notify(`Could not delete department. (Admin detail: ${error.message})`); return; }
+    notify('Department deleted.');
     loadAdminQuiz();
   }
 
   async function saveSubject(e) {
     e.preventDefault();
-    if (busy) return;
+    if (busyRef.current) return;
     if (Number(subjectForm.year) !== Math.ceil(Number(subjectForm.semester) / 2)) {
-      setMsg('Year and semester do not match. Year 1 = Sem 1–2, Year 2 = Sem 3–4, Year 3 = Sem 5–6, Year 4 = Sem 7–8.');
+      notify('Year and semester do not match. Year 1 = Sem 1–2, Year 2 = Sem 3–4, Year 3 = Sem 5–6, Year 4 = Sem 7–8.');
       return;
     }
-    setBusy('subject');
+    if (subjectForm.mapping_status !== 'awaited' && subjectForm.bank_status === 'published') {
+      const publishState = bankPublishState(questionCounts.get(subjectForm.bank_id) || {});
+      if (!subjectForm.bank_id || !publishState.canPublish) {
+        notify(`${publishState.reason} Save as draft first, finish the 50 published questions, then publish. Nothing was saved.`);
+        return;
+      }
+    }
+    setBusyState('subject');
     try {
       let bankId = subjectForm.bank_id || null;
       if (subjectForm.mapping_status !== 'awaited') {
@@ -235,40 +454,48 @@ export default function AdminDbatuQuiz({ supabase, user, setMsg, navigate }) {
       const { error } = await query;
       if (error) throw error;
       setSubjectForm({ ...emptySubject, programme_id: subjectForm.programme_id });
-      setMsg('✅ Subject mapping saved. Publish opens only after exactly 50 verified questions.');
+      notify('✅ Subject mapping saved. Publishing needs exactly 50 published questions, verified by the server.');
       loadAdminQuiz();
     } catch (error) {
-      setMsg(`Could not save subject. (Admin detail: ${error.message || error})`);
+      notify(`Could not save subject. (Admin detail: ${error.message || error})`);
     } finally {
-      setBusy('');
+      setBusyState('');
     }
   }
 
   async function deleteMapping(mapping) {
+    if (busyRef.current) return;
     if (!window.confirm(`Remove mapping for ${mapping.title_as_printed}? The shared question bank will stay.`)) return;
     const { error } = await supabase.from('quiz_subject_mappings').delete().eq('id', mapping.id);
-    if (error) { setMsg(`Could not remove subject mapping. (Admin detail: ${error.message})`); return; }
-    setMsg('Subject mapping removed.');
+    if (error) { notify(`Could not remove subject mapping. (Admin detail: ${error.message})`); return; }
+    notify('Subject mapping removed.');
     loadAdminQuiz();
   }
 
   async function setBankStatus(bank, status) {
+    if (busyRef.current) return;
+    if (status === 'published') {
+      const publishState = bankPublishState(questionCounts.get(bank.id) || {});
+      if (!publishState.canPublish) { notify(publishState.reason); return; }
+    }
+    setBusyState(`bank:${bank.id}`);
     const { error } = await supabase.rpc('admin_set_subject_bank_status', { p_subject_bank_id: bank.id, p_status: status });
-    if (error) { setMsg(`Could not change subject status. Exactly 50 published questions are required to publish. (Admin detail: ${error.message})`); return; }
-    setMsg(`✅ ${bank.title} is now ${status}.`);
+    setBusyState('');
+    if (error) { notify(`Could not change subject status. Exactly 50 published, valid questions are required to publish. (Admin detail: ${error.message})`); return; }
+    notify(`✅ ${bank.title} is now ${status}.`);
     loadAdminQuiz();
   }
 
   async function saveQuestion(e) {
     e.preventDefault();
-    if (busy) return;
+    if (busyRef.current) return;
     const options = questionForm.options.map(v => v.trim());
     if (options.some(v => !v) || new Set(options.map(normalizeQuizText)).size !== 4) {
-      setMsg('Exactly 4 different non-empty options are required.');
+      notify('Exactly 4 different non-empty options are required.');
       return;
     }
     if (!questionForm.explanation.trim() || !questionForm.unit.trim()) {
-      setMsg('Explanation and syllabus unit are required.');
+      notify('Explanation and syllabus unit are required.');
       return;
     }
     const bank = bankById.get(questionForm.subject_bank_id);
@@ -294,24 +521,25 @@ export default function AdminDbatuQuiz({ supabase, user, setMsg, navigate }) {
       effective_year: questionForm.effective_year.trim() || bank?.effective_year || null,
       is_sample: false,
     };
-    setBusy('question');
+    setBusyState('question');
     const query = questionForm.id
       ? supabase.from('quiz_questions').update(row).eq('id', questionForm.id)
-      : supabase.from('quiz_questions').insert({ ...row, created_by: user.id });
+      : supabase.from('quiz_questions').insert({ ...row, created_by: user?.id || accountKey });
     const { error } = await query;
-    setBusy('');
-    if (error) { setMsg(`Could not save question. (Admin detail: ${error.message})`); return; }
+    setBusyState('');
+    if (error) { notify(`Could not save question. (Admin detail: ${error.message})`); return; }
     setQuestionForm({ ...emptyQuestion, subject_bank_id: questionForm.subject_bank_id });
-    setMsg('✅ Question saved.');
-    loadAdminQuiz();
+    notify('✅ Question saved.');
+    loadAdminQuiz({ reloadQuestions: true });
   }
 
   async function deleteQuestion(question) {
+    if (busyRef.current) return;
     if (!window.confirm('Delete this question? A published subject must first be unpublished if this would break the exactly-50 rule.')) return;
     const { error } = await supabase.from('quiz_questions').delete().eq('id', question.id);
-    if (error) { setMsg(`Could not delete question. (Admin detail: ${error.message})`); return; }
-    setMsg('Question deleted.');
-    loadAdminQuiz();
+    if (error) { notify(`Could not delete question. (Admin detail: ${error.message})`); return; }
+    notify('Question deleted.');
+    loadAdminQuiz({ reloadQuestions: true });
   }
 
   function previewImport() {
@@ -319,36 +547,37 @@ export default function AdminDbatuQuiz({ supabase, user, setMsg, navigate }) {
       const parsed = parseQuestionImport(importText, importFilename);
       const validation = validateQuestionBank(parsed);
       setImportPreview({ questions: parsed, ...validation });
-      setMsg(validation.valid
+      notify(validation.valid
         ? `✅ Import preview valid: exactly 50 questions (${validation.difficulties.easy} easy, ${validation.difficulties.medium} medium, ${validation.difficulties.hard} hard).`
         : `Import is not valid yet. ${validation.errors[0]}`);
     } catch (error) {
       setImportPreview(null);
-      setMsg(`Could not read import file. ${error.message}`);
+      notify(`Could not read import file. ${error.message}`);
     }
   }
 
   async function runImport() {
-    if (!importBankId || !importPreview?.valid || busy) return;
+    if (!importBankId || !importPreview?.valid || busyRef.current) return;
     if (importReplace && !window.confirm('Replace all existing questions in this subject bank with the imported exactly-50 set?')) return;
-    setBusy('import');
+    setBusyState('import');
     const { error } = await supabase.rpc('admin_import_quiz_questions', {
       p_subject_bank_id: importBankId,
       p_questions: importPreview.questions,
       p_replace: importReplace,
     });
-    setBusy('');
-    if (error) { setMsg(`Import failed. Nothing was partially imported. (Admin detail: ${error.message})`); return; }
-    setMsg('✅ Exactly 50 questions imported as draft. Review, then publish the subject.');
+    setBusyState('');
+    if (error) { notify(`Import failed. Nothing was partially imported. (Admin detail: ${error.message})`); return; }
+    notify('✅ Exactly 50 questions imported as draft. Review, then publish the subject.');
     setImportPreview(null);
-    loadAdminQuiz();
+    loadAdminQuiz({ reloadQuestions: true });
   }
 
   async function deleteAttempt(attempt) {
+    if (busyRef.current) return;
     if (!window.confirm('Delete this quiz attempt record?')) return;
     const { error } = await supabase.from('quiz_attempts').delete().eq('id', attempt.id);
-    if (error) { setMsg(`Could not delete attempt. (Admin detail: ${error.message})`); return; }
-    setMsg('Attempt deleted.');
+    if (error) { notify(`Could not delete attempt. (Admin detail: ${error.message})`); return; }
+    notify('Attempt deleted.');
     loadAdminQuiz();
   }
 
@@ -359,14 +588,16 @@ export default function AdminDbatuQuiz({ supabase, user, setMsg, navigate }) {
     <>
       <div className="flex flex-wrap items-center gap-3 mt-4">
         <h3 className="text-2xl font-black">🎯 DBATU Quiz Admin</h3>
-        <span className="px-3 py-1 rounded-full bg-violet-100 font-bold text-sm">{programmes.length} programmes</span>
-        <span className="px-3 py-1 rounded-full bg-violet-100 font-bold text-sm">{banks.length} subject banks</span>
-        <span className="px-3 py-1 rounded-full bg-violet-100 font-bold text-sm">{totalQuestionCount.toLocaleString('en-IN')} DBATU questions</span>
-        <button onClick={loadAdminQuiz} className="ml-auto px-4 py-2 rounded-full bg-white border border-violet-200 font-extrabold text-sm">↻ Refresh</button>
-        <button onClick={() => navigate('quiz')} className="px-4 py-2 rounded-full bg-violet-700 text-white font-extrabold text-sm">Preview Quiz</button>
+        <span className="px-3 py-1 rounded-full bg-violet-100 font-bold text-sm">{programmes.length} approved programmes</span>
+        <span className="px-3 py-1 rounded-full bg-violet-100 font-bold text-sm">{mappings.length} subject mappings</span>
+        <span className="px-3 py-1 rounded-full bg-violet-100 font-bold text-sm">{banks.length} subject banks ({banks.filter(b => b.status === 'published').length} published)</span>
+        <span className="px-3 py-1 rounded-full bg-violet-100 font-bold text-sm">{publishedQuestionCount.toLocaleString('en-IN')} published questions</span>
+        <span className="px-3 py-1 rounded-full bg-violet-100 font-bold text-sm">{totalQuestionCount.toLocaleString('en-IN')} questions all statuses ({draftQuestionCount.toLocaleString('en-IN')} draft · {archivedQuestionCount.toLocaleString('en-IN')} archived)</span>
+        <button onClick={() => loadAdminQuiz()} className="ml-auto px-4 py-2 rounded-full bg-white border border-violet-200 font-extrabold text-sm">↻ Refresh</button>
+        <button onClick={() => navigate?.('quiz')} className="px-4 py-2 rounded-full bg-violet-700 text-white font-extrabold text-sm">Preview Quiz</button>
       </div>
       <p className="mt-3 bg-violet-50 border border-violet-100 text-violet-950 rounded-3xl p-4 text-sm font-semibold">
-        Official DBATU mapping only. A subject can publish only with exactly 50 unique MCQs, 4 options each, correct answer, explanation, unit and easy/medium/hard mix. Students receive 20 random questions through secure server grading.
+        Official DBATU mapping only. A subject bank can publish only with exactly 50 published, valid MCQs (4 options each, correct answer, explanation, unit and easy/medium/hard mix); extra draft/archived questions do not count toward the 50. Students receive 20 random questions through secure server grading.
       </p>
       {loading && <p className="mt-4 bg-white rounded-3xl p-5 shadow-soft font-bold">Loading DBATU quiz admin…</p>}
 
@@ -377,20 +608,20 @@ export default function AdminDbatuQuiz({ supabase, user, setMsg, navigate }) {
       </div>
 
       <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2 mt-4 min-w-0">
-        <input value={search} onChange={e => setSearch(e.target.value)} onBlur={() => { if (tab === 'questions') loadQuestions(questionForm.subject_bank_id, search); }} placeholder="🔍 Search…" className="col-span-2 sm:col-span-1 flex-1 min-w-0 border border-violet-100 rounded-full px-5 py-2.5 bg-white font-semibold" />
+        <input value={search} onChange={e => setSearch(e.target.value)} placeholder="🔍 Search…" aria-label="Search DBATU quiz admin" className="col-span-2 sm:col-span-1 flex-1 min-w-0 border border-violet-100 rounded-full px-5 py-2.5 bg-white font-semibold" />
         <select aria-label="Filter programme" value={programmeFilter} onChange={e => setProgrammeFilter(e.target.value)} className="min-w-0 border rounded-full px-4 py-2.5 font-bold bg-white">
           <option value="All">All Departments</option>
           {programmes.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
         </select>
-        <select aria-label="Filter year" value={yearFilter} onChange={e => setYearFilter(e.target.value)} className="min-w-0 border rounded-full px-4 py-2.5 font-bold bg-white">
+        <select aria-label="Filter year" disabled={tab === 'programmes'} title={tab === 'programmes' ? 'Year does not apply to departments' : undefined} value={yearFilter} onChange={e => setYearFilter(e.target.value)} className="min-w-0 border rounded-full px-4 py-2.5 font-bold bg-white disabled:opacity-40">
           <option value="All">Year: All</option>{[1, 2, 3, 4].map(y => <option key={y} value={y}>Year {y}</option>)}
         </select>
-        <select aria-label="Filter semester" value={semesterFilter} onChange={e => setSemesterFilter(e.target.value)} className="min-w-0 border rounded-full px-4 py-2.5 font-bold bg-white">
+        <select aria-label="Filter semester" disabled={tab === 'programmes'} title={tab === 'programmes' ? 'Semester does not apply to departments' : undefined} value={semesterFilter} onChange={e => setSemesterFilter(e.target.value)} className="min-w-0 border rounded-full px-4 py-2.5 font-bold bg-white disabled:opacity-40">
           <option value="All">Semester: All</option>{[1, 2, 3, 4, 5, 6, 7, 8].map(s => <option key={s} value={s}>Semester {s}</option>)}
         </select>
-        <select aria-label="Filter status" value={statusFilter} onChange={e => setStatusFilter(e.target.value)} className="min-w-0 border rounded-full px-4 py-2.5 font-bold bg-white">
+        <select aria-label="Filter status" disabled={tab === 'quizzes'} title={tab === 'quizzes' ? 'Attempts and sessions have no status filter' : tab === 'subjects' ? 'Matches mapping status or question-bank status' : undefined} value={statusFilter} onChange={e => setStatusFilter(e.target.value)} className="min-w-0 border rounded-full px-4 py-2.5 font-bold bg-white disabled:opacity-40">
           <option value="All">Status: All</option>
-          {['published', 'draft', 'awaited', 'official', 'excluded', 'archived'].map(s => <option key={s} value={s}>{s}</option>)}
+          {(statusOptionsByTab[tab] || []).map(s => <option key={s} value={s}>{s}</option>)}
         </select>
         {tab === 'questions' && (
           <select aria-label="Filter difficulty" value={difficultyFilter} onChange={e => setDifficultyFilter(e.target.value)} className="min-w-0 border rounded-full px-4 py-2.5 font-bold bg-white">
@@ -416,7 +647,9 @@ export default function AdminDbatuQuiz({ supabase, user, setMsg, navigate }) {
             {programmeForm.id && <button type="button" onClick={() => setProgrammeForm(emptyProgramme)} className="px-6 py-3 rounded-full bg-slate-100 font-extrabold">Cancel</button>}
           </div>
         </form>
-        <div className="space-y-3 mt-4">
+        <p className="text-sm font-bold text-slate-500 mt-4">Showing {Math.min(filteredProgrammes.length, 100)} of {filteredProgrammes.length} approved programmes</p>
+        <div className="space-y-3 mt-3">
+          {!filteredProgrammes.length && <p className="bg-white rounded-3xl p-5 shadow-soft text-slate-500">No programme matches these filters.</p>}
           {filteredProgrammes.slice(0, 100).map(p => (
             <div key={p.id} className="bg-white rounded-3xl p-4 shadow-soft">
               <div className="flex flex-wrap gap-2 text-xs font-black"><span className="px-2.5 py-1 rounded-full bg-violet-100">{p.status}</span><span className="px-2.5 py-1 rounded-full bg-slate-100">{p.slug}</span></div>
@@ -442,7 +675,7 @@ export default function AdminDbatuQuiz({ supabase, user, setMsg, navigate }) {
           <label className={labelClass}>Category<input value={subjectForm.category} onChange={e => setSubjectForm({ ...subjectForm, category: e.target.value })} placeholder="PCC / BSC / PEC…" className={`${inputClass} mt-1`} /></label>
           <label className={labelClass}>Credits<input type="number" min="0" step="0.5" value={subjectForm.credits} onChange={e => setSubjectForm({ ...subjectForm, credits: e.target.value })} className={`${inputClass} mt-1`} /></label>
           <label className={labelClass}>Mapping status<select value={subjectForm.mapping_status} onChange={e => setSubjectForm({ ...subjectForm, mapping_status: e.target.value })} className={`${inputClass} mt-1`}>{['official', 'awaited', 'excluded', 'archived'].map(s => <option key={s}>{s}</option>)}</select></label>
-          <label className={labelClass}>Question bank status<select value={subjectForm.bank_status} onChange={e => setSubjectForm({ ...subjectForm, bank_status: e.target.value })} className={`${inputClass} mt-1`}>{['draft', 'published', 'awaited', 'archived'].map(s => <option key={s}>{s}</option>)}</select></label>
+          <label className={labelClass}>Question bank status<select value={subjectForm.bank_status} onChange={e => setSubjectForm({ ...subjectForm, bank_status: e.target.value })} className={`${inputClass} mt-1`}>{['draft', 'published', 'awaited', 'archived'].map(s => <option key={s} disabled={s === 'published' && subjectForm.mapping_status !== 'awaited' && !bankPublishState(questionCounts.get(subjectForm.bank_id) || {}).canPublish}>{s}{s === 'published' && subjectForm.mapping_status !== 'awaited' && !bankPublishState(questionCounts.get(subjectForm.bank_id) || {}).canPublish ? ` (needs 50 published; ${questionCounts.get(subjectForm.bank_id)?.published || 0}/50)` : ''}</option>)}</select>{subjectForm.mapping_status !== 'awaited' && !bankPublishState(questionCounts.get(subjectForm.bank_id) || {}).canPublish && <span className="block text-xs font-semibold text-slate-500 mt-1">{bankPublishState(questionCounts.get(subjectForm.bank_id) || {}).reason}</span>}</label>
           <label className={labelClass}>Effective year<input value={subjectForm.effective_year} onChange={e => setSubjectForm({ ...subjectForm, effective_year: e.target.value })} className={`${inputClass} mt-1`} /></label>
           <label className={labelClass}>Official source title<input value={subjectForm.source_title} onChange={e => setSubjectForm({ ...subjectForm, source_title: e.target.value })} className={`${inputClass} mt-1`} /></label>
           <label className={labelClass}>Official source URL<input type="url" value={subjectForm.source_url} onChange={e => setSubjectForm({ ...subjectForm, source_url: e.target.value })} className={`${inputClass} mt-1`} /></label>
@@ -455,14 +688,15 @@ export default function AdminDbatuQuiz({ supabase, user, setMsg, navigate }) {
         <div className="space-y-3 mt-3">
           {filteredMappings.slice(0, 100).map(mapping => {
             const bank = bankById.get(mapping.subject_bank_id);
-            const counts = questionCounts.get(mapping.subject_bank_id) || { total: 0, published: 0 };
+            const counts = questionCounts.get(mapping.subject_bank_id) || { total: 0, published: 0, draft: 0 };
+            const publishState = bankPublishState(counts);
             return (
               <div key={mapping.id} className="bg-white rounded-3xl p-4 shadow-soft min-w-0">
                 <div className="flex flex-wrap gap-2 text-xs font-black">
                   <span className="px-2.5 py-1 rounded-full bg-violet-100">{programmeById.get(mapping.programme_id)?.name || 'Department'}</span>
                   <span className="px-2.5 py-1 rounded-full bg-slate-100">Year {mapping.year} · Sem {mapping.semester}</span>
                   <span className="px-2.5 py-1 rounded-full bg-amber-100">{mapping.status}</span>
-                  {bank && <span className={`px-2.5 py-1 rounded-full ${bank.status === 'published' ? 'bg-emerald-100 text-emerald-800' : 'bg-pink-100 text-pink-700'}`}>{bank.status} · {counts.published}/50 published · {counts.total} total</span>}
+                  {bank && <span className={`px-2.5 py-1 rounded-full ${bank.status === 'published' ? 'bg-emerald-100 text-emerald-800' : 'bg-pink-100 text-pink-700'}`}>{bank.status} · {counts.published}/50 published · {counts.draft || 0} draft · {publishState.archived} archived · {counts.total} total</span>}
                 </div>
                 <b className="block mt-2 break-words">{mapping.title_as_printed}</b>
                 <p className="text-sm text-slate-500 break-words">{[mapping.course_code, mapping.category, mapping.effective_year, mapping.source_title].filter(Boolean).join(' · ')}</p>
@@ -472,22 +706,25 @@ export default function AdminDbatuQuiz({ supabase, user, setMsg, navigate }) {
                     title: mapping.title_as_printed, course_code: mapping.course_code || '', category: mapping.category || '', credits: mapping.credits ?? '',
                     mapping_status: mapping.status, bank_status: bank?.status || 'draft', source_title: mapping.source_title || '', source_url: mapping.source_url || '', effective_year: mapping.effective_year || '',
                   })} className="px-4 py-2 rounded-full bg-violet-100 font-extrabold text-sm">✏️ Edit</button>
-                  {bank && bank.status !== 'published' && <button onClick={() => setBankStatus(bank, 'published')} className="px-4 py-2 rounded-full bg-emerald-100 text-emerald-800 font-extrabold text-sm">Publish 50</button>}
+                  {bank && bank.status !== 'published' && <button disabled={!publishState.canPublish || !!busy} title={publishState.reason} onClick={() => setBankStatus(bank, 'published')} className="px-4 py-2 rounded-full bg-emerald-100 text-emerald-800 font-extrabold text-sm disabled:opacity-40 disabled:cursor-not-allowed">Publish ({counts.published}/50 published)</button>}
                   {bank && bank.status === 'published' && <button onClick={() => setBankStatus(bank, 'draft')} className="px-4 py-2 rounded-full bg-amber-100 text-amber-800 font-extrabold text-sm">Unpublish</button>}
                   {bank && <button onClick={() => { setImportBankId(bank.id); setTab('import'); }} className="px-4 py-2 rounded-full bg-sky-100 text-sky-800 font-extrabold text-sm">Import 50</button>}
                   <button onClick={() => deleteMapping(mapping)} className="px-4 py-2 rounded-full bg-pink-100 text-pink-700 font-extrabold text-sm">Remove Mapping</button>
                 </div>
+                {bank && bank.status !== 'published' && !publishState.canPublish && <p className="text-xs font-semibold text-slate-500 mt-2">{publishState.reason}</p>}
               </div>
             );
           })}
+          {!filteredMappings.length && <p className="bg-white rounded-3xl p-5 shadow-soft text-slate-500">No subject mapping matches these filters.</p>}
         </div>
       </>)}
 
       {tab === 'questions' && (<>
         <form onSubmit={saveQuestion} className="bg-white rounded-[2rem] shadow-soft p-4 sm:p-6 mt-4">
           <h4 className="font-black text-lg">{questionForm.id ? 'Edit Question' : 'Add Question'}</h4>
+          {!filteredQuestionBanks.some(b => b.id === questionForm.subject_bank_id) && <p className="text-sm font-semibold text-amber-700 mt-2">The selected subject bank is hidden by the department/year/semester filters above; choose a visible bank or clear a filter.</p>}
           <div className="grid sm:grid-cols-2 gap-3 mt-3">
-            <label className={labelClass}>Subject bank<select required value={questionForm.subject_bank_id} onChange={e => setQuestionForm({ ...questionForm, subject_bank_id: e.target.value })} className={`${inputClass} mt-1`}>{banks.map(b => <option key={b.id} value={b.id}>{b.title} ({questionCounts.get(b.id)?.published || 0}/50)</option>)}</select></label>
+            <label className={labelClass}>Subject bank<select required value={questionForm.subject_bank_id} onChange={e => setQuestionForm({ ...questionForm, subject_bank_id: e.target.value })} className={`${inputClass} mt-1`}>{filteredQuestionBanks.map(b => { const c = questionCounts.get(b.id) || {}; return <option key={b.id} value={b.id}>{b.title} — {c.published || 0}/50 published · {c.draft || 0} draft · {c.total || 0} total</option>; })}</select></label>
             <label className={labelClass}>Syllabus unit<input required value={questionForm.unit} onChange={e => setQuestionForm({ ...questionForm, unit: e.target.value })} className={`${inputClass} mt-1`} /></label>
             <label className={labelClass}>Difficulty<select value={questionForm.difficulty} onChange={e => setQuestionForm({ ...questionForm, difficulty: e.target.value })} className={`${inputClass} mt-1`}>{['easy', 'medium', 'hard'].map(d => <option key={d}>{d}</option>)}</select></label>
             <label className={labelClass}>Status<select value={questionForm.status} onChange={e => setQuestionForm({ ...questionForm, status: e.target.value })} className={`${inputClass} mt-1`}>{['draft', 'published', 'archived'].map(s => <option key={s}>{s}</option>)}</select></label>
@@ -508,8 +745,9 @@ export default function AdminDbatuQuiz({ supabase, user, setMsg, navigate }) {
             {questionForm.id && <button type="button" onClick={() => setQuestionForm({ ...emptyQuestion, subject_bank_id: questionForm.subject_bank_id })} className="px-6 py-3 rounded-full bg-slate-100 font-extrabold">Cancel</button>}
           </div>
         </form>
-        <p className="text-sm font-bold text-slate-500 mt-4">Showing {Math.min(filteredQuestions.length, 100)} loaded questions for the selected subject/search</p>
+        <p className="text-sm font-bold text-slate-500 mt-4">Showing {Math.min(filteredQuestions.length, 100)} of {filteredQuestions.length} matching questions ({questions.length} loaded for the selected bank, search and filters; load limit 200)</p>
         <div className="space-y-3 mt-3">
+          {!filteredQuestions.length && <p className="bg-white rounded-3xl p-5 shadow-soft text-slate-500">No loaded question matches these filters.</p>}
           {filteredQuestions.slice(0, 100).map(q => (
             <div key={q.id} className="bg-white rounded-3xl p-4 shadow-soft min-w-0">
               <div className="flex flex-wrap gap-2 text-xs font-black">
@@ -535,9 +773,11 @@ export default function AdminDbatuQuiz({ supabase, user, setMsg, navigate }) {
           <p className="text-sm text-slate-500 mt-1">JSON array or CSV with question, option_a–option_d, correct_answer (A–D), explanation, difficulty and unit. Import is atomic and saves as draft.</p>
           <label className={`${labelClass} mt-4`}>Subject bank
             <select value={importBankId} onChange={e => setImportBankId(e.target.value)} className={`${inputClass} mt-1`}>
-              {banks.map(b => <option key={b.id} value={b.id}>{b.title} — {b.status} ({questionCounts.get(b.id)?.total || 0} existing)</option>)}
+              {filteredImportBanks.map(b => { const c = questionCounts.get(b.id) || {}; return <option key={b.id} value={b.id}>{b.title} — {b.status} ({c.published || 0}/50 published · {c.draft || 0} draft · {c.total || 0} existing total)</option>; })}
             </select>
           </label>
+          {!filteredImportBanks.length && <p className="text-sm font-semibold text-amber-700 mt-2">No subject bank matches the filters above. Clear a filter to choose a bank.</p>}
+          {!!filteredImportBanks.length && !filteredImportBanks.some(b => b.id === importBankId) && <p className="text-sm font-semibold text-amber-700 mt-2">The selected bank is hidden by the filters above; choose a visible bank before importing.</p>}
           <label className={`${labelClass} mt-4`}>JSON / CSV file
             <input type="file" accept=".json,.csv,application/json,text/csv" className={`${inputClass} mt-1`} onChange={async e => {
               const file = e.target.files?.[0];
@@ -553,7 +793,7 @@ export default function AdminDbatuQuiz({ supabase, user, setMsg, navigate }) {
           <label className="flex items-center gap-2 font-bold mt-4"><input type="checkbox" checked={importReplace} onChange={e => setImportReplace(e.target.checked)} /> Replace existing questions in this bank</label>
           <div className="flex flex-wrap gap-2 mt-4">
             <button onClick={previewImport} className="px-6 py-3 rounded-full bg-violet-100 font-extrabold">Validate Exactly 50</button>
-            <button disabled={!importPreview?.valid || !!busy} onClick={runImport} className="bg-gradient-to-r from-violet-800 to-fuchsia-600 text-white px-7 py-3 rounded-full font-black disabled:opacity-40">{busy === 'import' ? 'Importing…' : 'Import Questions →'}</button>
+            <button disabled={!importPreview?.valid || !!busy || !filteredImportBanks.some(b => b.id === importBankId)} onClick={runImport} className="bg-gradient-to-r from-violet-800 to-fuchsia-600 text-white px-7 py-3 rounded-full font-black disabled:opacity-40">{busy === 'import' ? 'Importing…' : 'Import Questions →'}</button>
           </div>
           {importPreview && (
             <div className={`mt-4 rounded-3xl p-4 ${importPreview.valid ? 'bg-emerald-50 border border-emerald-100' : 'bg-pink-50 border border-pink-100'}`}>
@@ -566,12 +806,12 @@ export default function AdminDbatuQuiz({ supabase, user, setMsg, navigate }) {
 
       {tab === 'quizzes' && (<>
         <div className="grid sm:grid-cols-3 gap-3 mt-4">
-          <div className="bg-white rounded-3xl p-5 shadow-soft"><b className="text-2xl">{banks.filter(b => b.status === 'published').length}</b><span className="block text-sm text-slate-500">Published subject quizzes</span></div>
-          <div className="bg-white rounded-3xl p-5 shadow-soft"><b className="text-2xl">{sessions.length}</b><span className="block text-sm text-slate-500">Quiz sessions started</span></div>
-          <div className="bg-white rounded-3xl p-5 shadow-soft"><b className="text-2xl">{attempts.length}</b><span className="block text-sm text-slate-500">Submitted attempts</span></div>
+          <div className="bg-white rounded-3xl p-5 shadow-soft"><b className="text-2xl">{banks.filter(b => b.status === 'published').length}</b><span className="block text-sm text-slate-500">Published subject banks (of {banks.length} mapped banks)</span></div>
+          <div className="bg-white rounded-3xl p-5 shadow-soft"><b className="text-2xl">{filteredSessions.length}</b><span className="block text-sm text-slate-500">Sessions matching department filter (latest {sessions.length} loaded; load limit 200)</span></div>
+          <div className="bg-white rounded-3xl p-5 shadow-soft"><b className="text-2xl">{filteredAttempts.length}</b><span className="block text-sm text-slate-500">Submitted attempts matching filters (latest {attempts.length} loaded; load limit 200)</span></div>
         </div>
         <div className="space-y-3 mt-4">
-          {attempts.slice(0, 100).map(attempt => (
+          {filteredAttempts.slice(0, 100).map(attempt => (
             <div key={attempt.id} className="bg-white rounded-3xl p-4 shadow-soft flex flex-wrap items-center gap-3">
               <div className="flex-1 min-w-0">
                 <b className="block break-words">{attempt.subject || bankById.get(attempt.subject_bank_id)?.title || 'DBATU Quiz'}</b>
@@ -581,7 +821,7 @@ export default function AdminDbatuQuiz({ supabase, user, setMsg, navigate }) {
               <button onClick={() => deleteAttempt(attempt)} className="px-4 py-2 rounded-full bg-pink-100 text-pink-700 font-extrabold text-sm">Delete</button>
             </div>
           ))}
-          {!attempts.length && <p className="bg-white rounded-3xl p-5 shadow-soft text-slate-500">No DBATU quiz attempts yet.</p>}
+          {!filteredAttempts.length && <p className="bg-white rounded-3xl p-5 shadow-soft text-slate-500">{attempts.length ? 'No loaded attempt matches these filters.' : 'No DBATU quiz attempts yet.'}</p>}
         </div>
       </>)}
     </>

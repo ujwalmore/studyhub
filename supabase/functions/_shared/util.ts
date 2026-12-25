@@ -37,7 +37,7 @@ export function corsHeaders(req: Request): Record<string, string> {
     'Vary': 'Origin',
     'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-sync-secret, range',
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-    'Access-Control-Expose-Headers': 'Content-Disposition, Content-Length, Content-Range, Content-Type',
+    'Access-Control-Expose-Headers': 'Accept-Ranges, Content-Disposition, Content-Length, Content-Range, Content-Type, RateLimit-Limit, RateLimit-Remaining, RateLimit-Reset, Retry-After',
     'Access-Control-Max-Age': '600',
   };
   // Only echo an allowlisted origin; other origins get no CORS grant at all.
@@ -53,11 +53,15 @@ export const NO_STORE = 'no-store, no-cache, must-revalidate, private';
 
 // JSON responses are never cacheable: they can carry signed URLs, account
 // state or payment results.
-export function json(req: Request, body: unknown, status = 200): Response {
+export function json(
+  req: Request, body: unknown, status = 200,
+  extraHeaders: Record<string, string> = {},
+): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: {
       ...corsHeaders(req),
+      ...extraHeaders,
       'Content-Type': 'application/json',
       'Cache-Control': NO_STORE,
       'X-Content-Type-Options': 'nosniff',
@@ -117,12 +121,23 @@ export async function loadProfile(db: ServiceClient, userId: string): Promise<Pr
   }
 }
 
-// True when the account must be blocked: suspended, profile missing, or the
-// profile lookup failed. A missing profile is never treated as "not
-// suspended".
-export async function isAccountBlocked(db: ServiceClient, userId: string): Promise<boolean> {
-  const profile = await loadProfile(db, userId);
-  return !profile || profile.suspended === true;
+// An "active" account: a profile row exists, the role is one the schema
+// allows, and the account is not suspended. A missing profile or an unknown
+// role is never treated as active (fail closed). suspended === null is the
+// legacy pre-0014 shape and matches SQL coalesce(suspended, false).
+export function isActiveProfile(profile: ProfileRow | null): profile is ProfileRow {
+  return Boolean(profile) && profile!.suspended !== true &&
+    (profile!.role === 'student' || profile!.role === 'co_admin' || profile!.role === 'admin');
+}
+
+// True when the account must be blocked: not active (see above) or the
+// profile lookup failed. Pass an already-loaded profile (null = missing)
+// to avoid a second query; omit it to load here.
+export async function isAccountBlocked(
+  db: ServiceClient, userId: string, knownProfile?: ProfileRow | null,
+): Promise<boolean> {
+  const profile = knownProfile === undefined ? await loadProfile(db, userId) : knownProfile;
+  return !isActiveProfile(profile);
 }
 
 const OWNER_EMAIL = 'studyhubowner@gmail.com';
@@ -134,12 +149,11 @@ const OWNER_EMAIL = 'studyhubowner@gmail.com';
 // admin), and the owner identity requires a confirmed email so an
 // unconfirmed sign-up with the owner address cannot act as admin. Students
 // can never self-assign either role.
-export async function isAdminUser(
-  db: ServiceClient,
+export function isAdminProfile(
   user: { id: string; email?: string | null; email_confirmed_at?: string | null },
-): Promise<boolean> {
-  const profile = await loadProfile(db, user.id);
-  if (!profile || profile.suspended === true) return false;
+  profile: ProfileRow | null,
+): boolean {
+  if (!isActiveProfile(profile)) return false;
   const email = (user.email || '').toLowerCase();
   const profileEmail = (profile.email || '').toLowerCase();
   if (email === OWNER_EMAIL) {
@@ -147,6 +161,69 @@ export async function isAdminUser(
       profile.role === 'admin' && profileEmail === OWNER_EMAIL;
   }
   return profile.role === 'co_admin' && profileEmail !== OWNER_EMAIL;
+}
+
+// Pass an already-loaded profile (null = missing) to avoid a second query.
+export async function isAdminUser(
+  db: ServiceClient,
+  user: { id: string; email?: string | null; email_confirmed_at?: string | null },
+  knownProfile?: ProfileRow | null,
+): Promise<boolean> {
+  const profile = knownProfile === undefined ? await loadProfile(db, user.id) : knownProfile;
+  return isAdminProfile(user, profile);
+}
+
+// ---------------------------------------------------------------------------
+// Best-effort, per-isolate rate limiting. Edge isolates are ephemeral and
+// there may be several, so this is a speed bump against hammering (signed
+// URL minting, Drive proxy bandwidth), NOT a hard quota. A hard limit needs
+// a shared store (database counter / platform rate limiting). Keyed by user
+// id only: client IPs are shared (college NAT) and X-Forwarded-For is
+// spoofable, so IP keying would punish students without stopping abuse.
+// ---------------------------------------------------------------------------
+export interface RateLimitResult {
+  allowed: boolean;
+  limit: number;
+  remaining: number;
+  resetAt: number; // epoch ms
+  retryAfterSeconds: number;
+}
+
+const rateBuckets = new Map<string, { count: number; resetAt: number }>();
+
+export function checkRateLimit(key: string, limit: number, windowMs = 60_000): RateLimitResult {
+  const now = Date.now();
+  if (rateBuckets.size > 10_000) {
+    for (const [k, bucket] of rateBuckets) {
+      if (bucket.resetAt <= now) rateBuckets.delete(k);
+    }
+  }
+  let bucket = rateBuckets.get(key);
+  if (!bucket || bucket.resetAt <= now) {
+    bucket = { count: 0, resetAt: now + windowMs };
+    // Bounded memory: if the map is still full of live buckets, let this
+    // request through untracked rather than growing without limit.
+    if (rateBuckets.size <= 20_000) rateBuckets.set(key, bucket);
+  }
+  bucket.count += 1;
+  const allowed = bucket.count <= limit;
+  return {
+    allowed,
+    limit,
+    remaining: Math.max(0, limit - bucket.count),
+    resetAt: bucket.resetAt,
+    retryAfterSeconds: allowed ? 0 : Math.max(1, Math.ceil((bucket.resetAt - now) / 1000)),
+  };
+}
+
+export function rateLimitHeaders(result: RateLimitResult): Record<string, string> {
+  const headers: Record<string, string> = {
+    'RateLimit-Limit': String(result.limit),
+    'RateLimit-Remaining': String(result.remaining),
+    'RateLimit-Reset': String(Math.max(0, Math.ceil((result.resetAt - Date.now()) / 1000))),
+  };
+  if (!result.allowed) headers['Retry-After'] = String(result.retryAfterSeconds);
+  return headers;
 }
 
 // Timing-safe string comparison: compare SHA-256 digests byte by byte so
@@ -182,12 +259,26 @@ export async function grantAccess(db: ServiceClient, orderId: string, paymentId:
   if (!orderId || !paymentId) throw new Error('grant_failed');
   const { data: order, error: orderError } = await db.from('orders').select('*').eq('id', orderId).maybeSingle();
   if (orderError || !order) throw new Error('grant_failed');
-  if (order.status === 'paid') return order; // already granted
+  // Only a genuine Razorpay order may be granted through this path: a manual
+  // (PhonePe/UPI) order has no razorpay_order_id and must go through admin
+  // approval instead, never a payment callback.
+  if (!order.user_id || typeof order.razorpay_order_id !== 'string' || !order.razorpay_order_id) {
+    throw new Error('grant_failed');
+  }
+  // Already paid: only the same payment may replay, and the grants below are
+  // re-applied idempotently so a paid order whose purchase rows were lost
+  // self-heals instead of staying paid-but-locked. A different payment
+  // claiming a paid order is a reconciliation problem, not a grant.
+  if (order.status === 'paid' && order.razorpay_payment_id !== paymentId) {
+    throw new Error('grant_failed');
+  }
   // Only a live Razorpay order may transition to paid. Cancelled / refunded /
   // rejected / manual-approval orders must not be resurrected by a replayed
   // or late payment callback. 'failed' is allowed: Razorpay lets a buyer
   // retry payment on the same order after a failed attempt.
-  if (order.status !== 'created' && order.status !== 'failed') throw new Error('grant_failed');
+  if (order.status !== 'created' && order.status !== 'failed' && order.status !== 'paid') {
+    throw new Error('grant_failed');
+  }
 
   const { data: items, error: itemsError } = await db.from('order_items').select('*').eq('order_id', orderId);
   if (itemsError || !items || items.length === 0) throw new Error('grant_failed');
@@ -207,10 +298,14 @@ export async function grantAccess(db: ServiceClient, orderId: string, paymentId:
   }
   if (productIds.size === 0) throw new Error('grant_failed');
 
+  // ignoreDuplicates: a product the buyer already owns (e.g. granted earlier
+  // by manual approval, or via a bundle) keeps its original purchase row and
+  // provenance order instead of being silently re-pointed at this order.
   const { error: purchaseError } = await db.from('purchases').upsert(
     [...productIds].map((pid) => ({ user_id: order.user_id, product_id: pid, order_id: orderId })),
-    { onConflict: 'user_id,product_id' });
+    { onConflict: 'user_id,product_id', ignoreDuplicates: true });
   if (purchaseError) throw new Error('grant_failed');
+  if (order.status === 'paid') return order; // grants re-applied above
 
   // Conditional transition: only mark paid if the order is still in a
   // payable state, so a concurrent refund/cancel is not overwritten.
@@ -221,8 +316,9 @@ export async function grantAccess(db: ServiceClient, orderId: string, paymentId:
   if (!updated) {
     // Lost a race: success only if the other writer marked it paid.
     const { data: current, error: currentError } = await db.from('orders')
-      .select('status').eq('id', orderId).maybeSingle();
-    if (currentError || current?.status !== 'paid') throw new Error('grant_failed');
+      .select('status,razorpay_payment_id').eq('id', orderId).maybeSingle();
+    if (currentError || current?.status !== 'paid' ||
+        current?.razorpay_payment_id !== paymentId) throw new Error('grant_failed');
   }
   return order;
 }

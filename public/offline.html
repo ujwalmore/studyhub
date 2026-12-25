@@ -3,26 +3,39 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#6d28d9" />
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#6d28d9" />
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#1e1b4b" />
+  <meta name="color-scheme" content="light dark" />
   <title>StudyHub — You are offline</title>
-  <link rel="icon" href="/favicon.ico?v=3" />
+  <link rel="icon" href="/favicon.ico?v=4" />
   <style>
     * { box-sizing: border-box; }
-    body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px; font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #1e1b4b; background: linear-gradient(160deg, #f5f3ff, #ede9fe 55%, #ddd6fe); }
+    body { margin: 0; min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; padding: 24px; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #1e1b4b; background: linear-gradient(160deg, #f5f3ff, #ede9fe 55%, #ddd6fe); }
     main { width: min(100%, 420px); text-align: center; background: rgba(255,255,255,.94); border: 1px solid #ede9fe; border-radius: 32px; padding: 36px 28px; box-shadow: 0 24px 60px rgba(76,29,149,.16); }
     img { width: 88px; height: 88px; border-radius: 24px; }
     h1 { margin: 18px 0 8px; font-size: 34px; letter-spacing: -.03em; }
     h1 span { color: #7c3aed; }
-    p { margin: 0; color: #64748b; font-weight: 600; line-height: 1.55; }
-    button { margin-top: 24px; width: 100%; border: 0; border-radius: 999px; padding: 15px 20px; background: linear-gradient(90deg, #5b21b6, #7c3aed); color: white; font: inherit; font-weight: 900; cursor: pointer; }
+    p { margin: 0; color: #475569; font-weight: 600; line-height: 1.55; }
+    /* A plain link, not an inline onclick handler: the site CSP
+       (script-src 'self') blocks inline handlers, which left the old
+       Try Again button dead. Navigating to / re-runs the service
+       worker, which serves the app shell once back online. */
+    a.retry { display: block; margin-top: 24px; width: 100%; border-radius: 999px; padding: 15px 20px; background: linear-gradient(90deg, #5b21b6, #7c3aed); color: #fff; font-weight: 900; text-decoration: none; }
+    a.retry:focus-visible { outline: 3px solid rgba(124,58,237,.72); outline-offset: 3px; }
+    @media (prefers-color-scheme: dark) {
+      body { color: #ede9fe; background: linear-gradient(160deg, #120826, #1e1b4b 55%, #170b33); }
+      main { background: rgba(38,24,74,.94); border-color: rgba(167,139,250,.25); box-shadow: 0 24px 60px rgba(0,0,0,.4); }
+      h1 span { color: #c4b5fd; }
+      p { color: #c4b5fd; }
+    }
   </style>
 </head>
 <body>
   <main>
-    <img src="/icons/icon-192.png?v=3" alt="StudyHub" />
+    <img src="/icons/icon-192.png?v=4" alt="StudyHub" width="88" height="88" />
     <h1>Study<span>Hub</span></h1>
     <p>You are offline. Please check your internet connection and try again. Your account, purchases and private files are not stored in the offline cache.</p>
-    <button type="button" onclick="window.location.reload()">Try Again</button>
+    <a class="retry" href="/">Try Again</a>
   </main>
 </body>
 </html>

@@ -3,6 +3,44 @@
 // student attempt draws 20 of them through the server-side RPCs.
 export const DBATU_QUESTIONS_PER_BANK = 50;
 export const DBATU_QUESTIONS_PER_ATTEMPT = 20;
+export const DBATU_QUIZ_TIMER_SECONDS = 20 * 60;
+
+// Points are intentionally derived in one place. The rewards RPC sums
+// quiz_attempts.score, so a submitted attempt earns one point per correct
+// answer unless a future server response explicitly returns points_earned.
+export function quizPointsForScore(score, explicitPoints) {
+  const explicit = Number(explicitPoints);
+  if (explicitPoints !== null && explicitPoints !== undefined && explicitPoints !== ''
+    && Number.isFinite(explicit) && explicit >= 0) return Math.round(explicit);
+  const numericScore = Number(score);
+  return Number.isFinite(numericScore) && numericScore > 0 ? Math.round(numericScore) : 0;
+}
+
+// admin_quiz_bank_stats counts questions by status; it does not prove every
+// published row passes the server's validity checks. Exactly 50 published
+// rows is therefore necessary (and the right UI gate), while the RPC remains
+// the final authority on validity.
+export function bankPublishState(counts = {}) {
+  const published = Math.max(0, Number(counts.published ?? counts.published_count ?? 0) || 0);
+  const total = Math.max(0, Number(counts.total ?? counts.total_count ?? 0) || 0);
+  const draft = Math.max(0, Number(counts.draft ?? counts.draft_count ?? 0) || 0);
+  const archived = Math.max(0, total - published - draft);
+  const canPublish = published === DBATU_QUESTIONS_PER_BANK;
+  return {
+    total,
+    published,
+    draft,
+    archived,
+    canPublish,
+    remaining: Math.max(0, DBATU_QUESTIONS_PER_BANK - published),
+    excess: Math.max(0, published - DBATU_QUESTIONS_PER_BANK),
+    reason: canPublish
+      ? 'Exactly 50 published questions; the server will still verify each question before publishing.'
+      : published < DBATU_QUESTIONS_PER_BANK
+        ? `Publish needs exactly 50 published questions (${published}/50 now; ${DBATU_QUESTIONS_PER_BANK - published} more).`
+        : `Publish needs exactly 50 published questions (${published}/50 now; archive or draft ${published - DBATU_QUESTIONS_PER_BANK} extra).`,
+  };
+}
 
 // Only these 8 scopes are shown/managed, even if an older catalogue seed
 // left other programmes in the database.
@@ -47,6 +85,7 @@ export function subjectAvailability(mapping, bank) {
   if (!mapping) return { key: 'awaited', label: 'Official syllabus awaited', canStart: false };
   if (mapping.status === 'awaited') return { key: 'awaited', label: 'Official syllabus awaited', canStart: false };
   if (mapping.status === 'excluded') return { key: 'excluded', label: 'No theory quiz for this course', canStart: false };
+  if (mapping.status === 'archived' || bank?.status === 'archived') return { key: 'archived', label: 'Quiz archived', canStart: false };
   if (!bank && mapping.subject_bank_id) return { key: 'preparing', label: 'Question bank in preparation', canStart: false };
   if (!bank || bank.status === 'awaited') return { key: 'awaited', label: 'Official syllabus awaited', canStart: false };
   if (bank.status !== 'published') return { key: 'preparing', label: 'Question bank in preparation', canStart: false };
@@ -76,7 +115,8 @@ function parseCsv(text) {
 
 const headerKey = (value) => normalizeQuizText(value).toLowerCase().replace(/[^a-z0-9]+/g, '_');
 
-function questionFromRecord(record) {
+function questionFromRecord(inputRecord) {
+  const record = inputRecord && typeof inputRecord === 'object' ? inputRecord : {};
   const get = (...names) => {
     for (const name of names) {
       if (record[name] !== undefined && record[name] !== null && record[name] !== '') return record[name];
@@ -166,6 +206,9 @@ export function normalizeStartQuizResponse(data) {
   const questions = payload?.questions || payload?.quiz_questions || [];
   return {
     sessionId: payload?.session_id || payload?.id || payload?.session?.id,
+    total: Number(payload?.total ?? questions.length) || questions.length,
+    expiresAt: payload?.expires_at || payload?.session?.expires_at || null,
+    subject: payload?.subject || '',
     questions: questions.map(q => ({
       id: q.id || q.question_id,
       question: q.question || q.question_text,
@@ -178,24 +221,52 @@ export function normalizeStartQuizResponse(data) {
   };
 }
 
+const nullableIndex = (value) => {
+  if (value === null || value === undefined || value === '') return null;
+  const numeric = Number(value);
+  return Number.isInteger(numeric) && numeric >= 0 && numeric <= 3 ? numeric : null;
+};
+
 export function normalizeSubmitQuizResponse(data, questions, answers) {
   const payload = Array.isArray(data) ? data[0] : data;
   const reviewRows = payload?.review || payload?.answers || payload?.results || [];
   const byId = new Map(reviewRows.map(row => [String(row.question_id || row.id), row]));
   const review = questions.map(q => {
     const row = byId.get(String(q.id)) || {};
+    const selectedIndex = nullableIndex(row.selected_index ?? row.selected ?? answers[q.id]);
+    const correctIndex = nullableIndex(row.correct_index ?? row.correct_option_index);
     return {
       ...q,
-      selected_index: row.selected_index ?? row.selected ?? answers[q.id] ?? null,
-      correct_index: row.correct_index ?? row.correct_option_index,
+      selected_index: selectedIndex,
+      correct_index: correctIndex,
       explanation: row.explanation || '',
-      is_correct: row.is_correct,
+      is_correct: typeof row.is_correct === 'boolean'
+        ? row.is_correct
+        : selectedIndex !== null && correctIndex !== null && selectedIndex === correctIndex,
     };
   });
+  // The attempt total is the set the student was actually given. Clamp the
+  // server score into that range so score, review and points can never tell
+  // three different stories in the UI if a payload is malformed.
+  const total = questions.length || Math.max(0, Number(payload?.total) || 0);
+  const reviewScore = review.filter(row => row.is_correct).length;
+  const rawScore = payload?.score === null || payload?.score === undefined
+    ? reviewScore
+    : Number(payload.score);
+  const score = Number.isFinite(rawScore)
+    ? Math.min(total, Math.max(0, Math.round(rawScore)))
+    : reviewScore;
+  const pointsEarned = quizPointsForScore(
+    score,
+    payload?.points_earned ?? payload?.pointsEarned ?? payload?.points,
+  );
   return {
     attemptId: payload?.attempt_id || payload?.id,
-    score: Number(payload?.score ?? review.filter(row => row.is_correct).length),
-    total: Number(payload?.total ?? questions.length),
+    score,
+    total,
+    pointsEarned,
+    // Back-compatible alias for callers that used a generic points field.
+    points: pointsEarned,
     review,
     raw: payload,
   };
