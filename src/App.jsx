@@ -897,7 +897,7 @@ export default function App() {
     <div className="overlay-enter fixed inset-0 z-[70] bg-violet-950/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-3" role="dialog" aria-modal="true" aria-labelledby="install-app-title" onClick={() => setInstallHelpOpen(false)}>
       <div className="sheet-enter w-full max-w-md min-w-0 bg-white rounded-[2rem] shadow-2xl p-5 sm:p-6 max-h-[calc(100dvh-1.5rem)] overflow-y-auto" onClick={e => e.stopPropagation()}>
         <div className="flex items-start gap-4">
-          <img src="/icons/icon-192.png" alt="StudyHub" className="w-16 h-16 rounded-3xl flex-none shrink-0 shadow-soft" />
+          <img src="/icons/icon-192.png?v=3" alt="StudyHub" className="w-16 h-16 rounded-3xl flex-none shrink-0 shadow-soft" />
           <div className="min-w-0 flex-1">
             <h2 id="install-app-title" className="text-2xl font-black text-violet-950">Install StudyHub</h2>
             <p className="text-sm text-slate-500 font-semibold mt-1">Add StudyHub to your home screen for quick, app-like access.</p>
@@ -2658,7 +2658,7 @@ export default function App() {
   if (!authReady) {
     return (
       <div className="min-h-screen w-full flex flex-col items-center justify-center bg-[linear-gradient(160deg,#f5f3ff,#ede9fe_55%,#ddd6fe)] px-4">
-        <div className="float-soft text-7xl">🎓</div>
+        <img src="/icons/icon-192.png?v=3" alt="StudyHub" className="float-soft w-24 h-24 rounded-[1.75rem] shadow-soft" />
         <div className="text-4xl font-black text-violet-950 mt-3">Study<span className="text-violet-600">Hub</span></div>
         <p role="status" aria-live="polite" className="text-slate-500 font-semibold mt-2">Loading your learning space…</p>
       </div>
@@ -2686,7 +2686,7 @@ export default function App() {
             </section>
           ) : (<>
             <div className="text-center mt-4">
-              <svg className="exact-cap" viewBox="0 0 120 82" aria-hidden="true"><path d="M60 4 118 34 60 64 2 34Z" fill="#6d28d9"/><path d="M28 47v22c0 9 64 9 64 0V47L60 64Z" fill="#6d28d9"/><path d="M112 38v28" stroke="#6d28d9" strokeWidth="7" strokeLinecap="round"/></svg>
+              <img src="/icons/icon-192.png?v=3" alt="StudyHub" className="mx-auto w-24 h-24 rounded-[1.75rem] shadow-soft" />
               <h1 className="text-[clamp(2.35rem,11vw,2.625rem)] leading-tight font-black tracking-tight text-violet-950 whitespace-nowrap">Study<span className="text-violet-600">Hub</span></h1>
               <h2 className="text-[clamp(1.45rem,7vw,1.625rem)] leading-tight font-black text-violet-950 mt-3">
                 {authPage === 'signup' ? 'Create Account ✨' : authPage === 'forgot' ? 'Forgot Password?' : 'Welcome Back 👋'}
@@ -2775,7 +2775,7 @@ export default function App() {
                 : <>New to StudyHub? <button onClick={() => navigate('signup')} className="font-black text-violet-700">Sign Up</button></>}
             </p>
             <div className="mt-5 bg-white/80 border border-violet-100 rounded-3xl p-4 grid grid-cols-[3rem_minmax(0,1fr)] items-center gap-x-3 gap-y-3 shadow-sm min-[430px]:flex">
-              <img src="/icons/icon-192.png" alt="" className="w-12 h-12 rounded-2xl flex-none shrink-0" />
+              <img src="/icons/icon-192.png?v=3" alt="" className="w-12 h-12 rounded-2xl flex-none shrink-0" />
               <div className="min-w-0 flex-1"><b className="block text-violet-950 leading-snug">StudyHub App</b><span className="block text-xs leading-relaxed text-slate-500 font-semibold">Install for quick access from your home screen.</span></div>
               <InstallAppButton className="col-span-2 w-full whitespace-nowrap text-center min-[430px]:col-span-1 min-[430px]:w-auto min-[430px]:shrink-0 !px-4 !py-2.5 text-sm" />
             </div>
@@ -2798,7 +2798,7 @@ export default function App() {
   if (user && profileCheckedId !== user.id) {
     return (
       <div className="min-h-screen w-full flex flex-col items-center justify-center bg-[linear-gradient(160deg,#f5f3ff,#ede9fe_55%,#ddd6fe)] px-4">
-        <div className="float-soft text-7xl">🎓</div>
+        <img src="/icons/icon-192.png?v=3" alt="StudyHub" className="float-soft w-24 h-24 rounded-[1.75rem] shadow-soft" />
         <div className="text-4xl font-black text-violet-950 mt-3">Study<span className="text-violet-600">Hub</span></div>
         <p role="status" aria-live="polite" className="text-slate-500 font-semibold mt-2">Loading your profile…</p>
       </div>
@@ -2855,7 +2855,7 @@ export default function App() {
       {page === 'home' && <header className="exact-home-header">
         <div className="site-header-inner w-full min-w-0 mx-auto px-2.5 sm:px-4 xl:px-6 py-2.5 sm:py-3 flex items-center gap-1 sm:gap-3">
           <button aria-label="Menu" onClick={() => setMenuOpen(true)} className="w-9 h-9 sm:w-10 sm:h-10 flex-none shrink-0 rounded-full hover:bg-violet-50 text-[22px] sm:text-2xl leading-none font-black text-violet-950">☰</button>
-          <img src="/icon.svg" alt="StudyHub" className="exact-hide w-9 h-9" />
+          <img src="/icons/icon-192.png?v=3" alt="StudyHub" className="exact-hide w-9 h-9" />
           <button onClick={() => navigate('home')} aria-label="StudyHub home" className="site-header-logo flex-none shrink-0 whitespace-nowrap [overflow-wrap:normal] [word-break:normal] text-[clamp(1.05rem,5.2vw,1.375rem)] sm:text-2xl leading-none font-black tracking-tight text-violet-950">Study<span className="text-violet-600">Hub</span></button>
           <nav aria-label="Desktop" className="site-header-nav ml-2 hidden min-w-0 flex-1 xl:flex items-center gap-0.5 overflow-x-auto no-scrollbar font-bold text-[13px] text-slate-600">
             {[['home','Home'],['browse','Premium'],['library','Free Library'],['quiz','Daily Quiz'],['predictor','Predictor'],['doubts','Doubts'],['rewards','Rewards'],['downloads','My Library'],['account','Profile'],['settings','Settings']].map(([key,label]) => <button key={key} onClick={() => key==='library' ? goLibrary(section) : navigate(key)} className={`flex-none shrink-0 px-2.5 py-2 rounded-full whitespace-nowrap ${['predictor','rewards','downloads','account','settings'].includes(key) ? 'site-header-nav-secondary' : ''} ${page===key?'bg-violet-100 text-violet-700':'hover:bg-violet-50'}`}>{label}</button>)}
@@ -2873,7 +2873,7 @@ export default function App() {
       {menuOpen && (
         <div className="overlay-enter fixed inset-0 z-[60] bg-violet-950/50" onClick={() => setMenuOpen(false)}>
           <aside className="drawer-enter h-full w-[min(82vw,20rem)] bg-white p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] shadow-2xl overflow-y-auto" onClick={e => e.stopPropagation()}>
-            <div className="flex items-center gap-3 min-w-0"><img src="/icon.svg" alt="" className="w-11 h-11 shrink-0 rounded-2xl" /><div className="min-w-0"><b className="block text-xl leading-tight whitespace-nowrap">StudyHub</b><div className="text-xs font-bold text-emerald-600">🟢 {liveVisitors.toLocaleString('en-IN')} live visitors</div></div><button aria-label="Close menu" onClick={() => setMenuOpen(false)} className="ml-auto w-9 h-9 rounded-full bg-violet-50 font-black">✕</button></div>
+            <div className="flex items-center gap-3 min-w-0"><img src="/icons/icon-192.png?v=3" alt="" className="w-11 h-11 shrink-0 rounded-2xl" /><div className="min-w-0"><b className="block text-xl leading-tight whitespace-nowrap">StudyHub</b><div className="text-xs font-bold text-emerald-600">🟢 {liveVisitors.toLocaleString('en-IN')} live visitors</div></div><button aria-label="Close menu" onClick={() => setMenuOpen(false)} className="ml-auto w-9 h-9 rounded-full bg-violet-50 font-black">✕</button></div>
             <nav className="mt-6 space-y-1 font-extrabold">
               {[['🏠 Home', () => navigate('home')], ['📝 PYQs', () => goLibrary('pyq')], ['📚 Notes', () => goLibrary('notes')], ['💻 Micro Projects', () => goLibrary('micro')], ['👑 Premium Paid Notes', () => navigate('browse')], ['🎯 Daily Quiz / MCQ', () => navigate('quiz')], ['🔮 Important Questions Predictor', () => navigate('predictor')], ['🙋 Student Doubts', () => navigate('doubts')], ['🎁 Rewards & Invite Friends', () => navigate('rewards')], ['🔖 My Library', () => navigate(user ? 'downloads' : 'login')], ['🛒 Cart', () => navigate('cart')], ['👤 Profile', () => navigate(user ? 'account' : 'login')], ['⚙️ Settings & Support', () => navigate('settings')], ['🔐 Privacy & Security Policy', () => navigate('privacy')], ['📄 Terms of Service', () => navigate('terms')], ...(isAdmin ? [['👑 Admin Dashboard', () => navigate('admin')]] : [])].map(([label, action]) => (
                 <button key={label} onClick={action} className="w-full text-left px-4 py-3 rounded-2xl hover:bg-violet-50">{label}</button>
@@ -2928,7 +2928,7 @@ export default function App() {
               <span className="text-3xl shrink-0">👑</span><span className="flex-1 min-w-0"><b className="text-lg block leading-snug">StudyHub Premium</b><span className="block text-sm leading-relaxed text-violet-100">Ad-free · Early Access · More Resources</span></span><span className="text-2xl shrink-0">›</span>
             </button>
             <div className="w-full mt-4 bg-white rounded-3xl p-4 shadow-sm border border-violet-100 grid grid-cols-[3.5rem_minmax(0,1fr)] items-center gap-x-3 gap-y-3 min-w-0 sm:flex sm:gap-3">
-              <img src="/icons/icon-192.png" alt="" className="w-14 h-14 rounded-3xl flex-none shrink-0 shadow-soft" />
+              <img src="/icons/icon-192.png?v=3" alt="" className="w-14 h-14 rounded-3xl flex-none shrink-0 shadow-soft" />
               <div className="min-w-0 flex-1">
                 <b className="block text-violet-950 leading-snug [overflow-wrap:normal]">Install StudyHub App</b>
                 <span className="block text-sm leading-relaxed text-slate-500">{appInstalled ? 'StudyHub is already on your home screen.' : 'Open notes, PYQs, quiz and doubts faster from your home screen.'}</span>
@@ -4513,7 +4513,7 @@ export default function App() {
       <footer className="w-full max-w-[520px] mx-auto px-5 pb-[calc(7rem+env(safe-area-inset-bottom))]">
         <div className="bg-white border border-violet-100 rounded-[28px] px-5 py-6 text-sm min-w-0">
           <div className="flex items-center gap-2 min-w-0">
-            <img src="/icon.svg" alt="" className="w-7 h-7 shrink-0 rounded-lg" /><b>StudyHub</b>
+            <img src="/icons/icon-192.png?v=3" alt="" className="w-7 h-7 shrink-0 rounded-lg" /><b>StudyHub</b>
           </div>
           <p className="text-slate-500 mt-2">Premium notes, IMP questions &amp; projects for MSBTE &amp; DBATU.</p>
           <nav aria-label="Legal" className="flex flex-wrap gap-x-5 gap-y-2 mt-4 font-extrabold text-violet-800">

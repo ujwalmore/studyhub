@@ -3,7 +3,7 @@
  * It never caches Supabase/API responses, auth data, payment data,
  * private product files, payment proofs, or user-specific pages.
  */
-const CACHE_VERSION = 'studyhub-shell-v2';
+const CACHE_VERSION = 'studyhub-shell-v3';
 const SHELL_CACHE = `${CACHE_VERSION}-shell`;
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const APP_SHELL = [
@@ -11,8 +11,8 @@ const APP_SHELL = [
   '/index.html',
   '/offline.html',
   '/manifest.webmanifest',
-  '/icon.svg',
-  '/logo.svg',
+  '/favicon.ico',
+  '/icons/favicon-32.png',
   '/icons/icon-192.png',
   '/icons/icon-512.png',
   '/icons/maskable-512.png',
@@ -21,9 +21,9 @@ const APP_SHELL = [
 
 const STATIC_PATHS = new Set([
   '/manifest.webmanifest',
-  '/icon.svg',
-  '/logo.svg',
-  '/icon.png',
+  '/favicon.ico',
+  '/icons/favicon-32.png',
+    '/icon.png',
   '/logo.png',
   '/icons/icon-192.png',
   '/icons/icon-512.png',
@@ -33,8 +33,7 @@ const STATIC_PATHS = new Set([
 
 function isSafeStaticRequest(url) {
   return url.origin === self.location.origin
-    && !url.search
-    && (STATIC_PATHS.has(url.pathname) || url.pathname.startsWith('/assets/'));
+        && (STATIC_PATHS.has(url.pathname) || url.pathname.startsWith('/assets/'));
 }
 
 self.addEventListener('install', (event) => {
