@@ -235,6 +235,10 @@ export default function App() {
   const [couponForm, setCouponForm] = useState(emptyCouponForm);
   const [editingCouponCode, setEditingCouponCode] = useState(null);
   const [profile, setProfile] = useState(null);
+  const [profileCheckedId, setProfileCheckedId] = useState(null);
+  const [phoneCompletion, setPhoneCompletion] = useState({ fullName: '', phone: '' });
+  const [phoneCompletionBusy, setPhoneCompletionBusy] = useState(false);
+  const [oauthBusy, setOauthBusy] = useState('');
   const [profileForm, setProfileForm] = useState({ fullName: '', phone: '', course: '', university: '', avatarUrl: '' });
   const [profileExtraNeedsMigration, setProfileExtraNeedsMigration] = useState(false);
   const [showAchievements, setShowAchievements] = useState(false);
@@ -688,6 +692,13 @@ export default function App() {
   }
 
   useEffect(() => {
+    const oauthError = urlParams.get('error_description') || urlParams.get('error');
+    if (oauthError) {
+      setMsg(/provider|not enabled|unsupported/i.test(oauthError)
+        ? 'Google / Apple login is not enabled yet. Please use email login or contact support on Telegram @StudyHubOwner.'
+        : 'Social login could not be completed. Please try again or use email login.');
+      try { window.history.replaceState({}, '', window.location.pathname); } catch {}
+    }
     if (!supabase) { setAuthReady(true); return; }
     supabase.auth.getSession().then(({ data }) => { setUser(data.session?.user || null); setAuthReady(true); })
       .catch(() => setAuthReady(true));
@@ -853,6 +864,8 @@ export default function App() {
       referral_code: data?.referral_code || makeReferralCode(data?.full_name || user.user_metadata?.full_name || user.email, user.id),
       referred_by_code: data?.referred_by_code || user.user_metadata?.referral_code_used || '' };
     setProfile(prof);
+    setProfileCheckedId(user.id);
+    setPhoneCompletion(prev => ({ fullName: prev.fullName || prof.full_name || user.user_metadata?.full_name || user.user_metadata?.name || '', phone: prev.phone || prof.phone || '' }));
     setProfileForm({ fullName: prof.full_name || '', phone: prof.phone || '', course: prof.course || '', university: prof.university || '', avatarUrl: prof.avatar_url || '' });
     if (prof.full_name || prof.phone) {
       setPayForm(prev => ({ ...prev, payerName: prev.payerName || prof.full_name || '', payerPhone: prev.payerPhone || prof.phone || '' }));
@@ -1026,7 +1039,7 @@ export default function App() {
   }
   const loadAdminPayments = loadAdminDashboard;
   useEffect(() => { if (page === 'account' || page === 'downloads') loadAccountData(); }, [page, user]);
-  useEffect(() => { if (user) loadProfile(); else { setProfile(null); setMyOrders([]); setMyPurchases([]); } }, [user?.id]);
+  useEffect(() => { if (user) { setProfileCheckedId(null); loadProfile(); } else { setProfile(null); setProfileCheckedId(null); setMyOrders([]); setMyPurchases([]); } }, [user?.id]);
   useEffect(() => { if (page === 'admin' && isAdmin) loadAdminDashboard(); }, [page, user?.id, profile?.role, profile?.suspended]);
   useEffect(() => { if (page === 'admin' && adminTab === 'notifications' && isAdmin) loadAdminNotifications(); }, [page, adminTab, user?.id, profile?.role, profile?.suspended]);
   useEffect(() => { if (!isOwner && adminTab === 'team') setAdminTab('overview'); }, [isOwner, adminTab]);
@@ -1533,6 +1546,49 @@ export default function App() {
     if (user && page === 'predictor') loadPrediction();
   }, [page, user?.id, predDepartment, predSemester, predBoard, predSubject]);
 
+  async function signInWithProvider(provider) {
+    if (!supabase) { setMsg(`Social login is temporarily unavailable. ${SUPPORT}`); return; }
+    setOauthBusy(provider); setMsg('');
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider,
+      options: {
+        redirectTo: window.location.origin,
+        ...(provider === 'google' ? { queryParams: { prompt: 'select_account' } } : {}),
+      },
+    });
+    setOauthBusy('');
+    if (error) {
+      const label = provider === 'google' ? 'Google' : 'Apple';
+      setMsg(/provider|not enabled|unsupported|disabled/i.test(error.message || '')
+        ? `${label} login is not enabled yet. Please use email login or contact support on Telegram @StudyHubOwner.`
+        : friendlyError(error, `${label} login could not be started. Please try email login.`));
+    }
+  }
+  async function completeRequiredPhone(e) {
+    e.preventDefault();
+    if (!supabase || !user) return;
+    const fullName = cleanName(phoneCompletion.fullName || profile?.full_name || user.user_metadata?.full_name || user.user_metadata?.name || '');
+    const phone = normalizePhone(phoneCompletion.phone);
+    if (fullName.length < 2) { setMsg('Please enter your full name.'); return; }
+    if (!phone) { setMsg('Please enter a valid 10-digit Indian mobile number. Phone number is required.'); return; }
+    setPhoneCompletionBusy(true);
+    let { data, error } = await supabase.from('profiles')
+      .update({ full_name: fullName, phone }).eq('id', user.id)
+      .select('id, email, role, suspended, created_at, full_name, phone').maybeSingle();
+    if (!error && !data) {
+      const inserted = await supabase.from('profiles')
+        .upsert({ id: user.id, email: user.email, full_name: fullName, phone }, { onConflict: 'id' })
+        .select('id, email, role, suspended, created_at, full_name, phone').maybeSingle();
+      data = inserted.data; error = inserted.error;
+    }
+    if (!error) await supabase.auth.updateUser({ data: { full_name: fullName, phone } }).catch(() => {});
+    setPhoneCompletionBusy(false);
+    if (error) { setMsg(friendlyError(error, 'Could not save your phone number.', isAdmin)); return; }
+    setProfile(prev => ({ ...(prev || {}), ...(data || {}), full_name: fullName, phone }));
+    setProfileForm(prev => ({ ...prev, fullName, phone }));
+    setMsg('🎉 Profile completed. Welcome to StudyHub!');
+    pageStackRef.current = []; setPage('home'); window.scrollTo({ top: 0 });
+  }
   async function signIn(e) {
     e.preventDefault();
     if (!supabase) { setMsg(`Login is temporarily unavailable. ${SUPPORT}`); return; }
@@ -2173,7 +2229,23 @@ export default function App() {
               </button>
             </form>
 
-            <div className="exact-or"><span>or continue with</span></div><p className="exact-auth-switch text-center">
+            {authPage !== 'forgot' && <>
+              <div className="exact-or"><span>or continue with</span></div>
+              <div className="exact-social" aria-label="Continue with Google, Apple or student sign up">
+                <button type="button" aria-label="Continue with Google" disabled={!!oauthBusy || authBusy} onClick={() => signInWithProvider('google')} className="exact-social-tile">
+                  <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.1H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.9 1.2 8 3l5.7-5.7C34.3 6.1 29.3 4 24 4 13 4 4 13 4 24s9 20 20 20 20-9 20-20c0-1.3-.1-2.6-.4-3.9z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.9 1.2 8 3l5.7-5.7C34.3 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.1H42V20H24v8h11.3c-.8 2.3-2.3 4.3-4.1 5.6l6.2 5.2C36.9 39.2 44 34 44 24c0-1.3-.1-2.6-.4-3.9z"/></svg>
+                  {oauthBusy === 'google' && <span className="exact-social-busy">…</span>}
+                </button>
+                <button type="button" aria-label="Continue with Apple" disabled={!!oauthBusy || authBusy} onClick={() => signInWithProvider('apple')} className="exact-social-tile">
+                  <svg viewBox="0 0 384 512" aria-hidden="true"><path fill="#111" d="M318.7 268.7c-.2-36.7 16.4-64.4 50-84.8-18.8-26.9-47.2-41.7-84.7-44.6-35.5-2.8-74.3 20.7-88.5 20.7-15 0-49.4-19.7-76.4-19.7C63.3 141.2 4 184.8 4 273.5q0 39.3 14.4 81.2c12.8 36.7 59 126.7 107.2 125.2 25.2-.6 43-17.9 75.8-17.9 31.8 0 48.3 17.9 76.4 17.9 48.6-.7 90.4-82.5 102.6-119.3-65.2-30.7-61.7-90-61.7-91.9zm-56.6-164.2c27.3-32.4 24.8-61.9 24-72.5-24.1 1.4-52 16.4-67.9 34.9-17.5 19.8-27.8 44.3-25.6 71.9 26.1 2 49.9-11.4 69.5-34.3z"/></svg>
+                  {oauthBusy === 'apple' && <span className="exact-social-busy">…</span>}
+                </button>
+                <button type="button" aria-label="Student sign up" disabled={!!oauthBusy || authBusy} onClick={() => navigate('signup')} className="exact-social-tile">
+                  <svg viewBox="0 0 120 82" aria-hidden="true"><path d="M60 4 118 34 60 64 2 34Z" fill="#6d28d9"/><path d="M28 47v22c0 9 64 9 64 0V47L60 64Z" fill="#6d28d9"/><path d="M112 38v28" stroke="#6d28d9" strokeWidth="7" strokeLinecap="round"/></svg>
+                </button>
+              </div>
+            </>}
+            <p className="exact-auth-switch text-center">
               {authPage === 'signup'
                 ? <>Already have an account? <button onClick={() => navigate('login')} className="font-black text-violet-700">Login</button></>
                 : <>New to StudyHub? <button onClick={() => navigate('signup')} className="font-black text-violet-700">Sign Up</button></>}
@@ -2193,6 +2265,46 @@ export default function App() {
           </>)}
         </main>
         {installHelpModal}
+      </div>
+    );
+  }
+
+  const profilePhone = normalizePhone(profile?.phone || user?.user_metadata?.phone || '');
+  const needsPhoneCompletion = !!user && !isOwner && profileCheckedId === user.id && !profilePhone;
+  if (user && profileCheckedId !== user.id) {
+    return (
+      <div className="min-h-screen w-full flex flex-col items-center justify-center bg-[linear-gradient(160deg,#f5f3ff,#ede9fe_55%,#ddd6fe)] px-4">
+        <div className="float-soft text-7xl">🎓</div>
+        <div className="text-4xl font-black text-violet-950 mt-3">Study<span className="text-violet-600">Hub</span></div>
+        <p role="status" aria-live="polite" className="text-slate-500 font-semibold mt-2">Loading your profile…</p>
+      </div>
+    );
+  }
+  if (needsPhoneCompletion) {
+    const inputCls = "w-full border border-violet-100 rounded-2xl pl-12 pr-12 py-4 bg-white/80 outline-none focus:ring-4 focus:ring-violet-200 font-semibold";
+    return (
+      <div className="exact-auth min-h-screen w-full overflow-x-hidden relative">
+        <div aria-hidden="true" className="exact-auth-blob-a" /><div aria-hidden="true" className="exact-auth-blob-b" />
+        <main className="demo-auth exact-auth-main page-enter relative w-full max-w-[520px] min-w-0 mx-auto min-h-[100dvh] flex flex-col">
+          <div className="text-center mt-4">
+            <svg className="exact-cap" viewBox="0 0 120 82" aria-hidden="true"><path d="M60 4 118 34 60 64 2 34Z" fill="#6d28d9"/><path d="M28 47v22c0 9 64 9 64 0V47L60 64Z" fill="#6d28d9"/><path d="M112 38v28" stroke="#6d28d9" strokeWidth="7" strokeLinecap="round"/></svg>
+            <h1>Study<span>Hub</span></h1>
+            <h2>Complete Your Profile 📱</h2>
+            <p>Phone number is required before accessing StudyHub material.</p>
+          </div>
+          {msg && <div role="status" aria-live="polite" className="mt-5 bg-violet-50 border border-violet-200 rounded-2xl px-4 py-3 font-semibold text-sm break-words">{msg}<button type="button" aria-label="Dismiss message" className="float-right font-black" onClick={() => setMsg('')}>✕</button></div>}
+          <form onSubmit={completeRequiredPhone} className="mt-6 space-y-4">
+            <div className="relative"><span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2">👤</span>
+              <input required aria-label="Full name" placeholder="Full Name" autoComplete="name" value={phoneCompletion.fullName} onChange={e => setPhoneCompletion({ ...phoneCompletion, fullName: e.target.value })} className={inputCls} /></div>
+            <div>
+              <div className="relative"><span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2">📱</span>
+                <input required autoFocus aria-label="Phone number" type="tel" inputMode="tel" placeholder="Phone Number *" autoComplete="tel" maxLength={15} value={phoneCompletion.phone} onChange={e => setPhoneCompletion({ ...phoneCompletion, phone: e.target.value })} className={inputCls} /></div>
+              <p className="text-xs text-slate-500 font-semibold mt-1.5 ml-2">Enter your 10-digit Indian mobile number. Example: 9876543210</p>
+            </div>
+            <button disabled={phoneCompletionBusy} className="w-full bg-gradient-to-r from-violet-800 via-violet-600 to-indigo-600 text-white py-4 rounded-full font-black text-lg shadow-soft disabled:opacity-50">{phoneCompletionBusy ? 'Please wait…' : 'Save & Continue →'}</button>
+          </form>
+          <button type="button" onClick={async () => { await supabase?.auth.signOut(); setUser(null); setProfile(null); setProfileCheckedId(null); navigate('login'); }} className="mt-6 font-black text-violet-700">Use another account</button>
+        </main>
       </div>
     );
   }

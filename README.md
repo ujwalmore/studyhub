@@ -125,6 +125,35 @@ settings yourself. **Never send secret keys in chat or commit them to GitHub.**
    from sign-up metadata into `profiles.phone` with the full name, and
    backfills existing profiles from sign-up metadata where available.
    Safe to re-run. Run before deploying the required-phone sign-up form.)
+3o. **Google + Apple login (optional, configure before announcing it):**
+   The login screen shows Google / Apple / student-sign-up tiles. Google and
+   Apple use Supabase OAuth (`signInWithOAuth`) and redirect back to the site
+   origin; the cap tile opens normal student Sign Up. After OAuth, a student
+   whose profile has no phone number must complete the required phone screen
+   before material opens. If a provider is not enabled in Supabase, the site
+   shows a friendly “not enabled yet” message and email login still works.
+   - **Supabase URL configuration:** Authentication → URL Configuration →
+     Site URL = `https://college-studyhub.vercel.app`; add Redirect URLs
+     `https://college-studyhub.vercel.app/**` and, while it is still used,
+     `https://college-studyhub.netlify.app/**` (plus localhost for local dev).
+   - **Google:** Google Cloud Console → APIs & Services → Credentials →
+     Create OAuth client ID → Web application. Authorized JavaScript origins:
+     the StudyHub site origin(s) above. Authorized redirect URI:
+     `https://YOUR-PROJECT-REF.supabase.co/auth/v1/callback`. Then Supabase →
+     Authentication → Providers → Google → enable and paste the Client ID and
+     Client Secret there only (never in GitHub/chat).
+   - **Apple:** Requires a paid **Apple Developer Program** membership
+     (Apple charges about US$99/year; a free Apple ID is not enough for Sign
+     in with Apple on a website). In Apple Developer → Certificates,
+     Identifiers & Profiles: create an App ID with Sign in with Apple, create
+     a Services ID for the website, configure its domain
+     (`college-studyhub.vercel.app`) and Return URL
+     `https://YOUR-PROJECT-REF.supabase.co/auth/v1/callback`, complete domain
+     verification if Apple asks, and create a Sign in with Apple key (.p8).
+     Then Supabase → Authentication → Providers → Apple → enable and enter the
+     Services ID, Team ID, Key ID and .p8 private key there only. Apple may
+     return a private-relay email; the required-phone completion screen still
+     applies before material access.
 4. **Authentication → Providers → Email**: enable. Keep “Confirm email” ON.
 5. **Project Settings → API**: copy **Project URL** and **anon public key**
    (frontend) and **service_role key** (server secret — never expose).
