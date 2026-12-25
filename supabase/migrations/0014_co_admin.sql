@@ -11,8 +11,81 @@
 -- Only is_owner() can assign/remove co-admins. Co-admins cannot change
 -- roles, remove another co-admin, suspend the owner/co-admins, or change
 -- the owner account. Direct profile writes still have no role grant.
+--
+-- The owner identity is hard-coded below, with no settings-table dependency
+-- and no fallback owner email.
 
 create extension if not exists pgcrypto;
+
+-- ---------------------------------------------------------------------------
+-- 0) Suspension-column compatibility.
+--    Repo migrations define profiles.suspended. Some live databases were
+--    reported with profiles.is_suspended instead/additionally. Ensure the
+--    canonical suspended column exists before any function/trigger below
+--    references it, backfill it from is_suspended when present, and keep
+--    the two columns synchronised if both exist.
+-- ---------------------------------------------------------------------------
+alter table public.profiles
+  add column if not exists suspended boolean not null default false;
+
+do $$
+begin
+  if exists (
+    select 1
+      from information_schema.columns
+     where table_schema = 'public'
+       and table_name = 'profiles'
+       and column_name = 'is_suspended'
+  ) then
+    -- Existing live suspension state wins during this one-time backfill.
+    execute $sql$
+      update public.profiles
+         set suspended = coalesce(is_suspended, false)
+       where suspended is distinct from coalesce(is_suspended, false)
+    $sql$;
+
+    -- Created dynamically because is_suspended is absent on a fresh repo
+    -- database. The aaa_ prefix makes this BEFORE trigger run before the
+    -- guard triggers, so an is_suspended change is checked as a suspended
+    -- change too (including the owner/co-admin suspension protections).
+    execute $sql$
+      create or replace function public.sync_profile_suspension_columns()
+      returns trigger
+      language plpgsql
+      security definer
+      set search_path = public
+      as $fn$
+      begin
+        if tg_op = 'INSERT' then
+          if coalesce(new.is_suspended, false) then
+            new.suspended := true;
+          elsif coalesce(new.suspended, false) then
+            new.is_suspended := true;
+          else
+            new.suspended := false;
+            new.is_suspended := false;
+          end if;
+        elsif new.is_suspended is distinct from old.is_suspended
+              and new.suspended is not distinct from old.suspended then
+          new.suspended := coalesce(new.is_suspended, false);
+        elsif new.suspended is distinct from old.suspended then
+          new.is_suspended := coalesce(new.suspended, false);
+        end if;
+        return new;
+      end
+      $fn$
+    $sql$;
+
+    execute 'drop trigger if exists aaa_sync_profile_suspension_columns on public.profiles';
+    execute $sql$
+      create trigger aaa_sync_profile_suspension_columns
+        before insert or update on public.profiles
+        for each row execute function public.sync_profile_suspension_columns()
+    $sql$;
+
+    execute 'revoke all on function public.sync_profile_suspension_columns() from public, anon, authenticated';
+  end if;
+end $$;
 
 -- ---------------------------------------------------------------------------
 -- 1) Allow the co_admin role and normalise any legacy inconsistent rows.
