@@ -187,7 +187,7 @@ export default function App() {
   const [cart, setCart] = useState(() => JSON.parse(localStorage.getItem('sh_cart') || '[]'));
   const [coupon, setCoupon] = useState('');
   const [user, setUser] = useState(null);
-  const [auth, setAuth] = useState({ fullName: '', email: '', password: '', confirm: '', referral: (urlParams.get('ref') || '').toUpperCase() });
+  const [auth, setAuth] = useState({ fullName: '', phone: '', email: '', password: '', confirm: '', referral: (urlParams.get('ref') || '').toUpperCase() });
   const [authReady, setAuthReady] = useState(!supabase);
   const [showPassword, setShowPassword] = useState(false);
   const [authBusy, setAuthBusy] = useState(false);
@@ -847,6 +847,7 @@ export default function App() {
     } else { setProfileExtraNeedsMigration(false); setProfileNeedsMigration(false); }
     const prof = { ...(data || { email: user.email, role: isOwner ? 'admin' : 'student', created_at: user.created_at }),
       full_name: data?.full_name || user.user_metadata?.full_name || '',
+      phone: data?.phone || normalizePhone(user.user_metadata?.phone || '') || '',
       course: data?.course || localExtra.course || '', university: data?.university || localExtra.university || '',
       avatar_url: data?.avatar_url || localExtra.avatarUrl || '',
       referral_code: data?.referral_code || makeReferralCode(data?.full_name || user.user_metadata?.full_name || user.email, user.id),
@@ -1564,7 +1565,9 @@ export default function App() {
     const fullName = cleanName(auth.fullName);
     const email = auth.email.trim().toLowerCase();
     const referral = auth.referral.trim().toUpperCase();
+    const phone = normalizePhone(auth.phone);
     if (fullName.length < 2) { setMsg('Please enter your full name.'); return; }
+    if (!phone) { setMsg('Please enter a valid 10-digit Indian mobile number. Phone number is required.'); return; }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { setMsg('Please enter a valid email address.'); return; }
     if (auth.password.length < 6) { setMsg('Password must be at least 6 characters.'); return; }
     if (auth.password !== auth.confirm) { setMsg('Password and confirm password do not match.'); return; }
@@ -1572,7 +1575,7 @@ export default function App() {
     setAuthBusy(true);
     const { data, error } = await supabase.auth.signUp({
       email, password: auth.password,
-      options: { data: { full_name: fullName, referral_code_used: referral || null } },
+      options: { data: { full_name: fullName, phone, referral_code_used: referral || null } },
     });
     setAuthBusy(false);
     if (error) { setMsg(friendlyError(error, 'Could not create your account.')); return; }
@@ -1580,7 +1583,7 @@ export default function App() {
       // Email confirmation OFF: logged in immediately. Save name/referral.
       setUser(data.session.user);
       await supabase.from('profiles')
-        .update({ full_name: fullName, ...(referral ? { referred_by_code: referral } : {}) })
+        .update({ full_name: fullName, phone, ...(referral ? { referred_by_code: referral } : {}) })
         .eq('id', data.session.user.id);
       setMsg(`🎉 Account created. Welcome to StudyHub, ${fullName.split(' ')[0]}!`);
       pageStackRef.current = [];
@@ -2078,12 +2081,12 @@ export default function App() {
     const authPage = PUBLIC_PAGES.includes(page) ? page : 'login';
     const inputCls = "w-full border border-violet-100 rounded-2xl pl-12 pr-12 py-4 bg-white/80 outline-none focus:ring-4 focus:ring-violet-200 font-semibold";
     return (
-      <div className="min-h-screen w-full overflow-x-hidden bg-[linear-gradient(165deg,#ffffff_0%,#f5f3ff_45%,#e9e4ff_100%)] relative">
-        <div aria-hidden="true" className="auth-blob absolute -top-24 -right-24 w-72 h-72 rounded-full bg-gradient-to-br from-violet-300/70 to-fuchsia-300/50 blur-2xl" />
-        <div aria-hidden="true" className="auth-blob auth-blob-delay absolute -bottom-32 -left-24 w-80 h-80 rounded-full bg-gradient-to-tr from-indigo-200/70 to-violet-300/40 blur-2xl" />
-        <main key={authPage} id="main-content" className="demo-auth page-enter relative w-full max-w-[520px] min-w-0 mx-auto px-4 sm:px-5 pt-6 pb-[calc(2.5rem+env(safe-area-inset-bottom))] min-h-[100dvh] flex flex-col">
+      <div className="exact-auth min-h-screen w-full overflow-x-hidden relative">
+        <div aria-hidden="true" className="exact-auth-blob-a" /><div aria-hidden="true" className="exact-auth-blob-b" />
+        
+        <main key={authPage} id="main-content" className="demo-auth exact-auth-main page-enter relative w-full max-w-[520px] min-w-0 mx-auto min-h-[100dvh] flex flex-col">
           <button aria-label="Back" onClick={() => authPage === 'login' ? setMsg('Please log in or create an account to access StudyHub material.') : navigate('login')}
-            className="w-11 h-11 rounded-full bg-white shadow-sm font-black text-xl self-start">←</button>
+            className="exact-back self-start">←</button>
 
           {(authPage === 'privacy' || authPage === 'terms') ? (
             <section className="bg-white/90 rounded-[2rem] shadow-soft p-6 mt-8">
@@ -2103,10 +2106,10 @@ export default function App() {
             </section>
           ) : (<>
             <div className="text-center mt-4">
-              <div className="float-soft text-[clamp(3.25rem,16vw,4rem)] leading-none">🎓</div>
+              <svg className="exact-cap" viewBox="0 0 120 82" aria-hidden="true"><path d="M60 4 118 34 60 64 2 34Z" fill="#6d28d9"/><path d="M28 47v22c0 9 64 9 64 0V47L60 64Z" fill="#6d28d9"/><path d="M112 38v28" stroke="#6d28d9" strokeWidth="7" strokeLinecap="round"/></svg>
               <h1 className="text-[clamp(2.35rem,11vw,2.625rem)] leading-tight font-black tracking-tight text-violet-950 whitespace-nowrap">Study<span className="text-violet-600">Hub</span></h1>
               <h2 className="text-[clamp(1.45rem,7vw,1.625rem)] leading-tight font-black text-violet-950 mt-3">
-                {authPage === 'signup' ? 'Create Account ✨' : authPage === 'forgot' ? 'Forgot Password? 🔐' : 'Welcome Back 👋'}
+                {authPage === 'signup' ? 'Create Account ✨' : authPage === 'forgot' ? 'Forgot Password?' : 'Welcome Back 👋'}
               </h2>
               <p className="text-slate-500 font-semibold mt-1">
                 {authPage === 'signup' ? 'Sign up to access notes, PYQs, projects, quiz & doubts'
@@ -2123,6 +2126,16 @@ export default function App() {
                   <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2">👤</span>
                   <input required aria-label="Full name" placeholder="Full Name" autoComplete="name" value={auth.fullName}
                     onChange={e => setAuth({ ...auth, fullName: e.target.value })} className={inputCls} />
+                </div>
+              )}
+              {authPage === 'signup' && (
+                <div>
+                  <div className="relative">
+                    <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2">📱</span>
+                    <input required aria-label="Phone number" type="tel" inputMode="tel" placeholder="Phone Number *" autoComplete="tel" maxLength={15} value={auth.phone}
+                      onChange={e => setAuth({ ...auth, phone: e.target.value })} className={inputCls} />
+                  </div>
+                  <p className="text-xs text-slate-500 font-semibold mt-1.5 ml-2">Enter your 10-digit Indian mobile number. Example: 9876543210</p>
                 </div>
               )}
               <div className="relative">
@@ -2160,7 +2173,7 @@ export default function App() {
               </button>
             </form>
 
-            <p className="text-center text-sm text-slate-500 font-semibold mt-6">
+            <div className="exact-or"><span>or continue with</span></div><p className="exact-auth-switch text-center">
               {authPage === 'signup'
                 ? <>Already have an account? <button onClick={() => navigate('login')} className="font-black text-violet-700">Login</button></>
                 : <>New to StudyHub? <button onClick={() => navigate('signup')} className="font-black text-violet-700">Sign Up</button></>}
@@ -2186,10 +2199,10 @@ export default function App() {
 
   return (
     <div className={`min-h-screen app-shell preview-shell w-full max-w-none overflow-x-hidden ${page === 'admin' ? 'admin-shell' : ''}`}>
-      <header className="sticky top-0 z-40 w-full max-w-none bg-white/90 backdrop-blur-xl border-b border-violet-100 shadow-[0_8px_30px_rgba(76,29,149,.06)]">
+      {page === 'home' && <header className="exact-home-header">
         <div className="site-header-inner w-full min-w-0 mx-auto px-2.5 sm:px-4 xl:px-6 py-2.5 sm:py-3 flex items-center gap-1 sm:gap-3">
           <button aria-label="Menu" onClick={() => setMenuOpen(true)} className="w-9 h-9 sm:w-10 sm:h-10 flex-none shrink-0 rounded-full hover:bg-violet-50 text-[22px] sm:text-2xl leading-none font-black text-violet-950">☰</button>
-          <img src="/icon.svg" alt="StudyHub" className="w-9 h-9 sm:w-10 sm:h-10 flex-none shrink-0 rounded-2xl shadow-soft" />
+          <img src="/icon.svg" alt="StudyHub" className="exact-hide w-9 h-9" />
           <button onClick={() => navigate('home')} aria-label="StudyHub home" className="site-header-logo flex-none shrink-0 whitespace-nowrap [overflow-wrap:normal] [word-break:normal] text-[clamp(1.05rem,5.2vw,1.375rem)] sm:text-2xl leading-none font-black tracking-tight text-violet-950">Study<span className="text-violet-600">Hub</span></button>
           <nav aria-label="Desktop" className="site-header-nav ml-2 hidden min-w-0 flex-1 xl:flex items-center gap-0.5 overflow-x-auto no-scrollbar font-bold text-[13px] text-slate-600">
             {[['home','Home'],['browse','Premium'],['library','Free Library'],['quiz','Daily Quiz'],['predictor','Predictor'],['doubts','Doubts'],['rewards','Rewards'],['downloads','My Library'],['account','Profile'],['settings','Settings']].map(([key,label]) => <button key={key} onClick={() => key==='library' ? goLibrary(section) : navigate(key)} className={`flex-none shrink-0 px-2.5 py-2 rounded-full whitespace-nowrap ${['predictor','rewards','downloads','account','settings'].includes(key) ? 'site-header-nav-secondary' : ''} ${page===key?'bg-violet-100 text-violet-700':'hover:bg-violet-50'}`}>{label}</button>)}
@@ -2201,7 +2214,7 @@ export default function App() {
           <button onClick={() => navigate('cart')} aria-label={`Cart, ${cart.length} item${cart.length === 1 ? '' : 's'}`} className="relative flex-none shrink-0 w-[42px] h-[42px] aspect-square p-0 rounded-full bg-violet-600 text-white shadow-soft flex items-center justify-center"><span aria-hidden="true" className="text-base sm:text-lg leading-none">🛒</span><span aria-hidden="true" className="absolute -top-1.5 -right-1.5 min-w-5 h-5 px-1 rounded-full bg-pink-600 ring-2 ring-white text-white text-[11px] leading-none font-black flex items-center justify-center">{cart.length > 99 ? '99+' : cart.length}</span></button>
           <button onClick={() => navigate(user ? 'account' : 'login')} className="site-header-profile hidden shrink-0 whitespace-nowrap border border-violet-200 bg-white px-4 py-2 rounded-full font-extrabold text-violet-800">{user ? '👤 Profile' : 'Login'}</button>
         </div>
-      </header>
+      </header>}
       {installHelpModal}
 
       {menuOpen && (
@@ -2257,7 +2270,7 @@ export default function App() {
               {profile?.avatar_url
                 ? <img src={profile.avatar_url} alt={displayName} className="w-14 h-14 shrink-0 rounded-full object-cover bg-violet-100" />
                 : <div className="w-14 h-14 shrink-0 rounded-full bg-gradient-to-br from-violet-500 to-indigo-700 text-white flex items-center justify-center font-black text-lg">{initialsOf(profile?.full_name, user?.email || 'Student')}</div>}
-              <div className="flex-1 min-w-0"><h2 className="text-xl sm:text-2xl font-black leading-tight break-words [overflow-wrap:anywhere] line-clamp-2">Hi, {displayName}! 👋</h2><p className="text-sm text-slate-500">Keep Learning, Keep Growing!</p><p className="text-xs font-black text-emerald-600 mt-0.5">🟢 {liveVisitors.toLocaleString('en-IN')} live visitors</p></div>
+              <div className="flex-1 min-w-0"><h2 className="text-xl sm:text-2xl font-black leading-tight break-words [overflow-wrap:anywhere] line-clamp-2">Hi, {displayName}! 👋</h2><p className="text-sm text-slate-500">Keep Learning, Keep Growing!</p></div>
               <button onClick={() => { setNotifOpen(true); loadNotifications(); }} aria-label="Notifications" className="relative ml-auto shrink-0 w-11 h-11 rounded-full bg-white shadow-sm text-xl">🔔{unreadNotifications > 0 && <span className="absolute -top-1 -right-1 min-w-5 h-5 px-1 rounded-full bg-pink-600 text-white text-[11px] font-black flex items-center justify-center">{unreadNotifications}</span>}</button>
             </div>
             {renderSmartSearch({ context: 'home', label: 'Search notes, PYQs and projects', placeholder: 'Search notes, PYQs, projects… try DSA, Java, Sem 3', className: 'mt-4' })}
@@ -2383,14 +2396,14 @@ export default function App() {
           <div className="flex flex-col gap-3 pt-6 sm:flex-row sm:flex-wrap sm:items-center">
             <div className="flex items-center gap-3 min-w-0">
               <button onClick={()=>navigate('home')} aria-label="Back" className="w-10 h-10 shrink-0 rounded-full bg-white shadow-sm font-black">←</button>
-              <h2 className="shrink-0 whitespace-nowrap [overflow-wrap:normal] text-2xl sm:text-3xl font-black leading-tight">{section==='pyq'?'PYQ Explorer':section==='notes'?'Notes Library':'Micro Projects'}</h2>
+              <h2 className="shrink-0 whitespace-nowrap [overflow-wrap:normal] text-2xl sm:text-3xl font-black leading-tight">{section==='pyq'?'PYQs':section==='notes'?'Notes':'Micro Projects'}</h2>
             </div>
             <div className="flex items-center justify-between gap-2 sm:ml-auto sm:justify-end">
               <span className="shrink-0 whitespace-nowrap text-xs sm:text-sm font-bold text-emerald-600 bg-emerald-50 px-3 py-1.5 rounded-full">Free for logged-in students</span>
               <button onClick={() => shareResources()} className="shrink-0 whitespace-nowrap px-5 py-2.5 rounded-full bg-gradient-to-r from-pink-500 to-violet-600 text-white font-extrabold">🔗 Share</button>
             </div>
           </div>
-          <p className="text-slate-600 mt-2">Preview or download PYQ papers, notes and micro projects — free for every logged-in student.</p>
+          <p className="text-slate-600 mt-2">Search by board, year and semester — all material is accessible after login.</p>
           {section === 'notes' && (
             <section className="mt-5 bg-gradient-to-r from-violet-800 via-violet-600 to-fuchsia-600 rounded-3xl p-4 sm:p-5 text-white shadow-soft">
               <div className="flex items-center gap-2 min-w-0"><h3 className="flex-1 min-w-0 text-lg sm:text-xl font-black">👑 Premium Paid Notes</h3><button onClick={() => navigate('browse')} className="ml-auto shrink-0 whitespace-nowrap text-sm font-extrabold bg-white/15 px-3 py-1.5 rounded-full">View All →</button></div>
@@ -2461,9 +2474,9 @@ export default function App() {
                 <div className="flex-1 min-w-0 max-w-full">
                   <button type="button" onClick={()=>setResourceDetail(r)} className="single-tap block max-w-full min-w-0 font-extrabold leading-snug text-left break-words [overflow-wrap:anywhere] line-clamp-3">{cleanDisplayTitle(r.title)}</button>
                   <div className="max-w-full break-words [overflow-wrap:anywhere] line-clamp-3 text-sm text-slate-500 mt-1">{[cleanDisplaySubject(r.subject,r.title), r.board, r.semester ? `Sem ${r.semester}` : '', r.session, r.academic_year, r.unit, r.department, r.size_bytes ? `${(r.size_bytes/1048576).toFixed(1)} MB` : ''].filter(Boolean).join(' · ')}</div>
-                  <div className="flex flex-wrap gap-2 mt-3">
+                  <div className="exact-resource-pills"><span>{section==='pyq'?'PYQs':section==='notes'?'Notes':'Projects'}</span><span className="exact-free">Free</span></div><div className="exact-resource-actions flex flex-wrap gap-2 mt-3">
                     <a className="single-tap inline-flex flex-1 sm:flex-none items-center justify-center max-w-full px-4 py-2.5 min-h-[44px] rounded-full bg-violet-100 text-violet-800 font-bold text-sm text-center" href={`https://drive.google.com/file/d/${r.drive_file_id}/view`} target="_blank" rel="noreferrer">👀 Preview</a>
-                    <a className="single-tap inline-flex flex-1 sm:flex-none items-center justify-center max-w-full px-4 py-2.5 min-h-[44px] rounded-full bg-violet-700 text-white font-bold text-sm text-center" href={`https://drive.google.com/uc?export=download&id=${r.drive_file_id}`}>⬇️ Download</a>
+                    <a className="single-tap inline-flex flex-1 sm:flex-none items-center justify-center max-w-full px-4 py-2.5 min-h-[44px] rounded-full bg-violet-700 text-white font-bold text-sm text-center" href={`https://drive.google.com/uc?export=download&id=${r.drive_file_id}`}>↓ Download</a>
                     <button type="button" onClick={()=>toggleSavedResource(r)} className="single-tap flex-1 sm:flex-none max-w-full px-4 py-2.5 min-h-[44px] rounded-full bg-violet-50 font-bold text-sm text-center">{savedResources.some(x=>x.id===r.id)?'🔖 Saved':'🔖 Save'}</button>
                     <button type="button" onClick={() => shareResources(r.title)} className="single-tap flex-1 sm:flex-none max-w-full px-4 py-2.5 min-h-[44px] rounded-full bg-pink-100 font-bold text-sm text-center">🔗 Share</button>
                   </div>
@@ -2568,13 +2581,10 @@ export default function App() {
           <section className="py-6 w-full max-w-none min-w-0 overflow-x-hidden">
             <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-3 w-full min-w-0">
               <div className="min-w-0 flex-1">
-                <h2 className="text-3xl sm:text-4xl font-black text-violet-950">🎯 Daily Quiz / MCQ Practice</h2>
-                <p className="text-sm text-slate-600 mt-1">Choose a department, semester and subject. Every attempt has 20 random MCQs with shuffled options. Requiz avoids the previous set when possible.</p>
+                <h2 className="text-3xl sm:text-4xl font-black text-violet-950">Daily Quiz</h2>
+                <p className="exact-page-subtitle">All engineering departments and every Semester 1–8 subject. Each subject quiz has 20 random MCQs — every attempt and re-quiz brings a new set of questions.</p>
               </div>
-              <div className="flex flex-wrap gap-2 min-w-0">
-                <span className="px-4 py-2 rounded-full bg-orange-100 text-orange-800 font-black">🔥 {myQuizStreak} day streak</span>
-                <span className="px-4 py-2 rounded-full bg-violet-100 text-violet-800 font-black">🏆 {quizAttempts.reduce((a, x) => a + Number(x.score || 0), 0)} pts</span>
-              </div>
+              <div className="exact-stat-grid"><div><b>🔥 {myQuizStreak}</b><span>Day Streak</span></div><div><b>{quizAttempts.reduce((a,x)=>a+Number(x.score||0),0)}</b><span>Total Points</span></div><div><b>{quizAttempts[0]?.score ?? '—'}</b><span>Last Score</span></div></div>
             </div>
             {quizNeedsMigration && isAdmin && <p className="mt-4 bg-amber-50 border border-amber-200 text-amber-900 rounded-3xl p-4 text-sm font-semibold">Admin: run <code>0010_quiz_doubts_auth.sql</code> + <code>0011_quiz_departments.sql</code> + <code>0012_quiz_random_20.sql</code> to save quiz catalogue/questions/attempts in Supabase. The local sample bank is shown meanwhile.</p>}
 
@@ -2594,7 +2604,7 @@ export default function App() {
 
                 <div className="mt-6 w-full min-w-0">
                   <h3 className="text-lg sm:text-xl font-black text-violet-950">1. Choose your department</h3>
-                  <p className="text-sm text-slate-500 mt-0.5">10 departments · Semester 1–8 · 20 MCQs in every quiz</p>
+                  <p className="text-sm text-slate-500 mt-0.5">10 departments · Semester 1–8 · 20 random MCQs per subject, correct answer = 10 points</p>
                   <button onClick={() => changeQuizFilter({ department: 'All' })}
                     className={`mt-3 w-full min-w-0 px-4 py-3 rounded-3xl border-2 font-black text-left break-words ${quizDepartment === 'All' ? 'border-violet-700 bg-violet-50 text-violet-800' : 'border-violet-100 bg-white text-violet-950'}`}>
                     🎓 All Departments
@@ -2603,7 +2613,7 @@ export default function App() {
                     {QUIZ_DEPARTMENTS.map(d => (
                       <button key={d} onClick={() => changeQuizFilter({ department: d })} aria-pressed={quizDepartment === d}
                         className={`w-full min-w-0 max-w-full flex items-center gap-2.5 p-3 rounded-3xl border-2 text-left overflow-hidden ${quizDepartment === d ? 'border-violet-700 bg-violet-50 text-violet-900' : 'border-violet-100 bg-white text-violet-950'}`}>
-                        <span className="w-11 h-11 shrink-0 rounded-2xl bg-gradient-to-br from-violet-700 to-fuchsia-600 text-white grid place-items-center font-black text-[11px] leading-none px-0.5 text-center break-words">{d}</span>
+                        <span className="w-11 h-11 shrink-0 rounded-2xl bg-gradient-to-br from-violet-700 to-fuchsia-600 text-white grid place-items-center font-black text-[11px] leading-none px-0.5 text-center break-words" >{d==='CSE'?'CE':d==='AIML'?'AI':d==='AI-DS'?'AI':d==='EXTC'?'ETC':d}</span>
                         <span className="flex-1 min-w-0">
                           <b className="block text-sm sm:text-base leading-tight break-words">{d === 'CSE' ? 'Computer' : d === 'IT' ? 'IT' : d === 'AIML' ? 'AI & ML' : d === 'AI-DS' ? 'AI & DS' : QUIZ_CATALOG[d].name.replace(' Engineering', '')}</b>
                           <span className="block text-[11px] sm:text-xs font-semibold text-slate-500 leading-tight break-words">{QUIZ_CATALOG[d].name}</span>
@@ -2984,16 +2994,18 @@ export default function App() {
 
         {page === 'doubts' && (
           <section className="py-6 w-full max-w-none min-w-0 overflow-x-hidden">
-            <h2 className="text-3xl sm:text-4xl font-black text-violet-950">🙋 Student Doubts</h2>
-            <p className="text-sm text-slate-600 mt-1">Ask a doubt, answer other students, admin can pin/resolve important doubts.</p>
+            <h2 className="exact-page-title">Student Doubts</h2><p className="exact-page-subtitle">Ask a doubt — other students and the StudyHub team will answer.</p>
+            
             {doubtsNeedsMigration && isAdmin && <p className="mt-4 bg-amber-50 border border-amber-200 text-amber-900 rounded-3xl p-4 text-sm font-semibold">Admin: run <code>supabase/migrations/0010_quiz_doubts_auth.sql</code> so doubts/answers sync for all students. Local saving is active meanwhile.</p>}
 
             <form onSubmit={askDoubt} className="bg-white rounded-[2rem] shadow-soft p-4 sm:p-6 mt-5">
-              <h3 className="text-xl font-black">Ask a Doubt</h3>
+              <h3 className="text-[26px] font-black">Ask your doubt</h3><label className="exact-field-label">Subject</label><select aria-label="Subject" value={doubtForm.subject} onChange={e => setDoubtForm({ ...doubtForm, subject: e.target.value })} className="w-full border bg-white font-bold">
+                  {DOUBT_SUBJECTS.map(x => <option key={x}>{x}</option>)}
+                </select><label className="exact-field-label">Doubt title</label>
               <input required value={doubtForm.title} onChange={e => setDoubtForm({ ...doubtForm, title: e.target.value })}
-                placeholder="Doubt title — e.g. Difference between stack and queue?" className="w-full border border-violet-100 rounded-2xl px-4 py-3.5 bg-violet-50/50 mt-3 font-semibold" />
-              <textarea required rows={3} value={doubtForm.body} onChange={e => setDoubtForm({ ...doubtForm, body: e.target.value })}
-                placeholder="Explain your doubt in detail…" className="w-full border border-violet-100 rounded-2xl px-4 py-3.5 bg-violet-50/50 mt-3 font-semibold" />
+                placeholder="e.g. I did not understand binary tree traversal" className="w-full border border-violet-100 rounded-2xl px-4 py-3.5 bg-violet-50/50 mt-3 font-semibold" />
+              <label className="exact-field-label">Write in detail</label><textarea required rows={3} value={doubtForm.body} onChange={e => setDoubtForm({ ...doubtForm, body: e.target.value })}
+                placeholder="What did you not understand, and where are you stuck?..." className="w-full border border-violet-100 rounded-2xl px-4 py-3.5 bg-violet-50/50 mt-3 font-semibold" />
               <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2 mt-3 min-w-0">
                 <select aria-label="Subject" value={doubtForm.subject} onChange={e => setDoubtForm({ ...doubtForm, subject: e.target.value })} className="w-full sm:w-auto min-w-0 border rounded-full px-3 sm:px-4 py-2.5 bg-white font-bold">
                   {DOUBT_SUBJECTS.map(x => <option key={x}>{x}</option>)}
@@ -3092,7 +3104,7 @@ export default function App() {
           <section className="py-5 w-full max-w-none md:max-w-3xl mx-auto">
             <div className="flex items-center gap-3 w-full">
               <button aria-label="Back" onClick={() => navigate('home')} className="w-10 h-10 shrink-0 rounded-full bg-white shadow-sm font-black">←</button>
-              <h2 className="flex-1 text-center text-2xl sm:text-3xl font-black">My Profile</h2>
+              <h2 className="flex-1 text-center text-2xl sm:text-3xl font-black">Profile</h2>
               <button aria-label="Settings" onClick={() => navigate('settings')} className="w-10 h-10 shrink-0 rounded-full bg-white shadow-sm text-xl">⚙️</button>
             </div>
 
@@ -3139,9 +3151,9 @@ export default function App() {
 
             {/* Stats — Downloads / Saved / Projects */}
             <div className="grid grid-cols-3 gap-3 mt-4 text-center w-full">
-              {[['⬇️', downloadsCount, 'Downloads', () => navigate('downloads')],
-                ['🔖', savedResources.length, 'Saved', () => navigate('downloads')],
-                ['📊', projectsCount, 'Projects', () => goLibrary('micro')]].map(([icon, value, label, action]) => (
+              {[['', savedResources.length, 'Saved', () => navigate('downloads')],
+                ['', quizAttempts.reduce((a,x)=>a+Number(x.score||0),0), 'Quiz Points', () => navigate('quiz')],
+                ['', (doubts||[]).filter(d=>d.user_id===user?.id).length, 'My Doubts', () => navigate('doubts')]].map(([icon, value, label, action]) => (
                 <button key={label} onClick={action} className="bg-white rounded-3xl p-4 shadow-soft min-w-0">
                   <div className="text-2xl text-violet-700">{icon}</div>
                   <div className="text-2xl font-black mt-1">{value}</div>
@@ -3998,7 +4010,7 @@ export default function App() {
 
       <a href={TELEGRAM} target="_blank" rel="noreferrer" aria-label="Telegram support" className="telegram-float fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom))] md:bottom-5 right-3 md:right-5 w-11 h-11 md:w-12 md:h-12 rounded-full bg-sky-500/95 text-white text-lg md:text-xl flex items-center justify-center shadow-soft z-40">✈️</a>
       <nav aria-label="Main" className="bottom-nav fixed bottom-0 inset-x-0 z-50 bg-white/95 backdrop-blur-xl border-t border-violet-100 px-1.5 pt-2 pb-[calc(.65rem+env(safe-area-inset-bottom))] grid grid-cols-5 gap-1 shadow-[0_-10px_35px_rgba(76,29,149,.12)]">
-        {[['home','🏠','Home',()=>navigate('home')],['pyq','📝','PYQs',()=>goLibrary('pyq',{clearFilters:true})],['quiz','🎯','Quiz',()=>navigate('quiz')],['doubts','🙋','Doubts',()=>navigate('doubts')],['account','👤','Profile',()=>navigate(user?'account':'login')]].map(([key,icon,label,action])=>{const active=(key==='home'&&page==='home')||(key==='pyq'&&page==='library')||(key===page)||(key==='account'&&(page==='account'||page==='login'||page==='settings'||page==='downloads')); return <button type="button" key={key} onClick={action} aria-current={active ? 'page' : undefined} className={`single-tap min-w-0 min-h-[58px] px-1 py-1.5 rounded-2xl flex flex-col items-center justify-center gap-0.5 text-[11px] leading-[14px] font-extrabold whitespace-nowrap [overflow-wrap:normal] ${active?'text-violet-700 bg-violet-100':'text-slate-500'}`}><span aria-hidden="true" className="pointer-events-none h-6 flex items-center justify-center text-xl leading-6">{icon}</span><span className="pointer-events-none block leading-[14px]">{label}</span></button>;})}
+        {[['home','Home',()=>navigate('home')],['pyq','PYQs',()=>goLibrary('pyq',{clearFilters:true})],['quiz','Quiz',()=>navigate('quiz')],['doubts','Doubts',()=>navigate('doubts')],['account','Profile',()=>navigate(user?'account':'login')]].map(([key,label,action])=>{const active=(key==='home'&&page==='home')||(key==='pyq'&&page==='library')||(key===page)||(key==='account'&&(page==='account'||page==='login'||page==='settings'||page==='downloads')); return <button type="button" key={key} onClick={action} aria-current={active ? 'page' : undefined} className={`single-tap min-w-0 min-h-[58px] px-1 py-1.5 rounded-2xl flex flex-col items-center justify-center gap-0.5 text-[11px] leading-[14px] font-extrabold whitespace-nowrap [overflow-wrap:normal] ${active?'text-violet-700 bg-violet-100':'text-slate-500'}`}><svg aria-hidden="true" className="exact-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={({home:'M4 11 12 4l8 7v9h-6v-6H10v6H4z',pyq:'M7 3h7l4 4v14H7zM14 3v5h5M10 12h5M10 16h5',quiz:'M12 20a8 8 0 1 1 8-8 8 8 0 0 1-8 8ZM9.5 9a2.5 2.5 0 1 1 3.4 2.3c-.8.3-.9.8-.9 1.7M12 17h.01',doubts:'M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5Z',account:'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM4 21c1-4 4-6 8-6s7 2 8 6'})[key]}/></svg><span className="pointer-events-none block leading-[14px]">{label}</span></button>;})}
       </nav>
       {resourceDetail && (
         <div className="overlay-enter fixed inset-0 z-[60] bg-violet-950/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={()=>setResourceDetail(null)}>
@@ -4010,7 +4022,7 @@ export default function App() {
               {[['🏫 Board',resourceDetail.board],['🎓 Department',resourceDetail.department],['📅 Semester',resourceDetail.semester?`Semester ${resourceDetail.semester}`:''],['📝 Session / Year',[resourceDetail.session,resourceDetail.academic_year].filter(Boolean).join(' ')],['📖 Unit',resourceDetail.unit],['💾 Size',resourceDetail.size_bytes?`${(resourceDetail.size_bytes/1048576).toFixed(1)} MB`:''],['🗓️ Added',resourceDetail.synced_at?fmtDate(resourceDetail.synced_at):'']].filter(([,v])=>v).map(([k,v])=><div key={k} className="flex gap-3 max-w-full min-w-0"><span className="w-28 min-[430px]:w-32 sm:w-36 shrink-0 font-bold text-slate-500">{k}</span><span className="flex-1 min-w-0 max-w-full break-words [overflow-wrap:anywhere]">{v}</span></div>)}
             </div>
             <div className="grid grid-cols-[1fr_auto_auto] gap-2 mt-6">
-              <a className="text-center bg-violet-700 text-white py-3.5 rounded-full font-black" href={`https://drive.google.com/uc?export=download&id=${resourceDetail.drive_file_id}`}>⬇️ Download PDF</a>
+              <a className="text-center bg-violet-700 text-white py-3.5 rounded-full font-black" href={`https://drive.google.com/uc?export=download&id=${resourceDetail.drive_file_id}`}>↓ Download PDF</a>
               <button aria-label="Save" onClick={()=>toggleSavedResource(resourceDetail)} className="w-12 rounded-full bg-violet-100">{savedResources.some(x=>x.id===resourceDetail.id)?'🔖':'☆'}</button>
               <a aria-label="Preview" className="w-12 rounded-full bg-violet-100 flex items-center justify-center" href={`https://drive.google.com/file/d/${resourceDetail.drive_file_id}/view`} target="_blank" rel="noreferrer">👀</a>
             </div>

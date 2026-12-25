@@ -119,6 +119,12 @@ settings yourself. **Never send secret keys in chat or commit them to GitHub.**
    products/bundles/bundle_products/coupons/resources and related admin
    tables. Authenticated CRUD is still RLS-limited to admin writes; anon
    gets no catalogue/admin writes. Safe to re-run.)
+3n. **SQL Editor** → paste and run
+   `supabase/migrations/0016_signup_phone.sql`
+   (required sign-up phone number: saves the normalized +91 mobile number
+   from sign-up metadata into `profiles.phone` with the full name, and
+   backfills existing profiles from sign-up metadata where available.
+   Safe to re-run. Run before deploying the required-phone sign-up form.)
 4. **Authentication → Providers → Email**: enable. Keep “Confirm email” ON.
 5. **Project Settings → API**: copy **Project URL** and **anon public key**
    (frontend) and **service_role key** (server secret — never expose).

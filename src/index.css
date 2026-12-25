@@ -521,3 +521,85 @@ html[data-theme="dark"] .preview-shell :where(input,select,textarea){background:
 }
 .demo-auth{max-width:520px}
 @media(prefers-reduced-motion:reduce){.preview-shell nav.bottom-nav>button{transition:none!important}}
+
+/* ===== EXACT SCREENSHOT PARITY (2026-12-25) ===== */
+:root{--x-ink:#1d1446;--x-muted:#625b7d;--x-violet:#6d28d9;--x-violet2:#7c3aed;--x-bg:#f1edff;--x-lav:#e9e2ff;--x-border:#e3dcff}
+body{background:var(--x-bg)!important;color:var(--x-ink);font-family:"Plus Jakarta Sans",Inter,system-ui,sans-serif}
+.preview-shell>main{max-width:520px;padding:0 20px calc(112px + env(safe-area-inset-bottom))!important;background:transparent;box-shadow:none!important}
+.preview-shell>footer{display:none}
+.exact-hide,.site-header-logo,.site-header-live,.site-header-install,.site-header-profile,.preview-shell>header nav{display:none!important}
+/* Auth */
+.exact-auth{background:linear-gradient(180deg,#f4f1ff,#eee9ff)}
+.exact-auth-blob-a{position:absolute;top:-90px;right:-70px;width:300px;height:300px;border-radius:50%;background:#c4b5fd;opacity:.75}
+.exact-auth-blob-b{position:absolute;top:70px;right:-150px;width:330px;height:330px;border-radius:50%;background:#ddd6fe;opacity:.8}
+.exact-auth-main{padding:22px 28px calc(34px + env(safe-area-inset-bottom));z-index:1}
+.exact-back{width:44px;height:44px;font-size:30px;font-weight:800;color:var(--x-ink);background:transparent;text-align:left}
+.exact-auth-main .text-center.mt-4{margin-top:34px}
+.exact-cap{width:104px;height:72px;margin:0 auto 8px;display:block}
+.exact-auth-main h1{font-size:54px!important;line-height:1.05;font-weight:900;letter-spacing:-2px;color:var(--x-ink)}
+.exact-auth-main h1 span{color:var(--x-violet2)}
+.exact-auth-main h2{font-size:36px!important;font-weight:900;margin-top:28px;color:var(--x-ink)}
+.exact-auth-main .text-center p{font-size:17px;color:var(--x-muted);margin-top:8px}
+.exact-auth-main form{margin-top:34px;gap:18px;display:flex;flex-direction:column}
+.exact-auth-main form input{height:70px;border:0!important;border-radius:24px!important;background:#fff!important;padding-left:56px!important;font-size:17px;font-weight:500;box-shadow:none!important}
+.exact-auth-main form input::placeholder{color:#77708d}
+.exact-auth-main form>button[type=button]{font-size:16px;color:var(--x-violet2);margin-top:-2px}
+.exact-auth-main form>button:not([type=button]){height:72px;border-radius:999px;background:linear-gradient(90deg,#6d28d9,#7c3aed);font-size:20px;font-weight:900;box-shadow:0 16px 34px rgba(109,40,217,.28)}
+.exact-or{display:flex;align-items:center;gap:16px;color:var(--x-muted);margin:30px 0 18px;font-size:15px}
+.exact-or:before,.exact-or:after{content:"";height:1px;background:#d8cff5;flex:1}
+.exact-auth-switch{font-size:16px;color:var(--x-muted);font-weight:600}.exact-auth-switch button{color:var(--x-violet2);font-weight:900}
+/* Home header */
+.exact-home-header{position:relative;z-index:40;background:transparent!important;border:0!important;box-shadow:none!important;max-width:520px;margin:auto}
+.exact-home-header .site-header-inner{padding:18px 20px 4px;display:flex;align-items:center}
+.exact-home-header button[aria-label=Menu]{font-size:28px;color:var(--x-ink)}
+.exact-home-header button[aria-label=Notifications]{margin-left:auto;background:transparent!important;font-size:24px}
+.exact-home-header button[aria-label^=Cart]{display:none!important}
+/* General exact typography/cards */
+.preview-shell h2{font-size:30px;font-weight:900;letter-spacing:-.8px;color:var(--x-ink)}
+.preview-shell :where(.bg-white.rounded-3xl,.bg-white\/90.rounded-3xl){border:1px solid var(--x-border);border-radius:28px;box-shadow:none;background:#fff}
+.preview-shell :where(input,select,textarea){border:1px solid var(--x-border);border-radius:20px;background:#fff;min-height:56px;font-weight:600}
+.preview-shell :where(input[placeholder*="Search"]){height:64px;border-radius:999px;padding-left:52px;font-size:16px}
+.preview-shell button.rounded-full,.preview-shell a.rounded-full{font-weight:800}
+/* Home */
+.preview-shell main>section.mt-5{margin-top:18px}
+.preview-shell main>section.mt-5 .w-14.h-14.rounded-full{width:64px;height:64px;font-size:24px;border:4px solid #fff;box-shadow:0 10px 26px rgba(109,40,217,.25)}
+.preview-shell main>section.mt-5 h2{font-size:36px;line-height:1.12}
+.preview-shell .hero-gradient{border-radius:28px;padding:22px;background:linear-gradient(100deg,#7c3aed,#5b21b6)!important;min-height:96px}
+.preview-shell .hero-gradient b{font-size:24px}.preview-shell .hero-gradient span span{font-size:14px}
+/* Library */
+.preview-shell main h2.shrink-0{font-size:38px}
+.preview-shell .grid.grid-cols-3.bg-violet-100,.preview-shell .grid.grid-cols-2.bg-violet-100{max-width:none;background:var(--x-lav);padding:5px;border-radius:999px}
+.preview-shell .grid.grid-cols-3.bg-violet-100 button,.preview-shell .grid.grid-cols-2.bg-violet-100 button{height:54px;border-radius:999px;font-size:17px}
+.preview-shell select{height:58px;border-radius:999px;padding:0 18px;font-size:16px}
+.exact-resource-pills{display:flex;gap:8px;margin-top:10px}.exact-resource-pills span{padding:5px 12px;border-radius:999px;background:var(--x-lav);color:#5b21b6;font-weight:800;font-size:13px}.exact-resource-pills .exact-free{background:#d1fae5;color:#047857}
+.exact-resource-actions a,.exact-resource-actions button{height:50px;border-radius:999px!important;font-size:15px!important}
+.preview-shell main .bg-white.rounded-3xl.p-4.shadow-sm.border{padding:20px;border-radius:28px}
+.preview-shell main button.w-12.h-14{width:72px;height:72px;border-radius:20px;background:#ffe4e6;font-size:17px}
+/* Quiz/doubts/profile titles */
+.exact-page-title,.preview-shell section.py-6 h2{font-size:38px!important;font-weight:900}
+.exact-page-subtitle{font-size:17px;line-height:1.45;color:var(--x-muted);margin:10px 0 22px}
+.quiz-department-grid{gap:14px}.quiz-department-grid>button{min-height:76px;border-radius:24px!important;font-size:17px}
+.preview-shell textarea{border-radius:24px;padding:18px}
+/* Bottom nav exact white full-width */
+.preview-shell nav.bottom-nav{left:50%;transform:translateX(-50%);width:min(100vw,520px);bottom:0;border:0;border-top:1px solid #eee9ff;border-radius:0;background:#fff;padding:8px 10px calc(8px + env(safe-area-inset-bottom));box-shadow:0 -8px 30px rgba(76,29,149,.06)}
+.preview-shell nav.bottom-nav>button{min-height:62px;border-radius:20px;color:#625b7d;font-size:13px;font-weight:700;background:transparent}
+.preview-shell nav.bottom-nav>button[aria-current=page]{background:var(--x-lav);color:var(--x-violet2)}
+.preview-shell nav.bottom-nav>button::before{display:none}
+.exact-nav-icon{width:27px;height:27px;pointer-events:none}
+.preview-shell>a.telegram-float{display:none!important}
+@media(min-width:768px){.preview-shell>main{padding-inline:24px!important}.exact-auth-main{padding-inline:34px}}
+.exact-stat-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin:22px 0}
+.exact-stat-grid>div{background:#fff;border:1px solid var(--x-border);border-radius:24px;padding:20px 6px;text-align:center}
+.exact-stat-grid b{display:block;font-size:28px}.exact-stat-grid span{color:var(--x-muted);font-weight:600;font-size:14px}
+.exact-field-label{display:block;font-weight:900;font-size:18px;margin:20px 0 10px}
+.preview-shell form.bg-white{border-radius:28px;padding:24px;border:1px solid var(--x-border);box-shadow:none}
+.preview-shell form.bg-white input,.preview-shell form.bg-white select{height:60px;border-radius:20px;background:#fff}
+.preview-shell form.bg-white textarea{min-height:130px;border-radius:24px;background:#fff}
+.preview-shell form.bg-white button[type=submit],.preview-shell form.bg-white button.bg-gradient-to-r{height:64px;border-radius:999px;background:linear-gradient(90deg,#6d28d9,#7c3aed);font-size:18px}
+/* profile exact */
+.preview-shell section.py-5>div:first-child h2{font-size:38px;text-align:left}
+.preview-shell section.py-5 .w-28.h-28{width:112px;height:112px}
+.preview-shell section.py-5 .grid.grid-cols-3>button{border-radius:24px;padding:20px 4px;box-shadow:none;border:1px solid var(--x-border)}
+/* cart/checkout/admin/settings same system */
+.preview-shell section.py-8 h2,.preview-shell section.py-6 h2{font-size:38px}
+.preview-shell table{font-size:14px}.preview-shell th{background:var(--x-lav)}
