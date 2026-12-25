@@ -525,8 +525,10 @@ html[data-theme="dark"] .preview-shell :where(input,select,textarea){background:
 /* ===== EXACT SCREENSHOT PARITY (2026-12-25) ===== */
 :root{--x-ink:#1d1446;--x-muted:#625b7d;--x-violet:#6d28d9;--x-violet2:#7c3aed;--x-bg:#f1edff;--x-lav:#e9e2ff;--x-border:#e3dcff}
 body{background:var(--x-bg)!important;color:var(--x-ink);font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
-.preview-shell>main{max-width:520px;padding:0 20px calc(112px + env(safe-area-inset-bottom))!important;background:transparent;box-shadow:none!important}
-.preview-shell>footer{display:none}
+.preview-shell>main{max-width:520px;padding:0 20px 24px!important;background:transparent;box-shadow:none!important}
+/* Mobile footer stays visible (legal links); its own bottom padding
+   clears the fixed bottom nav. */
+.preview-shell>footer{display:block;background:transparent;box-shadow:none!important}
 .exact-hide,.site-header-logo,.site-header-live,.site-header-install,.site-header-profile,.preview-shell>header nav{display:none!important}
 /* Auth */
 .exact-auth{background:linear-gradient(180deg,#f4f1ff,#eee9ff)}

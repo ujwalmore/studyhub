@@ -523,6 +523,14 @@ export default function App() {
   const [adminResourceCounts, setAdminResourceCounts] = useState({});
   const [adminResources, setAdminResources] = useState([]);
   const [resourceFileBusy, setResourceFileBusy] = useState('');
+  const [resourcePreview, setResourcePreview] = useState(null);
+  const resourcePreviewUrlRef = useRef('');
+  const resourcePreviewRequestRef = useRef(0);
+  // Session-memory cache only (never localStorage/Cache API): reopening a
+  // recent free file is instant and does not refetch. Capped by count+bytes.
+  const resourceBlobCacheRef = useRef(new Map());
+  const resourceBlobPromiseRef = useRef(new Map());
+  const resourcePrefetchTimerRef = useRef(null);
   const [adminNeedsMigration, setAdminNeedsMigration] = useState(false);
   const [paymentSearch, setPaymentSearch] = useState('');
   const [paymentStatus, setPaymentStatus] = useState('all');
@@ -653,6 +661,23 @@ export default function App() {
     return () => window.removeEventListener('popstate', onPop);
   }, []);
 
+  // In-app free-resource preview: phone/browser Back and Escape close the
+  // viewer instead of leaving StudyHub; body scroll locks behind it.
+  useEffect(() => {
+    if (!resourcePreview) return undefined;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onPop = () => closeResourcePreview();
+    const onKey = (event) => { if (event.key === 'Escape') closeResourcePreview(); };
+    window.addEventListener('popstate', onPop);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener('popstate', onPop);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [!!resourcePreview]);
+
   const isOwner = user?.email?.toLowerCase() === ADMIN_EMAIL;
   const isCoAdmin = !!user && profile?.id === user.id && profile?.role === 'co_admin' && !profile?.suspended;
   const isAdmin = isOwner || isCoAdmin;
@@ -693,6 +718,11 @@ export default function App() {
     setPhoneCompletion({ fullName: '', phone: '' }); setAvatarDraft(null);
     setPayForm({ utr: '', payerName: '', payerPhone: '' }); setProofFile(null);
     setViewer(null); setResourceDetail(null); setMenuOpen(false);
+    resourcePreviewRequestRef.current += 1;
+    for (const entry of resourceBlobCacheRef.current.values()) URL.revokeObjectURL(entry.url);
+    resourceBlobCacheRef.current.clear(); resourceBlobPromiseRef.current.clear();
+    if (resourcePrefetchTimerRef.current) clearTimeout(resourcePrefetchTimerRef.current);
+    resourcePreviewUrlRef.current = ''; setResourcePreview(null); setResourceFileBusy('');
     setProducts(seedProducts); setBundles(seedBundles);
     setCoupons([{ code: 'STUDY20', percent_off: 20, applies_to: 'bundles', active: true }]);
     setResources([]); setResourcesSection(null); setResTotal(0);
@@ -2420,65 +2450,158 @@ export default function App() {
 
   // Free resources: files are fetched through the authenticated
   // get-resource-file Edge Function as a blob. Students never receive a
-  // Drive file ID or Drive link; preview/download use a local object URL.
+  // Drive file ID or Drive link. Preview stays in an in-app modal (never
+  // window.open / a new tab, which iOS can hand off to Drive or Files);
+  // download is allowed through the same website blob.
+  function resourceFilename(resource, blob, disposition = '') {
+    const match = disposition.match(/filename\*?=(?:UTF-8'')?"?([^";]+)"?/i);
+    if (match) {
+      try { return decodeURIComponent(match[1]); } catch { return match[1]; }
+    }
+    const mime = (blob?.type || resource?.mime_type || '').split(';')[0].trim().toLowerCase();
+    const ext = mime === 'application/pdf' ? 'pdf'
+      : mime === 'image/jpeg' ? 'jpg'
+      : mime === 'text/plain' ? 'txt'
+      : mime.split('/').pop()?.replace(/[^a-z0-9]/gi, '') || 'pdf';
+    const base = cleanDisplayTitle(resource?.title || '').replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'StudyHub resource';
+    return base.toLowerCase().endsWith(`.${ext}`) ? base : `${base}.${ext}`;
+  }
+
+  async function fetchResourceBlob(resource, mode) {
+    const { data: sessionData } = await supabase.auth.getSession();
+    const accessToken = sessionData?.session?.access_token;
+    if (!accessToken || !SUPABASE_URL) throw new Error('Please log in again to open this file.');
+    const response = await fetch(`${SUPABASE_URL.replace(/\/$/, '')}/functions/v1/get-resource-file`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${accessToken}`,
+        ...(SUPABASE_ANON_KEY ? { apikey: SUPABASE_ANON_KEY } : {}),
+      },
+      body: JSON.stringify({ resource_id: resource.id, mode }),
+    });
+    if (!response.ok) {
+      let detail = '';
+      try {
+        const text = await response.text();
+        try { detail = JSON.parse(text)?.error || JSON.parse(text)?.message || ''; } catch { detail = text; }
+      } catch { /* keep generic message */ }
+      throw new Error(detail || `Could not open this file (${response.status}).`);
+    }
+    const blob = await response.blob();
+    if (!blob.size) throw new Error('This file is empty or unavailable right now.');
+    return { blob, filename: resourceFilename(resource, blob, response.headers.get('content-disposition') || '') };
+  }
+
+  function downloadBlobUrl(objectUrl, filename) {
+    const a = document.createElement('a');
+    a.href = objectUrl; a.download = filename || 'StudyHub resource'; a.rel = 'noreferrer';
+    document.body.appendChild(a); a.click(); a.remove();
+  }
+
+  function closeResourcePreview() {
+    resourcePreviewRequestRef.current += 1;
+    // Cached blob URL stays alive for instant reopen; cache eviction/logout revokes it.
+    resourcePreviewUrlRef.current = '';
+    setResourcePreview(null);
+    setResourceFileBusy(prev => prev.endsWith(':preview') ? '' : prev);
+  }
+
+  function trimResourceBlobCache(keepId) {
+    const cache = resourceBlobCacheRef.current;
+    let total = [...cache.values()].reduce((sum, entry) => sum + entry.blob.size, 0);
+    for (const [id, entry] of cache) {
+      if (cache.size <= 6 && total <= 80 * 1024 * 1024) break;
+      if (id === keepId) continue;
+      URL.revokeObjectURL(entry.url);
+      total -= entry.blob.size;
+      cache.delete(id);
+    }
+  }
+
+  async function getCachedResource(resource) {
+    const cache = resourceBlobCacheRef.current;
+    const hit = cache.get(resource.id);
+    if (hit) {
+      cache.delete(resource.id); cache.set(resource.id, hit); // LRU touch
+      return hit;
+    }
+    const pending = resourceBlobPromiseRef.current.get(resource.id);
+    if (pending) return pending;
+    const promise = (async () => {
+      const { blob, filename } = await fetchResourceBlob(resource, 'preview');
+      const mime = (blob.type || resource.mime_type || '').split(';')[0].trim().toLowerCase();
+      let text = '';
+      if (mime === 'text/plain') {
+        text = await blob.text();
+        if (text.length > 1000000) text = `${text.slice(0, 1000000)}\n\n[Preview truncated — download the file to read the rest.]`;
+      }
+      const entry = { blob, filename, mime, text, url: URL.createObjectURL(blob) };
+      cache.set(resource.id, entry);
+      trimResourceBlobCache(resource.id);
+      return entry;
+    })();
+    resourceBlobPromiseRef.current.set(resource.id, promise);
+    try { return await promise; }
+    finally { resourceBlobPromiseRef.current.delete(resource.id); }
+  }
+
+  // Prefetch only on intent (hover/focus/touch), never for the whole list.
+  function prefetchResource(resource) {
+    if (!resource?.id || !supabase || !user) return;
+    if (resourceBlobCacheRef.current.has(resource.id) || resourceBlobPromiseRef.current.has(resource.id)) return;
+    getCachedResource(resource).catch(() => { /* preview click will retry and show the error */ });
+  }
+  function schedulePrefetchResource(resource) {
+    if (resourcePrefetchTimerRef.current) clearTimeout(resourcePrefetchTimerRef.current);
+    resourcePrefetchTimerRef.current = setTimeout(() => prefetchResource(resource), 250);
+  }
+  function cancelPrefetchResource() {
+    if (resourcePrefetchTimerRef.current) clearTimeout(resourcePrefetchTimerRef.current);
+  }
+  const resourcePrefetchProps = (resource) => ({
+    onPointerEnter: () => schedulePrefetchResource(resource),
+    onPointerLeave: cancelPrefetchResource,
+    onFocus: () => schedulePrefetchResource(resource),
+    onTouchStart: () => prefetchResource(resource),
+  });
+
   async function openResourceFile(resource, mode = 'preview') {
     if (!resource?.id) return;
     if (!supabase || !user) { navigate('login'); setMsg('Please log in first to open free resources.'); return; }
-    const busyKey = `${resource.id}:${mode}`;
     if (resourceFileBusy) return;
+    const busyKey = `${resource.id}:${mode}`;
     setResourceFileBusy(busyKey);
-    // Open the preview tab synchronously so popup blockers allow it,
-    // then point it at the blob URL once the file arrives.
-    const previewWindow = mode === 'preview' ? window.open('', '_blank') : null;
-    if (previewWindow) { try { previewWindow.opener = null; } catch { /* ignore */ } }
+
+    if (mode === 'preview') {
+      const requestId = resourcePreviewRequestRef.current + 1;
+      resourcePreviewRequestRef.current = requestId;
+      resourcePreviewUrlRef.current = '';
+      setResourceDetail(null);
+      setResourcePreview({ resource, loading: true, error: '', url: '', mime: '', text: '', filename: '' });
+      try { window.history.pushState({ studyhubResourcePreview: resource.id }, '', window.location.href); } catch { /* modal still works */ }
+      try {
+        const entry = await getCachedResource(resource);
+        if (resourcePreviewRequestRef.current !== requestId) return;
+        resourcePreviewUrlRef.current = entry.url;
+        setResourcePreview({ resource, loading: false, error: '', url: entry.url, mime: entry.mime, text: entry.text, filename: entry.filename });
+      } catch (error) {
+        if (resourcePreviewRequestRef.current !== requestId) return;
+        setResourcePreview({
+          resource, loading: false, url: '', mime: '', text: '', filename: '',
+          error: friendlyError(error, 'Could not open this file. Please try again.', isAdmin),
+        });
+      } finally {
+        if (resourcePreviewRequestRef.current === requestId) setResourceFileBusy('');
+      }
+      return;
+    }
+
     try {
-      const { data: sessionData } = await supabase.auth.getSession();
-      const accessToken = sessionData?.session?.access_token;
-      if (!accessToken || !SUPABASE_URL) throw new Error('Please log in again to open this file.');
-      const response = await fetch(`${SUPABASE_URL.replace(/\/$/, '')}/functions/v1/get-resource-file`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${accessToken}`,
-          ...(SUPABASE_ANON_KEY ? { apikey: SUPABASE_ANON_KEY } : {}),
-        },
-        body: JSON.stringify({ resource_id: resource.id, mode }),
-      });
-      if (!response.ok) {
-        let detail = '';
-        try {
-          const text = await response.text();
-          try { detail = JSON.parse(text)?.error || JSON.parse(text)?.message || ''; } catch { detail = text; }
-        } catch { /* keep generic message */ }
-        throw new Error(detail || `Could not open this file (${response.status}).`);
-      }
-      const blob = await response.blob();
-      if (!blob.size) throw new Error('This file is empty or unavailable right now.');
-      const objectUrl = URL.createObjectURL(blob);
-      if (mode === 'download') {
-        const disposition = response.headers.get('content-disposition') || '';
-        const filenameMatch = disposition.match(/filename\*?=(?:UTF-8'')?"?([^";]+)"?/i);
-        let filename = filenameMatch ? decodeURIComponent(filenameMatch[1]) : '';
-        if (!filename) {
-          const ext = /pdf/i.test(blob.type) ? 'pdf' : (resource.mime_type || '').split('/').pop()?.replace(/[^a-z0-9]/gi, '') || 'pdf';
-          filename = `${cleanDisplayTitle(resource.title).replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'StudyHub resource'}.${ext}`;
-        }
-        const a = document.createElement('a');
-        a.href = objectUrl; a.download = filename; a.rel = 'noreferrer';
-        document.body.appendChild(a); a.click(); a.remove();
-        setTimeout(() => URL.revokeObjectURL(objectUrl), 60000);
-      } else if (previewWindow) {
-        previewWindow.location.href = objectUrl;
-        setTimeout(() => URL.revokeObjectURL(objectUrl), 10 * 60 * 1000);
-      } else {
-        const a = document.createElement('a');
-        a.href = objectUrl; a.target = '_blank'; a.rel = 'noreferrer';
-        document.body.appendChild(a); a.click(); a.remove();
-        setTimeout(() => URL.revokeObjectURL(objectUrl), 10 * 60 * 1000);
-      }
+      const entry = await getCachedResource(resource);
+      downloadBlobUrl(entry.url, entry.filename);
     } catch (error) {
-      if (previewWindow) { try { previewWindow.close(); } catch { /* ignore */ } }
-      setMsg(friendlyError(error, 'Could not open this file. Please try again.', isAdmin));
+      setMsg(friendlyError(error, 'Could not download this file. Please try again.', isAdmin));
     } finally { setResourceFileBusy(''); }
   }
 
@@ -2752,7 +2875,7 @@ export default function App() {
           <aside className="drawer-enter h-full w-[min(82vw,20rem)] bg-white p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] shadow-2xl overflow-y-auto" onClick={e => e.stopPropagation()}>
             <div className="flex items-center gap-3 min-w-0"><img src="/icon.svg" alt="" className="w-11 h-11 shrink-0 rounded-2xl" /><div className="min-w-0"><b className="block text-xl leading-tight whitespace-nowrap">StudyHub</b><div className="text-xs font-bold text-emerald-600">🟢 {liveVisitors.toLocaleString('en-IN')} live visitors</div></div><button aria-label="Close menu" onClick={() => setMenuOpen(false)} className="ml-auto w-9 h-9 rounded-full bg-violet-50 font-black">✕</button></div>
             <nav className="mt-6 space-y-1 font-extrabold">
-              {[['🏠 Home', () => navigate('home')], ['📝 PYQs', () => goLibrary('pyq')], ['📚 Notes', () => goLibrary('notes')], ['💻 Micro Projects', () => goLibrary('micro')], ['👑 Premium Paid Notes', () => navigate('browse')], ['🎯 Daily Quiz / MCQ', () => navigate('quiz')], ['🔮 Important Questions Predictor', () => navigate('predictor')], ['🙋 Student Doubts', () => navigate('doubts')], ['🎁 Rewards & Invite Friends', () => navigate('rewards')], ['🔖 My Library', () => navigate(user ? 'downloads' : 'login')], ['🛒 Cart', () => navigate('cart')], ['👤 Profile', () => navigate(user ? 'account' : 'login')], ['⚙️ Settings & Support', () => navigate('settings')], ...(isAdmin ? [['👑 Admin Dashboard', () => navigate('admin')]] : [])].map(([label, action]) => (
+              {[['🏠 Home', () => navigate('home')], ['📝 PYQs', () => goLibrary('pyq')], ['📚 Notes', () => goLibrary('notes')], ['💻 Micro Projects', () => goLibrary('micro')], ['👑 Premium Paid Notes', () => navigate('browse')], ['🎯 Daily Quiz / MCQ', () => navigate('quiz')], ['🔮 Important Questions Predictor', () => navigate('predictor')], ['🙋 Student Doubts', () => navigate('doubts')], ['🎁 Rewards & Invite Friends', () => navigate('rewards')], ['🔖 My Library', () => navigate(user ? 'downloads' : 'login')], ['🛒 Cart', () => navigate('cart')], ['👤 Profile', () => navigate(user ? 'account' : 'login')], ['⚙️ Settings & Support', () => navigate('settings')], ['🔐 Privacy & Security Policy', () => navigate('privacy')], ['📄 Terms of Service', () => navigate('terms')], ...(isAdmin ? [['👑 Admin Dashboard', () => navigate('admin')]] : [])].map(([label, action]) => (
                 <button key={label} onClick={action} className="w-full text-left px-4 py-3 rounded-2xl hover:bg-violet-50">{label}</button>
               ))}
             </nav>
@@ -3002,7 +3125,7 @@ export default function App() {
                   <button type="button" onClick={()=>setResourceDetail(r)} className="single-tap block max-w-full min-w-0 font-extrabold leading-snug text-left break-words [overflow-wrap:anywhere] line-clamp-3">{cleanDisplayTitle(r.title)}</button>
                   <div className="max-w-full break-words [overflow-wrap:anywhere] line-clamp-3 text-sm text-slate-500 mt-1">{[cleanDisplaySubject(r.subject,r.title), r.board, r.semester ? `Sem ${r.semester}` : '', r.session, r.academic_year, r.unit, r.department, r.size_bytes ? `${(r.size_bytes/1048576).toFixed(1)} MB` : ''].filter(Boolean).join(' · ')}</div>
                   <div className="exact-resource-pills"><span>{section==='pyq'?'PYQs':section==='notes'?'Notes':'Projects'}</span><span className="exact-free">Free</span></div><div className="exact-resource-actions flex flex-wrap gap-2 mt-3">
-                    <button type="button" disabled={!!resourceFileBusy} onClick={()=>openResourceFile(r,'preview')} className="single-tap inline-flex flex-1 sm:flex-none items-center justify-center max-w-full px-4 py-2.5 min-h-[44px] rounded-full bg-violet-100 text-violet-800 font-bold text-sm text-center disabled:opacity-40">{resourceFileBusy===`${r.id}:preview`?'Opening…':'👀 Preview'}</button>
+                    <button type="button" disabled={!!resourceFileBusy} {...resourcePrefetchProps(r)} onClick={()=>openResourceFile(r,'preview')} className="single-tap inline-flex flex-1 sm:flex-none items-center justify-center max-w-full px-4 py-2.5 min-h-[44px] rounded-full bg-violet-100 text-violet-800 font-bold text-sm text-center disabled:opacity-40">{resourceFileBusy===`${r.id}:preview`?'Opening…':'👀 Preview'}</button>
                     <button type="button" disabled={!!resourceFileBusy} onClick={()=>openResourceFile(r,'download')} className="single-tap inline-flex flex-1 sm:flex-none items-center justify-center max-w-full px-4 py-2.5 min-h-[44px] rounded-full bg-violet-700 text-white font-bold text-sm text-center disabled:opacity-40">{resourceFileBusy===`${r.id}:download`?'Downloading…':'↓ Download'}</button>
                     <button type="button" onClick={()=>toggleSavedResource(r)} className="single-tap flex-1 sm:flex-none max-w-full px-4 py-2.5 min-h-[44px] rounded-full bg-violet-50 font-bold text-sm text-center">{savedResources.some(x=>x.id===r.id)?'🔖 Saved':'🔖 Save'}</button>
                     <button type="button" onClick={() => shareResources(r.title)} className="single-tap flex-1 sm:flex-none max-w-full px-4 py-2.5 min-h-[44px] rounded-full bg-pink-100 font-bold text-sm text-center">🔗 Share</button>
@@ -3728,7 +3851,7 @@ export default function App() {
               {!myPurchases.length && <p className="bg-white rounded-3xl p-5 shadow-sm text-slate-500">No purchases yet. Approved payments will appear here.</p>}
             </>}
             <h3 className="font-black mt-7 mb-2">Saved Free Resources</h3>
-            {savedResources.filter(r=>`${r.title} ${cleanDisplayTitle(r.title)} ${r.subject || ''}`.toLowerCase().includes(downloadQuery.toLowerCase())).map(r=><div key={r.id} className="bg-white rounded-3xl p-4 mb-2 shadow-sm flex flex-wrap items-center gap-3 max-w-full min-w-0 overflow-hidden"><span className="w-11 h-14 shrink-0 rounded-2xl bg-red-50 text-red-600 font-black text-xs flex items-center justify-center">PDF</span><div className="flex-1 basis-40 min-w-0"><b className="block max-w-full break-words [overflow-wrap:anywhere] line-clamp-2">{cleanDisplayTitle(r.title)}</b><span className="block max-w-full break-words [overflow-wrap:anywhere] line-clamp-2 text-xs text-slate-500">{[cleanDisplaySubject(r.subject,r.title),r.board,r.academic_year].filter(Boolean).join(' · ')}</span></div><button type="button" disabled={!!resourceFileBusy} onClick={()=>openResourceFile(r,'preview')} className="shrink-0 whitespace-nowrap px-4 py-2 rounded-full bg-violet-100 font-bold text-sm disabled:opacity-40">{resourceFileBusy===`${r.id}:preview`?'Opening…':'Preview'}</button><button type="button" aria-label="Download" disabled={!!resourceFileBusy} onClick={()=>openResourceFile(r,'download')} className="shrink-0 w-10 h-10 rounded-full bg-violet-700 text-white flex items-center justify-center font-black disabled:opacity-40">{resourceFileBusy===`${r.id}:download`?'…':'↓'}</button><button aria-label="Remove saved" onClick={()=>toggleSavedResource(r)} className="shrink-0 w-9 h-9 rounded-full font-black text-slate-400">•••</button></div>)}
+            {savedResources.filter(r=>`${r.title} ${cleanDisplayTitle(r.title)} ${r.subject || ''}`.toLowerCase().includes(downloadQuery.toLowerCase())).map(r=><div key={r.id} className="bg-white rounded-3xl p-4 mb-2 shadow-sm flex flex-wrap items-center gap-3 max-w-full min-w-0 overflow-hidden"><span className="w-11 h-14 shrink-0 rounded-2xl bg-red-50 text-red-600 font-black text-xs flex items-center justify-center">PDF</span><div className="flex-1 basis-40 min-w-0"><b className="block max-w-full break-words [overflow-wrap:anywhere] line-clamp-2">{cleanDisplayTitle(r.title)}</b><span className="block max-w-full break-words [overflow-wrap:anywhere] line-clamp-2 text-xs text-slate-500">{[cleanDisplaySubject(r.subject,r.title),r.board,r.academic_year].filter(Boolean).join(' · ')}</span></div><button type="button" disabled={!!resourceFileBusy} {...resourcePrefetchProps(r)} onClick={()=>openResourceFile(r,'preview')} className="shrink-0 whitespace-nowrap px-4 py-2 rounded-full bg-violet-100 font-bold text-sm disabled:opacity-40">{resourceFileBusy===`${r.id}:preview`?'Opening…':'Preview'}</button><button type="button" aria-label="Download" disabled={!!resourceFileBusy} onClick={()=>openResourceFile(r,'download')} className="shrink-0 w-10 h-10 rounded-full bg-violet-700 text-white flex items-center justify-center font-black disabled:opacity-40">{resourceFileBusy===`${r.id}:download`?'…':'↓'}</button><button aria-label="Remove saved" onClick={()=>toggleSavedResource(r)} className="shrink-0 w-9 h-9 rounded-full font-black text-slate-400">•••</button></div>)}
             {!savedResources.length && <p className="bg-white rounded-3xl p-5 shadow-sm text-slate-500">Tap 🔖 Save on any free PYQ, note or project and it will appear here.</p>}
           </section>
         )}
@@ -3786,6 +3909,8 @@ export default function App() {
                 </form>
               )}
               <div className="flex items-center gap-4 p-5 min-w-0"><span className="text-xl shrink-0">ℹ️</span><span className="flex-1 min-w-0"><b className="block">{L.about}</b><span className="text-sm text-slate-500">Notes • PYQs • Projects · App version 1.0.0</span></span><span className="shrink-0 font-black text-slate-400">›</span></div>
+              <button onClick={() => navigate('privacy')} className="w-full flex items-center gap-4 p-5 text-left min-w-0"><span className="text-xl shrink-0">🔐</span><span className="flex-1 min-w-0"><b className="block">Privacy &amp; Security Policy</b><span className="text-sm text-slate-500">How your data and material access are protected</span></span><span className="shrink-0 font-black text-slate-400">›</span></button>
+              <button onClick={() => navigate('terms')} className="w-full flex items-center gap-4 p-5 text-left min-w-0"><span className="text-xl shrink-0">📄</span><span className="flex-1 min-w-0"><b className="block">Terms of Service</b><span className="text-sm text-slate-500">Rules for using StudyHub and paid material</span></span><span className="shrink-0 font-black text-slate-400">›</span></button>
               {user && <button onClick={() => signOutAndClear()} className="w-full flex items-center gap-4 p-5 text-left text-red-600 min-w-0"><span className="text-xl shrink-0">↩️</span><b>{L.logout}</b></button>}
             </div>
 
@@ -4385,16 +4510,22 @@ export default function App() {
         )}
       </main>
 
-      <footer className="w-full max-w-[520px] mx-auto border-t bg-white/80">
-        <div className="w-full max-w-[520px] mx-auto px-4 py-6 flex flex-col sm:flex-row sm:flex-wrap gap-3 sm:items-center text-sm min-w-0">
-          <img src="/icon.svg" alt="" className="w-7 h-7 rounded-lg" /><b>StudyHub</b>
-          <span className="text-slate-500">Premium notes, IMP questions &amp; projects for MSBTE &amp; DBATU.</span>
-          <span className="sm:ml-auto flex flex-col min-[430px]:flex-row flex-wrap gap-2 min-[430px]:gap-4 font-semibold max-w-full min-w-0 break-words [overflow-wrap:anywhere]">
+      <footer className="w-full max-w-[520px] mx-auto px-5 pb-[calc(7rem+env(safe-area-inset-bottom))]">
+        <div className="bg-white border border-violet-100 rounded-[28px] px-5 py-6 text-sm min-w-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <img src="/icon.svg" alt="" className="w-7 h-7 shrink-0 rounded-lg" /><b>StudyHub</b>
+          </div>
+          <p className="text-slate-500 mt-2">Premium notes, IMP questions &amp; projects for MSBTE &amp; DBATU.</p>
+          <nav aria-label="Legal" className="flex flex-wrap gap-x-5 gap-y-2 mt-4 font-extrabold text-violet-800">
+            <button onClick={() => navigate('privacy')} className="hover:text-violet-600">🔐 Privacy &amp; Security Policy</button>
+            <button onClick={() => navigate('terms')} className="hover:text-violet-600">📄 Terms of Service</button>
+          </nav>
+          <div className="flex flex-col min-[430px]:flex-row flex-wrap gap-2 min-[430px]:gap-4 mt-3 font-semibold max-w-full min-w-0 break-words [overflow-wrap:anywhere]">
             <a href="mailto:studyhubowner@gmail.com">studyhubowner@gmail.com</a>
             <a href={TELEGRAM} target="_blank" rel="noreferrer">✈️ Telegram @StudyHubOwner</a>
-          </span>
+          </div>
+          <div className="text-xs text-slate-400 mt-4">© {new Date().getFullYear()} StudyHub · Refund</div>
         </div>
-        <div className="text-center text-xs text-slate-400 pb-5">© {new Date().getFullYear()} StudyHub · <button onClick={() => navigate('privacy')} className="hover:text-violet-700">Privacy &amp; Security</button> · <button onClick={() => navigate('terms')} className="hover:text-violet-700">Terms</button> · Refund</div>
       </footer>
 
       <a href={TELEGRAM} target="_blank" rel="noreferrer" aria-label="Telegram support" className="telegram-float fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom))] md:bottom-5 right-3 md:right-5 w-11 h-11 md:w-12 md:h-12 rounded-full bg-sky-500/95 text-white text-lg md:text-xl flex items-center justify-center shadow-soft z-40">✈️</a>
@@ -4413,8 +4544,72 @@ export default function App() {
             <div className="grid grid-cols-[1fr_auto_auto] gap-2 mt-6">
               <button type="button" disabled={!!resourceFileBusy} onClick={()=>openResourceFile(resourceDetail,'download')} className="text-center bg-violet-700 text-white py-3.5 rounded-full font-black disabled:opacity-40">{resourceFileBusy===`${resourceDetail.id}:download`?'Downloading…':'↓ Download PDF'}</button>
               <button aria-label="Save" onClick={()=>toggleSavedResource(resourceDetail)} className="w-12 rounded-full bg-violet-100">{savedResources.some(x=>x.id===resourceDetail.id)?'🔖':'☆'}</button>
-              <button type="button" aria-label="Preview" disabled={!!resourceFileBusy} onClick={()=>openResourceFile(resourceDetail,'preview')} className="w-12 rounded-full bg-violet-100 flex items-center justify-center disabled:opacity-40">{resourceFileBusy===`${resourceDetail.id}:preview`?'…':'👀'}</button>
+              <button type="button" aria-label="Preview" disabled={!!resourceFileBusy} {...resourcePrefetchProps(resourceDetail)} onClick={()=>openResourceFile(resourceDetail,'preview')} className="w-12 rounded-full bg-violet-100 flex items-center justify-center disabled:opacity-40">{resourceFileBusy===`${resourceDetail.id}:preview`?'…':'👀'}</button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {resourcePreview && (
+        <div className="overlay-enter fixed inset-0 z-[80] bg-violet-950/80 backdrop-blur-sm flex items-stretch sm:items-center justify-center p-0 sm:p-4" role="dialog" aria-modal="true" aria-label={`Preview ${cleanDisplayTitle(resourcePreview.resource.title)}`}>
+          <div className="pop-enter bg-white w-full max-w-4xl min-w-0 h-[100dvh] sm:h-[calc(100dvh-2rem)] flex flex-col overflow-hidden sm:rounded-[2rem]">
+            <div className="flex items-center gap-2 sm:gap-3 px-3 sm:px-5 pt-[calc(.75rem+env(safe-area-inset-top))] pb-3 border-b border-violet-100 bg-white shrink-0">
+              <button type="button" aria-label="Back" onClick={closeResourcePreview} className="w-11 h-11 shrink-0 rounded-full bg-violet-50 font-black text-lg">←</button>
+              <div className="flex-1 min-w-0">
+                <b className="block truncate">{cleanDisplayTitle(resourcePreview.resource.title)}</b>
+                <span className="block truncate text-xs font-semibold text-slate-500">{[cleanDisplaySubject(resourcePreview.resource.subject, resourcePreview.resource.title), resourcePreview.resource.board, resourcePreview.resource.semester ? `Sem ${resourcePreview.resource.semester}` : ''].filter(Boolean).join(' · ') || 'Free Resource · StudyHub'}</span>
+              </div>
+              {resourcePreview.url && <button type="button" onClick={() => downloadBlobUrl(resourcePreview.url, resourcePreview.filename)} className="shrink-0 min-h-[44px] px-4 rounded-full bg-violet-700 text-white font-black text-sm">↓ Download</button>}
+              <button type="button" aria-label="Close preview" onClick={closeResourcePreview} className="w-11 h-11 shrink-0 rounded-full bg-pink-100 font-black">✕</button>
+            </div>
+            <div className="relative flex-1 min-h-0 bg-violet-50/60">
+              {resourcePreview.loading && (
+                <div role="status" aria-live="polite" className="absolute inset-0 p-4 sm:p-8">
+                  <div className="h-full rounded-3xl bg-white shadow-soft p-5 sm:p-8 animate-pulse">
+                    <div className="h-5 w-2/3 rounded-full bg-violet-100" />
+                    <div className="mt-3 h-4 w-1/3 rounded-full bg-violet-50" />
+                    <div className="mt-8 space-y-3">{[92,100,96,88,100,94,72].map((w,i)=><div key={i} className="h-3 rounded-full bg-slate-100" style={{width:`${w}%`}} />)}</div>
+                    <p className="mt-10 text-center font-extrabold text-violet-800">Opening inside StudyHub…</p>
+                    <p className="mt-1 text-center text-sm font-semibold text-slate-500">Large PDFs can take a few seconds on slow internet.</p>
+                  </div>
+                </div>
+              )}
+              {!resourcePreview.loading && resourcePreview.error && (
+                <div className="absolute inset-0 flex items-center justify-center p-4">
+                  <div className="bg-white border border-pink-100 shadow-soft rounded-[2rem] p-6 max-w-md w-full text-center">
+                    <div className="text-5xl">📄</div>
+                    <b className="block text-lg mt-3">Could not open preview</b>
+                    <p className="text-sm text-slate-600 mt-2 break-words">{resourcePreview.error}</p>
+                    <div className="grid grid-cols-2 gap-2 mt-5">
+                      <button type="button" onClick={() => openResourceFile(resourcePreview.resource, 'preview')} className="py-3 rounded-full bg-violet-700 text-white font-black">Try Again</button>
+                      <button type="button" onClick={closeResourcePreview} className="py-3 rounded-full bg-violet-100 text-violet-800 font-black">Back</button>
+                    </div>
+                  </div>
+                </div>
+              )}
+              {!resourcePreview.loading && !resourcePreview.error && resourcePreview.url && resourcePreview.mime === 'application/pdf' && (
+                <iframe key={resourcePreview.url} title={`PDF preview: ${cleanDisplayTitle(resourcePreview.resource.title)}`} src={`${resourcePreview.url}#toolbar=1&navpanes=0&view=FitH`} className="absolute inset-0 w-full h-full border-0 bg-white" />
+              )}
+              {!resourcePreview.loading && !resourcePreview.error && resourcePreview.url && resourcePreview.mime.startsWith('image/') && (
+                <div className="absolute inset-0 overflow-auto p-3 sm:p-6 flex items-start justify-center">
+                  <img src={resourcePreview.url} alt={cleanDisplayTitle(resourcePreview.resource.title)} className="max-w-full h-auto rounded-2xl shadow-soft bg-white" />
+                </div>
+              )}
+              {!resourcePreview.loading && !resourcePreview.error && resourcePreview.url && resourcePreview.mime === 'text/plain' && (
+                <pre className="absolute inset-0 overflow-auto whitespace-pre-wrap break-words bg-white p-4 sm:p-8 font-sans text-[15px] leading-7 text-slate-800">{resourcePreview.text}</pre>
+              )}
+              {!resourcePreview.loading && !resourcePreview.error && resourcePreview.url && !['application/pdf','text/plain'].includes(resourcePreview.mime) && !resourcePreview.mime.startsWith('image/') && (
+                <div className="absolute inset-0 flex items-center justify-center p-4">
+                  <div className="bg-white shadow-soft rounded-[2rem] p-6 max-w-md w-full text-center">
+                    <div className="text-5xl">📄</div>
+                    <b className="block text-lg mt-3">Preview is not available for this file type</b>
+                    <p className="text-sm text-slate-600 mt-2">You can still download it from StudyHub.</p>
+                    <button type="button" onClick={() => downloadBlobUrl(resourcePreview.url, resourcePreview.filename)} className="mt-5 w-full py-3 rounded-full bg-violet-700 text-white font-black">↓ Download</button>
+                  </div>
+                </div>
+              )}
+            </div>
+            <div className="shrink-0 px-4 pt-2 pb-[calc(.65rem+env(safe-area-inset-bottom))] bg-white border-t border-violet-100 text-center text-xs font-semibold text-slate-500">Preview inside StudyHub · Download allowed</div>
           </div>
         </div>
       )}
