@@ -1,9 +1,9 @@
 // Admin-triggered / scheduled Drive sync. Same logic as scripts/drive-sync.mjs.
 // Only the owner admin or an owner-assigned co-admin may trigger it manually.
 // Schedule it daily with Supabase pg_cron + pg_net (see README); the
-// scheduled call must send header `x-sync-secret: <SYNC_SECRET>`.
+// scheduled call must send header `x-sync-secret: <SYNC_SECRET>` (DRIVE_SYNC_SECRET is accepted as a fallback secret name).
 // The service-role key is never accepted as (or used as a fallback for) the
-// sync secret: if the x-sync-secret header is present, SYNC_SECRET must be
+// sync secret: if the x-sync-secret header is present, SYNC_SECRET (or DRIVE_SYNC_SECRET fallback) must be
 // configured and match, otherwise the request fails closed with no fallback
 // to the admin-user path.
 import { cors, json, serviceClient, requireUser, isAdminUser } from '../_shared/util.ts';
@@ -73,12 +73,12 @@ Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
   const presentedSecret = req.headers.get('x-sync-secret');
   if (presentedSecret !== null) {
-    // Scheduled path: fail closed. A missing SYNC_SECRET or a wrong secret
+    // Scheduled path: fail closed. A missing SYNC_SECRET/DRIVE_SYNC_SECRET or a wrong secret
     // is an error, never a reason to fall back to another credential
     // (in particular not the service-role key).
-    const secret = Deno.env.get('SYNC_SECRET');
+    const secret = Deno.env.get('SYNC_SECRET') || Deno.env.get('DRIVE_SYNC_SECRET');
     if (!secret) {
-      return json({ error: 'Drive sync is not configured: SYNC_SECRET is missing' }, 500);
+      return json({ error: 'Drive sync is not configured: SYNC_SECRET/DRIVE_SYNC_SECRET is missing' }, 500);
     }
     if (!(await timingSafeEqual(presentedSecret, secret))) {
       return json({ error: 'Invalid sync secret' }, 401);

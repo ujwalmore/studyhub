@@ -379,13 +379,13 @@ create table if not exists public.quiz_sessions (
   expires_at timestamptz not null default (now() + interval '2 hours'),
   submitted_at timestamptz,
   attempt_id uuid references public.quiz_attempts(id) on delete set null,
-  constraint quiz_sessions_question_count_check
+  constraint quiz_sessions_question_count_chk_v2
     check (cardinality(question_ids) = total),
-  constraint quiz_sessions_score_check
+  constraint quiz_sessions_score_total_chk_v2
     check (score is null or score <= total),
-  constraint quiz_sessions_answers_check
+  constraint quiz_sessions_answers_type_chk_v2
     check (jsonb_typeof(answers) in ('array', 'object')),
-  constraint quiz_sessions_expiry_check check (expires_at > started_at)
+  constraint quiz_sessions_expiry_after_start_chk_v2 check (expires_at > started_at)
 );
 
 alter table public.quiz_sessions

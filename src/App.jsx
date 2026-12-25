@@ -41,6 +41,29 @@ function friendlyError(error, fallback, isAdmin = false) {
 }
 
 
+// Supabase functions.invoke() hides a non-2xx JSON body behind
+// FunctionsHttpError.context (a Response). Read a clone so callers can show
+// the real reason (for example "File not uploaded yet") instead of the
+// generic "Edge Function returned a non-2xx status code".
+async function readEdgeFunctionError(error) {
+  const response = error?.context;
+  let body = null;
+  let text = '';
+  try {
+    if (response && typeof response.clone === 'function') {
+      const clone = response.clone();
+      text = await clone.text();
+      try { body = text ? JSON.parse(text) : null; } catch { body = null; }
+    }
+  } catch { /* keep generic fallback below */ }
+  return {
+    status: Number(response?.status || error?.status || 0) || null,
+    message: String(body?.error || body?.message || text || error?.message || '').trim(),
+    body,
+  };
+}
+
+
 // Drive filenames often look like
 // "1704510141_94BTEEC303ElectricalElectronicsMeasurementpdf".
 // Display a readable title without changing the stored/searchable raw title.
@@ -1964,7 +1987,24 @@ export default function App() {
   async function openViewer(item) {
     if (!supabase) { setViewer({ item, url: null, note: isAdmin ? 'No private file is uploaded for this product yet.' : 'This file will be available inside StudyHub after purchase and approval.' }); return; }
     const { data, error } = await supabase.functions.invoke('get-view-url', { body: { productId: item.id } });
-    if (error || !data?.url) { if (error) console.error('[StudyHub]', error); setMsg(isAdmin && error ? friendlyError(error, 'Could not open file.', true) : 'Buy this product first — paid files open view-only inside StudyHub after payment approval.'); return; }
+    if (error || !data?.url) {
+      const detail = error ? await readEdgeFunctionError(error) : { status: null, message: String(data?.error || '') };
+      const raw = detail.message.toLowerCase();
+      const purchased = myPurchases.some(pr => pr.product_id === item.id);
+      console.error('[StudyHub] get-view-url failed', detail, error);
+      if (detail.status === 404 || raw.includes('file not uploaded') || raw.includes('no file') || raw.includes('not found')) {
+        setMsg('File not available yet. Please contact support on Telegram @StudyHubOwner.');
+      } else if (detail.status === 403 || raw.includes('purchase required')) {
+        setMsg(purchased
+          ? 'Your purchase is recorded, but this file could not be opened. Please contact support on Telegram @StudyHubOwner.'
+          : 'Buy this product first — paid files open view-only inside StudyHub after payment approval.');
+      } else if (isAdmin && detail.message) {
+        setMsg(`Could not open file. (Admin detail: ${detail.message})`);
+      } else {
+        setMsg('Could not open file. Please try again. If it still fails, contact support on Telegram @StudyHubOwner.');
+      }
+      return;
+    }
     setViewer({ item, url: data.url });
   }
 
