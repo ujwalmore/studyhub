@@ -163,7 +163,17 @@ settings yourself. **Never send secret keys in chat or commit them to GitHub.**
    scheduled calls must send `x-sync-secret` matching the `SYNC_SECRET`
    Edge Function secret; there is no service-role fallback, and missing
    secrets fail explicitly.
-3q. **Google + Apple login (optional, configure before announcing it):**
+3q. **Profile photo upload:** run
+   `supabase/migrations/0021_profile_photo.sql` before deploying the matching
+   frontend. It creates the public-read `avatars` Storage bucket (2 MB,
+   JPG/PNG/WebP) with own-folder insert/update/delete policies, keeps
+   `profiles.avatar_url` as the saved photo URL, adds the signed-in-only
+   `get_public_avatars(uuid[])` lookup used for Doubts author photos, and
+   adds `avatar_url` to `list_co_admins()`. The browser validates JPG/PNG/
+   WebP up to 5 MB, center-crops square and uploads a resized 512×512 WebP
+   to `avatars/<user-id>/...`; removing the photo clears `avatar_url` and
+   deletes the user's own stored object.
+3r. **Google + Apple login (optional, configure before announcing it):**
    The login screen shows Google / Apple / student-sign-up tiles. Google and
    Apple use Supabase OAuth (`signInWithOAuth`) and redirect back to the site
    origin; the cap tile opens normal student Sign Up. After OAuth, a student

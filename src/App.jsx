@@ -160,6 +160,49 @@ const initialsOf = (name, email) => {
   return src.split(' ').filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join('') || 'S';
 };
 
+function Avatar({ src, name, email, className = 'w-12 h-12 text-base', imgClassName = '' }) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => { setFailed(false); }, [src]);
+  if (src && !failed) return <img src={src} alt={name || 'Profile photo'} loading="lazy" onError={() => setFailed(true)} className={`${className} shrink-0 rounded-full object-cover bg-violet-100 ${imgClassName}`} />;
+  return <div aria-label={name || 'Profile'} className={`${className} shrink-0 rounded-full bg-gradient-to-br from-violet-500 to-indigo-700 text-white flex items-center justify-center font-black`}>{initialsOf(name, email)}</div>;
+}
+
+const AVATAR_MAX_BYTES = 5 * 1024 * 1024;
+const AVATAR_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+async function prepareAvatarFile(file) {
+  if (!file) throw new Error('Please choose a profile photo.');
+  if (!AVATAR_TYPES.includes(file.type)) throw new Error('Please choose a JPG, PNG or WebP photo.');
+  if (file.size > AVATAR_MAX_BYTES) throw new Error('Profile photo must be 5 MB or smaller.');
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const image = await new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error('This photo could not be opened. Please choose another JPG, PNG or WebP photo.'));
+      img.src = objectUrl;
+    });
+    if (image.naturalWidth < 96 || image.naturalHeight < 96) throw new Error('Profile photo is too small. Please choose a photo at least 96 × 96 pixels.');
+    const side = Math.min(image.naturalWidth, image.naturalHeight);
+    const sx = Math.floor((image.naturalWidth - side) / 2);
+    const sy = Math.floor((image.naturalHeight - side) / 2);
+    const canvas = document.createElement('canvas');
+    canvas.width = 512; canvas.height = 512;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Photo editing is not available in this browser.');
+    ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, 512, 512);
+    ctx.drawImage(image, sx, sy, side, side, 0, 0, 512, 512);
+    const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/webp', 0.86));
+    if (!blob) throw new Error('This photo could not be prepared. Please try another photo.');
+    return { blob, previewUrl: URL.createObjectURL(blob) };
+  } finally { URL.revokeObjectURL(objectUrl); }
+}
+const avatarStoragePath = (url) => {
+  const marker = '/storage/v1/object/public/avatars/';
+  const index = String(url || '').indexOf(marker);
+  if (index < 0) return '';
+  try { return decodeURIComponent(String(url).slice(index + marker.length).split('?')[0]); } catch { return ''; }
+};
+
 function Cover({ item, large }) {
   const coverUrl = item.cover_path
     ? (/^https?:\/\//i.test(item.cover_path) ? item.cover_path
@@ -276,6 +319,10 @@ export default function App() {
   const [passwordForm, setPasswordForm] = useState({ next: '', confirm: '' });
   const [changingPassword, setChangingPassword] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
+  const [avatarDraft, setAvatarDraft] = useState(null); // { blob, previewUrl }
+  const [avatarBusy, setAvatarBusy] = useState('');
+  const avatarInputRef = useRef(null);
+  useEffect(() => () => { if (avatarDraft?.previewUrl) URL.revokeObjectURL(avatarDraft.previewUrl); }, [avatarDraft?.previewUrl]);
   const [profileNeedsMigration, setProfileNeedsMigration] = useState(false);
   const [accountLoading, setAccountLoading] = useState(false);
   const [darkMode, setDarkMode] = useState(() => localStorage.getItem('sh_dark') === '1');
@@ -906,11 +953,9 @@ export default function App() {
     if (!phone) { setMsg('Please enter a valid 10-digit Indian mobile / WhatsApp number.'); return; }
     const course = cleanName(profileForm.course).slice(0, 80);
     const university = cleanName(profileForm.university).slice(0, 120);
-    const avatarUrl = (profileForm.avatarUrl || '').trim().slice(0, 500);
-    if (avatarUrl && !/^https:\/\//i.test(avatarUrl)) { setMsg('Avatar photo link must start with https://'); return; }
     setSavingProfile(true);
     let { data, error } = await supabase.from('profiles')
-      .update({ full_name: fullName, phone, course: course || null, university: university || null, avatar_url: avatarUrl || null })
+      .update({ full_name: fullName, phone, course: course || null, university: university || null })
       .eq('id', user.id)
       .select('id, email, role, suspended, created_at, full_name, phone, course, university, avatar_url').single();
     if (error) {
@@ -918,8 +963,8 @@ export default function App() {
       const retry = await supabase.from('profiles').update({ full_name: fullName, phone }).eq('id', user.id)
         .select('id, email, role, suspended, created_at, full_name, phone').single();
       if (!retry.error) {
-        localStorage.setItem('sh_profile_extra_' + user.id, JSON.stringify({ course, university, avatarUrl }));
-        data = { ...retry.data, course, university, avatar_url: avatarUrl }; error = null;
+        localStorage.setItem('sh_profile_extra_' + user.id, JSON.stringify({ course, university, avatarUrl: profile?.avatar_url || '' }));
+        data = { ...retry.data, course, university, avatar_url: profile?.avatar_url || '' }; error = null;
         setProfileExtraNeedsMigration(true);
       } else error = retry.error;
     }
@@ -929,6 +974,59 @@ export default function App() {
     setProfileForm({ fullName: data.full_name || '', phone: data.phone || '', course: data.course || '', university: data.university || '', avatarUrl: data.avatar_url || '' });
     setPayForm(prev => ({ ...prev, payerName: data.full_name || prev.payerName, payerPhone: data.phone || prev.payerPhone }));
     setMsg('✅ Profile saved.');
+  }
+  async function chooseAvatar(file) {
+    if (!file) return;
+    setAvatarBusy('preparing');
+    try {
+      const prepared = await prepareAvatarFile(file);
+      setAvatarDraft(prepared);
+      setMsg('Photo preview ready. Tap Save Photo to save it.');
+    } catch (error) { setMsg(error.message || 'Could not prepare this photo.'); }
+    finally { setAvatarBusy(''); if (avatarInputRef.current) avatarInputRef.current.value = ''; }
+  }
+  async function uploadAvatar() {
+    if (!supabase || !user || !avatarDraft?.blob) return;
+    setAvatarBusy('uploading');
+    const oldPath = avatarStoragePath(profile?.avatar_url);
+    const path = `${user.id}/avatar-${Date.now()}.webp`;
+    try {
+      const { error: uploadError } = await supabase.storage.from('avatars').upload(path, avatarDraft.blob, { contentType: 'image/webp', cacheControl: '31536000', upsert: false });
+      if (uploadError) throw uploadError;
+      const { data: publicData } = supabase.storage.from('avatars').getPublicUrl(path);
+      const avatarUrl = publicData?.publicUrl || '';
+      if (!avatarUrl) throw new Error('Photo uploaded but its public link could not be created.');
+      const { data, error } = await supabase.from('profiles').update({ avatar_url: avatarUrl }).eq('id', user.id)
+        .select('id, email, role, suspended, created_at, full_name, phone, course, university, avatar_url').single();
+      if (error) { await supabase.storage.from('avatars').remove([path]); throw error; }
+      setProfile(prev => ({ ...(prev || {}), ...data }));
+      setProfileForm(prev => ({ ...prev, avatarUrl }));
+      setAvatarDraft(null);
+      if (oldPath && oldPath.startsWith(`${user.id}/`) && oldPath !== path) await supabase.storage.from('avatars').remove([oldPath]);
+      setMsg('✅ Profile photo updated.');
+    } catch (error) {
+      const raw = String(error?.message || error || '').toLowerCase();
+      setMsg(raw.includes('bucket not found') || raw.includes('avatars')
+        ? (isAdmin ? 'Profile photo storage is not ready. Run migration 0021_profile_photo.sql first.' : 'Profile photo upload is not available yet. Please try again later.')
+        : friendlyError(error, 'Could not upload your profile photo.', isAdmin));
+    } finally { setAvatarBusy(''); }
+  }
+  async function removeAvatar() {
+    if (!supabase || !user || !profile?.avatar_url) return;
+    if (!window.confirm('Remove your profile photo?')) return;
+    setAvatarBusy('removing');
+    const oldPath = avatarStoragePath(profile.avatar_url);
+    try {
+      const { data, error } = await supabase.from('profiles').update({ avatar_url: null }).eq('id', user.id)
+        .select('id, email, role, suspended, created_at, full_name, phone, course, university, avatar_url').single();
+      if (error) throw error;
+      setProfile(prev => ({ ...(prev || {}), ...data, avatar_url: '' }));
+      setProfileForm(prev => ({ ...prev, avatarUrl: '' }));
+      setAvatarDraft(null);
+      if (oldPath && oldPath.startsWith(`${user.id}/`)) await supabase.storage.from('avatars').remove([oldPath]);
+      setMsg('✅ Profile photo removed.');
+    } catch (error) { setMsg(friendlyError(error, 'Could not remove your profile photo.', isAdmin)); }
+    finally { setAvatarBusy(''); }
   }
   async function changePassword(e) {
     e.preventDefault();
@@ -1125,7 +1223,20 @@ export default function App() {
       .order('pinned', { ascending: false }).order('created_at', { ascending: false }).limit(200);
     if (error) { setDoubtsNeedsMigration(true); return; }
     setDoubtsNeedsMigration(false);
-    setDoubts((data || []).map(d => ({ ...d, answers: (d.doubt_answers || []).filter(a => !a.hidden || isAdmin || a.user_id === user.id) })));
+    const rows = data || [];
+    const authorIds = [...new Set(rows.flatMap(d => [d.user_id, ...(d.doubt_answers || []).map(a => a.user_id)]).filter(Boolean))];
+    let avatarById = {};
+    if (authorIds.length) {
+      const { data: publicAvatars } = await supabase.rpc('get_public_avatars', { p_user_ids: authorIds });
+      avatarById = Object.fromEntries((publicAvatars || []).map(row => [row.id, row.avatar_url || '']));
+    }
+    if (profile?.avatar_url) avatarById[user.id] = profile.avatar_url;
+    setDoubts(rows.map(d => ({
+      ...d,
+      author_avatar_url: avatarById[d.user_id] || '',
+      answers: (d.doubt_answers || []).filter(a => !a.hidden || isAdmin || a.user_id === user.id)
+        .map(a => ({ ...a, author_avatar_url: avatarById[a.user_id] || '' })),
+    })));
   }
   useEffect(() => { if (user && (page === 'doubts' || (page === 'admin' && adminTab === 'doubts'))) loadDoubts(); }, [page, adminTab, user?.id]);
   async function askDoubt(e) {
@@ -2286,9 +2397,7 @@ export default function App() {
         {page === 'home' && (<>
           <section className="mt-5">
             <div className="flex items-center gap-3">
-              {profile?.avatar_url
-                ? <img src={profile.avatar_url} alt={displayName} className="w-14 h-14 shrink-0 rounded-full object-cover bg-violet-100" />
-                : <div className="w-14 h-14 shrink-0 rounded-full bg-gradient-to-br from-violet-500 to-indigo-700 text-white flex items-center justify-center font-black text-lg">{initialsOf(profile?.full_name, user?.email || 'Student')}</div>}
+              <Avatar src={profile?.avatar_url} name={profile?.full_name || displayName} email={user?.email || 'Student'} className="w-14 h-14 text-lg" />
               <div className="flex-1 min-w-0"><h2 className="text-xl sm:text-2xl font-black leading-tight break-words [overflow-wrap:anywhere] line-clamp-2">Hi, {displayName}! 👋</h2><p className="text-sm text-slate-500">Keep Learning, Keep Growing!</p></div>
             </div>
             {renderSmartSearch({ context: 'home', label: 'Search notes, PYQs and projects', placeholder: 'Search notes, PYQs, projects… try DSA, Java, Sem 3', className: 'mt-4' })}
@@ -2942,7 +3051,7 @@ export default function App() {
                   </div>
                   <h3 className="text-lg sm:text-xl font-black mt-3 break-words [overflow-wrap:anywhere]">{d.title}</h3>
                   <p className="text-slate-600 mt-1 whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{d.body}</p>
-                  <p className="text-xs font-bold text-slate-400 mt-2">Asked by {d.author_name || 'Student'} · {(d.answers || []).length} answer(s)</p>
+                  <div className="flex items-center gap-2 mt-3"><Avatar src={d.author_avatar_url} name={d.author_name} email="" className="w-8 h-8 text-[11px]" /><p className="text-xs font-bold text-slate-400">Asked by {d.author_name || 'Student'} · {(d.answers || []).length} answer(s)</p></div>
 
                   <div className="flex flex-wrap gap-2 mt-4">
                     <button onClick={() => setOpenDoubtId(openDoubtId === d.id ? null : d.id)} className="px-4 py-2 rounded-full bg-violet-700 text-white font-extrabold text-sm">
@@ -2963,7 +3072,7 @@ export default function App() {
                       {(d.answers || []).map(a => (
                         <div key={a.id} className={`rounded-3xl p-4 ${a.is_admin_answer ? 'bg-violet-50 border border-violet-200' : 'bg-slate-50'}`}>
                           <div className="flex flex-wrap items-center gap-2 text-xs font-black">
-                            <span>{a.is_admin_answer ? '👑 Admin' : '🎓'} {a.author_name || 'Student'}</span>
+                            <span className="flex items-center gap-2"><Avatar src={a.author_avatar_url} name={a.author_name} email="" className="w-7 h-7 text-[10px]" />{a.is_admin_answer ? '👑 Admin' : '🎓'} {a.author_name || 'Student'}</span>
                             <span className="ml-auto text-slate-400">{fmtDate(a.created_at)}</span>
                           </div>
                           <p className="mt-2 whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-slate-700">{a.body}</p>
@@ -3004,9 +3113,7 @@ export default function App() {
             {/* Profile header — screenshot style */}
             <div className="mt-5 bg-white rounded-[2rem] p-6 shadow-soft text-center w-full max-w-none overflow-hidden">
               <div className="relative w-28 h-28 mx-auto">
-                {profile?.avatar_url
-                  ? <img src={profile.avatar_url} alt="Profile" className="w-28 h-28 rounded-full object-cover border-4 border-violet-100" onError={e => { e.currentTarget.style.display = 'none'; }} />
-                  : <div className="w-28 h-28 rounded-full bg-gradient-to-br from-violet-100 to-indigo-200 text-violet-800 border-4 border-violet-100 flex items-center justify-center text-4xl font-black">{initialsOf(profile?.full_name, user.email)}</div>}
+                <Avatar src={avatarDraft?.previewUrl || profile?.avatar_url} name={profile?.full_name} email={user.email} className="w-28 h-28 text-4xl" imgClassName="border-4 border-violet-100" />
                 <a href="#edit-profile" aria-label="Edit profile" className="absolute bottom-1 right-1 w-9 h-9 rounded-full bg-violet-700 text-white flex items-center justify-center shadow-soft">✏️</a>
               </div>
               <div className="mt-3 text-2xl font-black break-words [overflow-wrap:anywhere] line-clamp-2">{profile?.full_name || 'StudyHub Student'}</div>
@@ -3115,8 +3222,22 @@ export default function App() {
                   <input value={profileForm.course} onChange={e => setProfileForm({ ...profileForm, course: e.target.value })} placeholder="e.g. TE Computer Engineering" className="w-full border rounded-full px-4 py-3" /></div>
                 <div><label className="block font-bold text-sm mb-1">University / Board</label>
                   <input value={profileForm.university} onChange={e => setProfileForm({ ...profileForm, university: e.target.value })} placeholder="e.g. DBATU University / MSBTE" className="w-full border rounded-full px-4 py-3" /></div>
-                <div className="sm:col-span-2"><label className="block font-bold text-sm mb-1">Avatar photo link (optional)</label>
-                  <input type="url" value={profileForm.avatarUrl} onChange={e => setProfileForm({ ...profileForm, avatarUrl: e.target.value })} placeholder="https://… your photo link" className="w-full border rounded-full px-4 py-3" /></div>
+                <div className="sm:col-span-2 bg-violet-50/70 border border-violet-100 rounded-[2rem] p-4">
+                  <label className="block font-bold text-sm mb-3">Profile photo</label>
+                  <div className="flex flex-wrap items-center gap-4">
+                    <Avatar src={avatarDraft?.previewUrl || profile?.avatar_url} name={profileForm.fullName || profile?.full_name} email={user.email} className="w-20 h-20 text-2xl" imgClassName="border-4 border-white shadow-soft" />
+                    <div className="flex-1 min-w-[12rem]">
+                      <p className="text-sm text-slate-500 font-semibold">JPG, PNG or WebP · maximum 5 MB. Photo is center-cropped square and resized automatically.</p>
+                      <div className="flex flex-wrap gap-2 mt-3">
+                        <button type="button" disabled={!!avatarBusy} onClick={() => avatarInputRef.current?.click()} className="px-5 py-2.5 rounded-full bg-violet-700 text-white font-extrabold text-sm disabled:opacity-40">{avatarBusy === 'preparing' ? 'Preparing…' : profile?.avatar_url || avatarDraft ? '📷 Change Photo' : '📷 Upload Photo'}</button>
+                        {avatarDraft && <button type="button" disabled={!!avatarBusy} onClick={uploadAvatar} className="px-5 py-2.5 rounded-full bg-gradient-to-r from-pink-500 to-violet-600 text-white font-extrabold text-sm disabled:opacity-40">{avatarBusy === 'uploading' ? 'Uploading…' : '✅ Save Photo'}</button>}
+                        {avatarDraft && <button type="button" disabled={!!avatarBusy} onClick={() => setAvatarDraft(null)} className="px-5 py-2.5 rounded-full bg-white border border-violet-200 font-extrabold text-sm disabled:opacity-40">Cancel</button>}
+                        {!avatarDraft && profile?.avatar_url && <button type="button" disabled={!!avatarBusy} onClick={removeAvatar} className="px-5 py-2.5 rounded-full bg-pink-100 text-pink-700 font-extrabold text-sm disabled:opacity-40">{avatarBusy === 'removing' ? 'Removing…' : '🗑️ Remove Photo'}</button>}
+                      </div>
+                      <input ref={avatarInputRef} type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={e => chooseAvatar(e.target.files?.[0])} />
+                    </div>
+                  </div>
+                </div>
               </div>
               <label className="block font-bold text-sm mb-1 mt-3">Email (cannot be changed)</label>
               <input disabled value={user.email} className="w-full border rounded-full px-4 py-3 bg-slate-50 text-slate-500" />
@@ -3575,7 +3696,7 @@ export default function App() {
                     return (
                       <div key={student.id} className="bg-white rounded-3xl p-5 shadow-soft min-w-0 overflow-hidden">
                         <div className="flex flex-wrap items-start gap-3">
-                          <div className="w-12 h-12 rounded-full bg-gradient-to-br from-violet-500 to-indigo-700 text-white flex items-center justify-center font-black shrink-0">{initialsOf(student.full_name, student.email)}</div>
+                          <Avatar src={student.avatar_url} name={student.full_name} email={student.email} className="w-12 h-12 text-base" />
                           <div className="flex-1 min-w-0">
                             <div className="flex flex-wrap items-center gap-2"><b className="text-lg break-words [overflow-wrap:anywhere]">{student.full_name || student.email}</b><span className={`px-2.5 py-1 rounded-full text-[11px] font-black ${studentIsOwner ? 'bg-amber-100' : studentIsCoAdmin ? 'bg-violet-100 text-violet-800' : student.suspended ? 'bg-pink-100 text-pink-700' : 'bg-emerald-100'}`}>{studentIsOwner ? '👑 OWNER ADMIN' : studentIsCoAdmin ? '🛡️ CO-ADMIN' : student.suspended ? '⛔ SUSPENDED' : '✅ ACTIVE'}</span></div>
                             <div className="text-sm text-slate-600 mt-1 break-words [overflow-wrap:anywhere]">
@@ -3637,7 +3758,7 @@ export default function App() {
                     </div>
                     {coAdmins.map(coAdmin => (
                       <div key={coAdmin.id} className="border border-violet-50 rounded-3xl p-4 flex flex-wrap items-center gap-3 min-w-0">
-                        <div className="w-12 h-12 rounded-full bg-gradient-to-br from-violet-500 to-indigo-700 text-white flex items-center justify-center font-black shrink-0">{initialsOf(coAdmin.full_name, coAdmin.email)}</div>
+                        <Avatar src={coAdmin.avatar_url} name={coAdmin.full_name} email={coAdmin.email} className="w-12 h-12 text-base" />
                         <div className="flex-1 min-w-0">
                           <b className="break-words [overflow-wrap:anywhere]">{coAdmin.full_name || coAdmin.email}</b>
                           <span className="ml-2 px-2.5 py-1 rounded-full bg-violet-100 text-violet-800 text-[11px] font-black">🛡️ CO-ADMIN</span>{coAdmin.suspended && <span className="ml-2 px-2.5 py-1 rounded-full bg-pink-100 text-pink-700 text-[11px] font-black">SUSPENDED</span>}
@@ -3775,7 +3896,7 @@ export default function App() {
                       </div>
                       <p className="font-extrabold mt-2 break-words [overflow-wrap:anywhere]">{d.title}</p>
                       <p className="text-sm text-slate-600 mt-1 break-words [overflow-wrap:anywhere]">{d.body}</p>
-                      <p className="text-xs font-bold text-slate-400 mt-2">By {d.author_name || 'Student'} · {(d.answers || []).length} answer(s){d.hidden ? ' · Hidden from students' : ''}</p>
+                      <div className="flex items-center gap-2 mt-2"><Avatar src={d.author_avatar_url} name={d.author_name} email="" className="w-8 h-8 text-[11px]" /><p className="text-xs font-bold text-slate-400">By {d.author_name || 'Student'} · {(d.answers || []).length} answer(s){d.hidden ? ' · Hidden from students' : ''}</p></div>
                       {(d.answers || []).length > 0 && <div className="mt-3 space-y-2">{(d.answers || []).map(a => <div key={a.id} className="bg-violet-50 rounded-2xl p-3 text-sm"><b>{a.author_name || 'Student'}{a.is_admin_answer ? ' · Admin' : ''}</b><p className="mt-1 whitespace-pre-wrap break-words">{a.body}</p></div>)}</div>}
                       <form onSubmit={e => { e.preventDefault(); answerDoubt(d); }} className="mt-3 grid gap-2">
                         <label className="font-bold text-sm">Answer this doubt<textarea required minLength={2} rows={3} value={answerDrafts[d.id] || ''} onChange={e => setAnswerDrafts(prev => ({ ...prev, [d.id]: e.target.value }))} placeholder="Write a clear answer for the student…" className="w-full border border-violet-100 rounded-2xl px-4 py-3 mt-1 font-normal bg-white" /></label>
