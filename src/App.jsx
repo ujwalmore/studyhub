@@ -1,10 +1,13 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { supabase, isConfigured, ADMIN_EMAIL, SUPABASE_URL, SUPABASE_ANON_KEY } from './lib/supabase.js';
 import { seedProducts, seedBundles, resourceSections } from './lib/seed.js';
 import { PAYMENT_QR_DATA_URI, PAYMENT_PAYEE } from './lib/paymentQr.js';
 import { QUIZ_DEPARTMENTS, QUIZ_CATALOG, DOUBT_SUBJECTS, seedDoubts, quizStreak, makeReferralCode, quizSubjectsFor } from './lib/quizDoubts.js';
 import DbatuQuiz from './components/DbatuQuiz.jsx';
 import AdminDbatuQuiz from './components/AdminDbatuQuiz.jsx';
+// Lazy: PDF.js (and its worker) only download when a PDF is opened, so the
+// login/home bundle does not grow for students who never preview a file.
+const PdfCanvasViewer = lazy(() => import('./components/PdfCanvasViewer.jsx'));
 import { isStandaloneApp, wasAppInstalled, isIosDevice, isIosSafari } from './lib/pwa.js';
 import { POPULAR_SEARCHES, readRecentSearches, rememberSearch, clearRecentSearches, REFERRAL_MILESTONES, referralProgress, STREAK_MILESTONES, recordLoginDay, streakStats, inviteLink, inviteMessage, whatsappShareUrl, telegramShareUrl, predictImportantQuestions } from './lib/growthFeatures.js';
 
@@ -2578,17 +2581,17 @@ export default function App() {
       resourcePreviewRequestRef.current = requestId;
       resourcePreviewUrlRef.current = '';
       setResourceDetail(null);
-      setResourcePreview({ resource, loading: true, error: '', url: '', mime: '', text: '', filename: '' });
+      setResourcePreview({ resource, loading: true, error: '', url: '', blob: null, mime: '', text: '', filename: '' });
       try { window.history.pushState({ studyhubResourcePreview: resource.id }, '', window.location.href); } catch { /* modal still works */ }
       try {
         const entry = await getCachedResource(resource);
         if (resourcePreviewRequestRef.current !== requestId) return;
         resourcePreviewUrlRef.current = entry.url;
-        setResourcePreview({ resource, loading: false, error: '', url: entry.url, mime: entry.mime, text: entry.text, filename: entry.filename });
+        setResourcePreview({ resource, loading: false, error: '', url: entry.url, blob: entry.blob, mime: entry.mime, text: entry.text, filename: entry.filename });
       } catch (error) {
         if (resourcePreviewRequestRef.current !== requestId) return;
         setResourcePreview({
-          resource, loading: false, url: '', mime: '', text: '', filename: '',
+          resource, loading: false, url: '', blob: null, mime: '', text: '', filename: '',
           error: friendlyError(error, 'Could not open this file. Please try again.', isAdmin),
         });
       } finally {
@@ -4588,7 +4591,18 @@ export default function App() {
                 </div>
               )}
               {!resourcePreview.loading && !resourcePreview.error && resourcePreview.url && resourcePreview.mime === 'application/pdf' && (
-                <iframe key={resourcePreview.url} title={`PDF preview: ${cleanDisplayTitle(resourcePreview.resource.title)}`} src={`${resourcePreview.url}#toolbar=1&navpanes=0&view=FitH`} className="absolute inset-0 w-full h-full border-0 bg-white" />
+                // Canvas/PDF.js, not a blob: iframe: iPhone Safari shows a
+                // blank white page for blob PDFs inside an iframe.
+                <Suspense fallback={<div role="status" className="absolute inset-0 flex items-center justify-center font-extrabold text-violet-800">Opening inside StudyHub…</div>}>
+                  <PdfCanvasViewer
+                    key={resourcePreview.resource.id}
+                    blob={resourcePreview.blob}
+                    url={resourcePreview.blob ? '' : resourcePreview.url}
+                    title={cleanDisplayTitle(resourcePreview.resource.title)}
+                    onDownload={() => downloadBlobUrl(resourcePreview.url, resourcePreview.filename)}
+                    className="absolute inset-0"
+                  />
+                </Suspense>
               )}
               {!resourcePreview.loading && !resourcePreview.error && resourcePreview.url && resourcePreview.mime.startsWith('image/') && (
                 <div className="absolute inset-0 overflow-auto p-3 sm:p-6 flex items-start justify-center">
@@ -4640,7 +4654,18 @@ export default function App() {
             </div>
             <div className="relative no-select">
               {viewer.url
-                ? <iframe title="viewer" src={viewer.url} className="w-full h-[62dvh] sm:h-[70dvh]" />
+                ? (
+                  // Same iPhone blank-iframe issue as free previews. No
+                  // onDownload here: paid files stay view-only.
+                  <Suspense fallback={<div role="status" className="flex h-[62dvh] sm:h-[70dvh] items-center justify-center font-extrabold text-violet-800">Opening inside StudyHub…</div>}>
+                    <PdfCanvasViewer
+                      key={viewer.url}
+                      url={viewer.url}
+                      title={cleanDisplayTitle(viewer.item.title)}
+                      className="h-[62dvh] sm:h-[70dvh]"
+                    />
+                  </Suspense>
+                )
                 : <div className="p-6"><Cover item={viewer.item} large /><p className="mt-4 text-slate-600">{viewer.note}</p></div>}
               <div className="pointer-events-none absolute inset-0 flex items-center justify-center rotate-[-24deg] text-violet-600/25 font-extrabold text-xl text-center px-6">
                 {user?.email || 'StudyHub Student'} · StudyHub
