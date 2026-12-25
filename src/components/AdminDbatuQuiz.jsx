@@ -79,8 +79,8 @@ export default function AdminDbatuQuiz({ supabase, user, setMsg, navigate }) {
         fetchAllRows(supabase, 'quiz_subject_banks', '*', 'title'),
         fetchAllRows(supabase, 'quiz_subject_mappings', '*', 'sort_order'),
         supabase.rpc('admin_quiz_bank_stats'),
-        supabase.from('quiz_attempts').select('*').order('created_at', { ascending: false }).limit(200),
-        supabase.from('quiz_sessions').select('*').order('started_at', { ascending: false }).limit(200),
+        supabase.from('quiz_attempts').select('id,programme_id,subject_bank_id,subject,semester,score,total,created_at').order('created_at', { ascending: false }).limit(200),
+        supabase.from('quiz_sessions').select('id,programme_id,started_at').order('started_at', { ascending: false }).limit(200),
       ]);
       if (statsResult.error) throw statsResult.error;
       if (attemptResult.error) throw attemptResult.error;

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { supabase, isConfigured, ADMIN_EMAIL } from './lib/supabase.js';
+import { supabase, isConfigured, ADMIN_EMAIL, SUPABASE_URL, SUPABASE_ANON_KEY } from './lib/supabase.js';
 import { seedProducts, seedBundles, resourceSections } from './lib/seed.js';
 import { PAYMENT_QR_DATA_URI, PAYMENT_PAYEE } from './lib/paymentQr.js';
 import { QUIZ_DEPARTMENTS, QUIZ_CATALOG, DOUBT_SUBJECTS, seedDoubts, quizStreak, makeReferralCode, quizSubjectsFor } from './lib/quizDoubts.js';
@@ -123,11 +123,11 @@ const fmtDateTime = (v) => v ? new Date(v).toLocaleString('en-IN', { day: 'numer
 // Tolerate older/alternate notification column names from partial migrations
 // (recipient vs recipient_id, message vs body, url vs link, ...).
 const normalizeNotification = (n) => n && ({
-  ...n,
   id: n.id ?? n.notification_id ?? `${n.title || 'notification'}-${n.created_at || n.inserted_at || ''}`,
   title: n.title || 'Notification',
   body: n.body ?? n.message ?? n.text ?? '',
-  link: n.link ?? n.url ?? n.action_url ?? null,
+  // Render-time allowlist: internal paths + Telegram/WhatsApp only.
+  link: safeNotificationLink(n.link ?? n.url ?? n.action_url ?? '') || null,
   recipient_id: n.recipient_id ?? n.recipient ?? n.user_id ?? n.student_id ?? null,
   created_at: n.created_at ?? n.inserted_at ?? n.sent_at ?? null,
 });
@@ -160,10 +160,162 @@ const initialsOf = (name, email) => {
   return src.split(' ').filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join('') || 'S';
 };
 
+// ---------- Privacy helpers (DB 0022 contracts) ----------
+// Students only ever request explicit safe columns. In particular products
+// never include file_path, resources never include drive_file_id, and
+// notifications never include created_by.
+const PRODUCT_SAFE_COLUMNS = 'id,slug,title,description,board,department,semester,type,price,original_price,rating,sales,emoji,gradient,cover_path,published,featured,created_at';
+const BUNDLE_SAFE_COLUMNS = 'id,title,semester,price,original_price,emoji,gradient,published';
+const RESOURCE_SAFE_COLUMNS = 'id,section,title,department,board,academic_year,session,semester,subject,unit,mime_type,size_bytes,published,synced_at';
+const NOTIFICATION_SAFE_COLUMNS = 'id,title,body,link,recipient_id,created_at';
+const DOUBT_SAFE_COLUMNS = 'id,user_id,author_name,title,body,subject,board,semester,status,pinned,created_at,updated_at,doubt_answers(id,doubt_id,user_id,author_name,body,is_admin_answer,created_at)';
+const DOUBT_ADMIN_COLUMNS = 'id,user_id,author_name,title,body,subject,board,semester,status,pinned,hidden,reports_count,created_at,updated_at,doubt_answers(id,doubt_id,user_id,author_name,body,is_admin_answer,hidden,created_at)';
+
+const maskEmail = (email) => {
+  const value = String(email || '').trim();
+  const at = value.lastIndexOf('@');
+  if (at < 1) return value ? '•••' : '';
+  return `${value[0]}•••@${value.slice(at + 1)}`;
+};
+const maskPhone = (phone) => {
+  const digits = String(phone || '').replace(/\D/g, '');
+  if (!digits) return '';
+  return `••••••${digits.slice(-2)}`;
+};
+
+// Parse a private-storage path out of a stored value that may be a plain
+// path (new), a legacy public URL, a signed/authenticated URL, or a
+// bucket-prefixed path. Returns '' for anything else (incl. external URLs).
+function storagePathFromValue(value, bucket) {
+  const raw = String(value || '').trim();
+  if (!raw || /^(blob:|data:)/i.test(raw)) return '';
+  const markers = [
+    `/storage/v1/object/public/${bucket}/`,
+    `/storage/v1/object/sign/${bucket}/`,
+    `/storage/v1/object/authenticated/${bucket}/`,
+    `/storage/v1/object/${bucket}/`,
+  ];
+  for (const marker of markers) {
+    const index = raw.indexOf(marker);
+    if (index >= 0) {
+      try { return decodeURIComponent(raw.slice(index + marker.length).split(/[?#]/)[0]).replace(/^\/+/, ''); }
+      catch { return ''; }
+    }
+  }
+  if (/^[a-z][a-z0-9+.-]*:/i.test(raw) || raw.startsWith('//')) return '';
+  const path = raw.replace(/^\/+/, '').replace(new RegExp(`^${bucket}/`), '').split(/[?#]/)[0];
+  // Plain storage paths only: no traversal, no whitespace/control tricks.
+  if (!path || path.includes('..') || /[\s\\]/.test(path)) return '';
+  try { return decodeURIComponent(path); } catch { return ''; }
+}
+
+// External images we will render directly. Everything else must be a
+// private Supabase storage path rendered through a short-lived signed URL,
+// a local blob: preview, or it falls back to initials / gradient.
+// (Google hosts cover OAuth profile photos for signed-in students.)
+function allowedExternalImageUrl(value) {
+  const raw = String(value || '').trim();
+  if (/^blob:/i.test(raw)) return raw;
+  if (/^data:image\/(png|jpeg|webp|gif);base64,/i.test(raw)) return raw;
+  let url;
+  try { url = new URL(raw); } catch { return ''; }
+  if (url.protocol !== 'https:' || url.username || url.password) return '';
+  const host = url.hostname.toLowerCase();
+  if (host === 'googleusercontent.com' || host.endsWith('.googleusercontent.com')) return url.href;
+  return '';
+}
+
+// Notification links: internal paths plus Telegram / WhatsApp only.
+function safeNotificationLink(value) {
+  const raw = String(value || '').trim();
+  if (!raw || raw.length > 1000 || /[\s\\]/.test(raw)) return '';
+  if (raw.startsWith('/') && !raw.startsWith('//')) return raw;
+  let url;
+  try { url = new URL(raw); } catch { return ''; }
+  if (url.protocol !== 'https:' || url.username || url.password) return '';
+  const host = url.hostname.toLowerCase();
+  if (['t.me', 'telegram.me', 'wa.me', 'api.whatsapp.com', 'chat.whatsapp.com'].includes(host)) return url.href;
+  if (typeof window !== 'undefined' && url.origin === window.location.origin) return url.pathname + url.search + url.hash;
+  return '';
+}
+
+// Signed URLs for the private avatars/covers buckets, cached in memory
+// (never localStorage) until shortly before their 1-hour expiry.
+const signedUrlCache = new Map(); // `${bucket}:${path}` -> { url, expiresAt }
+const signedUrlInflight = new Map();
+function clearSignedUrlCache() { signedUrlCache.clear(); signedUrlInflight.clear(); }
+async function signedStorageUrl(bucket, path) {
+  if (!supabase || !path) return '';
+  const key = `${bucket}:${path}`;
+  const cached = signedUrlCache.get(key);
+  if (cached && cached.expiresAt > Date.now()) return cached.url;
+  if (signedUrlInflight.has(key)) return signedUrlInflight.get(key);
+  const request = (async () => {
+    try {
+      const { data, error } = await supabase.storage.from(bucket).createSignedUrl(path, 3600);
+      const url = !error && data?.signedUrl ? data.signedUrl : '';
+      if (url) signedUrlCache.set(key, { url, expiresAt: Date.now() + 55 * 60 * 1000 });
+      return url;
+    } catch { return ''; }
+    finally { signedUrlInflight.delete(key); }
+  })();
+  signedUrlInflight.set(key, request);
+  return request;
+}
+function useSignedStorageUrl(bucket, value) {
+  const [resolved, setResolved] = useState('');
+  useEffect(() => {
+    let cancelled = false;
+    const external = allowedExternalImageUrl(value);
+    if (external) { setResolved(external); return; }
+    const path = storagePathFromValue(value, bucket);
+    if (!path) { setResolved(''); return; }
+    const cached = signedUrlCache.get(`${bucket}:${path}`);
+    setResolved(cached && cached.expiresAt > Date.now() ? cached.url : '');
+    signedStorageUrl(bucket, path).then(url => { if (!cancelled) setResolved(url || ''); });
+    return () => { cancelled = true; };
+  }, [bucket, value]);
+  return resolved;
+}
+
+const SENSITIVE_STORAGE_KEYS = [
+  'sh_cart', 'sh_saved_resources', 'sh_notif_read', 'sh_quiz_attempts',
+  'sh_doubts_local', 'sh_recent_searches', 'sh_notifications', 'sh_visitor_id',
+];
+function clearSensitiveStorage() {
+  try {
+    const keys = [];
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const key = localStorage.key(i);
+      if (key && key.startsWith('sh_') && !['sh_dark', 'sh_app_installed'].includes(key)) keys.push(key);
+    }
+    keys.forEach(key => localStorage.removeItem(key));
+  } catch { /* storage unavailable */ }
+  try { sessionStorage.removeItem('sh_presence_session_id'); } catch { /* ignore */ }
+  clearSignedUrlCache();
+}
+// Keep only safe, non-identifying resource fields on this device.
+const sanitizeSavedResource = (r) => r && r.id ? {
+  id: r.id, section: r.section || '', title: r.title || '', subject: r.subject || '',
+  board: r.board || '', semester: r.semester ?? null, session: r.session || '',
+  academic_year: r.academic_year || '', department: r.department || '', unit: r.unit || '',
+  mime_type: r.mime_type || '', size_bytes: r.size_bytes ?? null,
+} : null;
+const normalizeRpcRows = (data, keys = []) => {
+  if (Array.isArray(data)) return data;
+  if (data && typeof data === 'object') {
+    for (const key of keys) if (Array.isArray(data[key])) return data[key];
+    if (Array.isArray(data.rows)) return data.rows;
+    if (Array.isArray(data.data)) return data.data;
+  }
+  return null;
+};
+
 function Avatar({ src, name, email, className = 'w-12 h-12 text-base', imgClassName = '' }) {
+  const signedSrc = useSignedStorageUrl('avatars', src);
   const [failed, setFailed] = useState(false);
-  useEffect(() => { setFailed(false); }, [src]);
-  if (src && !failed) return <img src={src} alt={name || 'Profile photo'} loading="lazy" onError={() => setFailed(true)} className={`${className} shrink-0 rounded-full object-cover bg-violet-100 ${imgClassName}`} />;
+  useEffect(() => { setFailed(false); }, [signedSrc]);
+  if (signedSrc && !failed) return <img src={signedSrc} alt={name || 'Profile photo'} loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)} className={`${className} shrink-0 rounded-full object-cover bg-violet-100 ${imgClassName}`} />;
   return <div aria-label={name || 'Profile'} className={`${className} shrink-0 rounded-full bg-gradient-to-br from-violet-500 to-indigo-700 text-white flex items-center justify-center font-black`}>{initialsOf(name, email)}</div>;
 }
 
@@ -196,22 +348,54 @@ async function prepareAvatarFile(file) {
     return { blob, previewUrl: URL.createObjectURL(blob) };
   } finally { URL.revokeObjectURL(objectUrl); }
 }
-const avatarStoragePath = (url) => {
-  const marker = '/storage/v1/object/public/avatars/';
-  const index = String(url || '').indexOf(marker);
-  if (index < 0) return '';
-  try { return decodeURIComponent(String(url).slice(index + marker.length).split('?')[0]); } catch { return ''; }
-};
+const avatarStoragePath = (url) => storagePathFromValue(url, 'avatars');
+
+// Validate + decode + re-encode an uploaded image through canvas. This
+// rejects non-images/SVG, caps dimensions, and strips EXIF/location and
+// other embedded metadata before anything is uploaded.
+async function reencodeImageFile(file, { maxBytes = 5 * 1024 * 1024, maxDimension = 2000, label = 'Image' } = {}) {
+  if (!file) throw new Error(`Please choose a ${label.toLowerCase()}.`);
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+    throw new Error(`${label} must be a JPG, PNG or WebP image.`);
+  }
+  if (file.size > maxBytes) throw new Error(`${label} must be ${Math.round(maxBytes / 1048576)} MB or smaller.`);
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const image = await new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error(`This ${label.toLowerCase()} could not be opened. Please choose another JPG, PNG or WebP image.`));
+      img.src = objectUrl;
+    });
+    const width = image.naturalWidth; const height = image.naturalHeight;
+    if (!width || !height || width > 12000 || height > 12000 || width * height > 50000000) {
+      throw new Error(`${label} dimensions are not supported. Please choose a smaller image.`);
+    }
+    const scale = Math.min(1, maxDimension / Math.max(width, height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(height * scale));
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Image processing is not available in this browser.');
+    ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/webp', 0.88));
+    if (!blob) throw new Error(`This ${label.toLowerCase()} could not be prepared. Please try another image.`);
+    return blob;
+  } finally { URL.revokeObjectURL(objectUrl); }
+}
+const preparePaymentProofFile = (file) => reencodeImageFile(file, { label: 'Payment screenshot', maxDimension: 2000 });
+const randomStorageName = (ext = 'webp') => `${crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`}.${ext}`;
 
 function Cover({ item, large }) {
-  const coverUrl = item.cover_path
-    ? (/^https?:\/\//i.test(item.cover_path) ? item.cover_path
-      : supabase?.storage.from('covers').getPublicUrl(item.cover_path).data.publicUrl)
-    : '';
+  const coverUrl = useSignedStorageUrl('covers', item.cover_path);
+  const [coverFailed, setCoverFailed] = useState(false);
+  useEffect(() => { setCoverFailed(false); }, [coverUrl]);
+  const safeGradient = /^[a-z0-9\-\s]+$/i.test(item.gradient || '') ? item.gradient : 'from-pink-400 via-violet-500 to-blue-500';
   return (
-    <div className={`relative overflow-hidden max-w-full rounded-2xl bg-gradient-to-br ${item.gradient || 'from-pink-400 via-violet-500 to-blue-500'} ${large ? 'aspect-[16/9]' : 'aspect-[16/10]'}`}>
-      {coverUrl ? <>
-        <img src={coverUrl} alt={cleanDisplayTitle(item.title)} loading="lazy" className="absolute inset-0 w-full h-full object-contain bg-violet-950/20" />
+    <div className={`relative overflow-hidden max-w-full rounded-2xl bg-gradient-to-br ${safeGradient} ${large ? 'aspect-[16/9]' : 'aspect-[16/10]'}`}>
+      {coverUrl && !coverFailed ? <>
+        <img src={coverUrl} alt={cleanDisplayTitle(item.title)} loading="lazy" referrerPolicy="no-referrer" onError={() => setCoverFailed(true)} className="absolute inset-0 w-full h-full object-contain bg-violet-950/20" />
         <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-violet-950/85 to-transparent text-white p-3 pt-8">
           <div className={`max-w-full min-w-0 font-extrabold leading-tight break-words [overflow-wrap:anywhere] line-clamp-2 ${large ? 'text-2xl' : 'text-base'}`}>{cleanDisplayTitle(item.title)}</div>
           <div className="text-xs opacity-90 mt-0.5">{item.board ? `${item.board} · Sem ${item.semester}` : `Sem ${item.semester}`}</div>
@@ -230,6 +414,21 @@ function Cover({ item, large }) {
 const urlParams = new URLSearchParams(window.location.search);
 const initialSection = ['pyq', 'notes', 'micro'].includes(urlParams.get('section')) ? urlParams.get('section') : 'pyq';
 const PAGE_SIZE = 50;
+
+function PrivacyPolicyContent() {
+  return (<>
+    <p><b>What we collect.</b> Your account email and password (passwords are handled by our authentication provider and are never shown to StudyHub admins), profile name, phone/WhatsApp number, course, university and profile photo if you add one, referral code and who referred you, your orders and purchases, quiz attempts and scores, streak/reward activity, notifications, and any doubts, answers, feedback or support messages you send.</p>
+    <p><b>Payments.</b> StudyHub currently uses manual UPI payment. When you submit a payment we store the items, amount, coupon code if any, UTR/transaction ID, payer name and phone number you enter, and the payment screenshot if you upload one. Screenshots are checked and re-encoded in your browser before upload to remove embedded photo metadata such as location, and are stored privately for owner/co-admin payment review. We do not ask for or store card numbers, UPI PINs or bank passwords — never share those with anyone claiming to be StudyHub.</p>
+    <p><b>What other students can see.</b> Material, quiz and doubts are for signed-in students. If you post a doubt or answer, your display name and profile photo are visible to other signed-in students. Quiz leaderboards show display names and scores. Your email, phone number, payment details, purchases and private files are not shown to other students.</p>
+    <p><b>Profile photos and paid/free files.</b> Profile photos, product covers, payment screenshots and paid files are stored in private storage and opened through short-lived signed links after login (paid files also need an approved purchase). Free PYQs, notes and micro projects are delivered through StudyHub after login; the underlying file links are not shown in the app. Please do not share paid files, screenshots of paid pages or your account with others.</p>
+    <p><b>Live visitors.</b> While you are signed in, StudyHub uses a random ID kept only for that browser session to count live visitors. It is not a stable device ID and is cleared when you log out.</p>
+    <p><b>On your device.</b> Your browser stores your login session, app preferences, and things like cart, saved resources, recent searches, notification read state and local quiz/doubt copies so the app works smoothly. Sensitive StudyHub data stored by the app on the device is cleared when you log out or switch accounts. The installed app caches only the public app shell for offline opening — not your account data, payments or private files.</p>
+    <p><b>Service providers.</b> We use Supabase for authentication, database, private file storage and live updates, Vercel for website hosting, and Google services where you choose Google sign-in or where free study files are stored. If you tap Telegram or WhatsApp buttons, you leave StudyHub and anything you send there (for example a reward request or support message) is handled under that service's own privacy policy. We do not sell your personal data and we do not use it for third-party advertising.</p>
+    <p><b>Admin access.</b> The owner admin can see student account, order, payment and support information needed to run StudyHub. Co-admins help with catalogue, payments, students, quiz, doubts and notifications; student email/phone are masked for co-admins in the student list, and support messages and payment CSV export are owner-only.</p>
+    <p><b>Your choices.</b> You can update your name, phone, course, university and profile photo in your profile, remove your photo, and log out at any time. For access, correction or deletion requests, or any privacy question, contact <a className="font-bold text-violet-700" href="mailto:studyhubowner@gmail.com">studyhubowner@gmail.com</a> or Telegram @StudyHubOwner. Some payment/order records may need to be kept for accounting, fraud prevention and resolving disputes.</p>
+    <p><b>Security and changes.</b> We use login-gated access, private storage, short-lived file links and security headers to protect your data, but no online service can guarantee absolute security. If this policy changes materially, the updated version will be posted here.</p>
+  </>);
+}
 
 export default function App() {
   const [products, setProducts] = useState(seedProducts);
@@ -286,6 +485,8 @@ export default function App() {
   const [adminMessages, setAdminMessages] = useState([]);
   const [adminSyncRuns, setAdminSyncRuns] = useState([]);
   const [adminResourceCounts, setAdminResourceCounts] = useState({});
+  const [adminResources, setAdminResources] = useState([]);
+  const [resourceFileBusy, setResourceFileBusy] = useState('');
   const [adminNeedsMigration, setAdminNeedsMigration] = useState(false);
   const [paymentSearch, setPaymentSearch] = useState('');
   const [paymentStatus, setPaymentStatus] = useState('all');
@@ -305,6 +506,7 @@ export default function App() {
   const [editingCouponCode, setEditingCouponCode] = useState(null);
   const [profile, setProfile] = useState(null);
   const [profileCheckedId, setProfileCheckedId] = useState(null);
+  const [profileReloadKey, setProfileReloadKey] = useState(0);
   const [phoneCompletion, setPhoneCompletion] = useState({ fullName: '', phone: '' });
   const [phoneCompletionBusy, setPhoneCompletionBusy] = useState(false);
   const [oauthBusy, setOauthBusy] = useState('');
@@ -330,7 +532,7 @@ export default function App() {
   const [resourceDetail, setResourceDetail] = useState(null);
   const [notesMode, setNotesMode] = useState('subject');
   const [microBranch, setMicroBranch] = useState('All');
-  const [savedResources, setSavedResources] = useState(() => JSON.parse(localStorage.getItem('sh_saved_resources') || '[]'));
+  const [savedResources, setSavedResources] = useState(() => { try { const rows = JSON.parse(localStorage.getItem('sh_saved_resources') || '[]'); return Array.isArray(rows) ? rows.map(sanitizeSavedResource).filter(Boolean) : []; } catch { return []; } });
   const [downloadQuery, setDownloadQuery] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
   const [liveVisitors, setLiveVisitors] = useState(1);
@@ -419,12 +621,71 @@ export default function App() {
   const isCoAdmin = !!user && profile?.id === user.id && profile?.role === 'co_admin' && !profile?.suspended;
   const isAdmin = isOwner || isCoAdmin;
 
+  const profileChecked = !!user && profileCheckedId === user.id;
+  const isSuspended = profileChecked && !!profile?.suspended && !isOwner;
+  // Catalogue/library/notifications/presence only run for a checked,
+  // non-suspended signed-in account (never for guests or suspended users).
+  const canAccess = !!user && profileChecked && !isSuspended;
+
+  function clearAdminState() {
+    setAdminPayments([]); setAdminOrders([]); setAdminStudents([]); setCoAdmins([]);
+    setCoAdminEmail(''); setAdminProducts([]); setAdminBundles([]); setAdminBundleProducts([]);
+    setAdminCoupons([]); setAdminMessages([]); setAdminSyncRuns([]); setAdminResources([]);
+    setAdminResourceCounts({}); setAdminStats(null); setAdminNotifications([]);
+    setAdminNotifError(''); setAdminTab('overview'); setPaymentSearch(''); setPaymentStatus('all');
+    setProductSearch(''); setStudentSearch(''); setMessageSearch('');
+    setProductForm(emptyProductForm); setEditingProductId(null); setCoverFile(null); setProductFile(null);
+    setBundleForm(emptyBundleForm); setEditingBundleId(null);
+    setCouponForm(emptyCouponForm); setEditingCouponCode(null);
+    setNotifForm({ title: '', body: '', link: '', recipientMode: 'all', recipient: '', studentSearch: '' });
+    setReviewing(null); setProofViewer(null);
+    setCoupons([{ code: 'STUDY20', percent_off: 20, applies_to: 'bundles', active: true }]);
+  }
+  // Logout / account switch: wipe sensitive device storage and every piece
+  // of in-memory account/admin state so the next account on this device
+  // never sees the previous student's cart, saved files, doubts or admin data.
+  function clearSensitiveClientState() {
+    clearSensitiveStorage();
+    clearAdminState();
+    setCart([]); setCoupon(''); setSavedResources([]); setDownloadQuery('');
+    setNotifItems([]); setNotifReadIds(new Set()); setNotifOpen(false);
+    setQuizAttempts([]); setQuizLeaderboard([]); setDoubts(seedDoubts);
+    setAnswerDrafts({}); setOpenDoubtId(null); setRecentSearches([]);
+    setLoginDays([]); setRewardsSummary(null); setPrediction(null);
+    setMyOrders([]); setMyPurchases([]); setProfile(null); setProfileCheckedId(null);
+    setProfileForm({ fullName: '', phone: '', course: '', university: '', avatarUrl: '' });
+    setPhoneCompletion({ fullName: '', phone: '' }); setAvatarDraft(null);
+    setPayForm({ utr: '', payerName: '', payerPhone: '' }); setProofFile(null);
+    setViewer(null); setResourceDetail(null); setMenuOpen(false);
+    setProducts(seedProducts); setBundles(seedBundles);
+    setCoupons([{ code: 'STUDY20', percent_off: 20, applies_to: 'bundles', active: true }]);
+    setResources([]); setResourcesSection(null); setResTotal(0);
+    setResCounts(Object.fromEntries(resourceSections.map(x => [x.key, null])));
+    setQuery(''); setResBoard('All'); setResSem('All'); setResSession('All'); setResYear('All');
+    setFeedbackText(''); setContribution({ title: '', type: 'Notes', link: '', note: '' });
+    setPasswordForm({ next: '', confirm: '' });
+    setAuth(prev => ({ ...prev, fullName: '', phone: '', password: '', confirm: '' }));
+    setProfileReloadKey(key => key + 1); // re-check profile after a clear
+    pageStackRef.current = [];
+  }
+  async function signOutAndClear(message = 'Logged out. See you soon!') {
+    clearSensitiveClientState();
+    try { await supabase?.auth.signOut(); } catch { /* local state already cleared */ }
+    clearSensitiveClientState();
+    setUser(null); setPage('login'); pageRef.current = 'login';
+    if (message) setMsg(message);
+    window.scrollTo({ top: 0 });
+  }
+  // If admin access is lost (role removed / suspended / account switch),
+  // drop any admin data already in memory immediately.
+  useEffect(() => { if (!isAdmin) clearAdminState(); }, [isAdmin]);
+
   useEffect(() => { localStorage.setItem('sh_cart', JSON.stringify(cart)); }, [cart]);
   useEffect(() => { localStorage.setItem('sh_dark', darkMode ? '1' : '0'); document.documentElement.dataset.theme = darkMode ? 'dark' : 'light'; }, [darkMode]);
   useEffect(() => { localStorage.removeItem('sh_language'); }, []);
   useEffect(() => { localStorage.setItem('sh_notifications', notifications ? '1' : '0'); }, [notifications]);
   useEffect(() => { localStorage.setItem('sh_saved_resources', JSON.stringify(savedResources)); }, [savedResources]);
-  const toggleSavedResource = (r) => setSavedResources(prev => prev.some(x => x.id === r.id) ? prev.filter(x => x.id !== r.id) : [r, ...prev]);
+  const toggleSavedResource = (r) => setSavedResources(prev => prev.some(x => x.id === r.id) ? prev.filter(x => x.id !== r.id) : [sanitizeSavedResource(r), ...prev].filter(Boolean));
   // Reset search + every library filter. Returns true when a value that the
   // resource-loading effect depends on actually changed (so a reload is
   // guaranteed to follow); notesMode/microBranch are display-only companions
@@ -600,10 +861,21 @@ export default function App() {
 
   // Live visitors: Supabase Realtime presence, with heartbeat-table fallback
   // (migration 0008) so the count still works if Realtime is unavailable.
+  // The presence ID is random per browser session (sessionStorage only,
+  // never a stable localStorage/device ID) and only runs while signed in.
   useEffect(() => {
-    if (!supabase || !user) { setLiveVisitors(1); return; }
-    let visitorId = localStorage.getItem('sh_visitor_id');
-    if (!visitorId) { visitorId = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random()); localStorage.setItem('sh_visitor_id', visitorId); }
+    if (!supabase || !canAccess) { setLiveVisitors(1); return; }
+    let visitorId = '';
+    try {
+      visitorId = sessionStorage.getItem('sh_presence_session_id') || '';
+      if (!visitorId) {
+        visitorId = crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+        sessionStorage.setItem('sh_presence_session_id', visitorId);
+      }
+      localStorage.removeItem('sh_visitor_id'); // legacy stable ID: remove
+    } catch {
+      visitorId = crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    }
     let channel = null; let stopped = false;
     try {
       channel = supabase.channel('studyhub-live-visitors', { config: { presence: { key: visitorId } } });
@@ -611,51 +883,40 @@ export default function App() {
         const count = Object.keys(channel.presenceState() || {}).length;
         if (count > 0) setLiveVisitors(count);
       }).subscribe(async (status) => {
-        if (status === 'SUBSCRIBED' && !stopped) await channel.track({ visitor: visitorId, at: new Date().toISOString() });
+        if (status === 'SUBSCRIBED' && !stopped) await channel.track({ at: new Date().toISOString() });
       });
     } catch (e) { console.error('[StudyHub] presence', e); }
     const heartbeat = async () => {
+      if (stopped) return;
+      const { data: sessionData } = await supabase.auth.getSession();
+      if (!sessionData?.session || stopped) return; // heartbeat is auth-only
       const { data, error } = await supabase.rpc('presence_heartbeat', { p_visitor_id: visitorId });
       if (!error && Number(data) > 0) setLiveVisitors(prev => Math.max(prev, Number(data)));
     };
     heartbeat();
     const t = setInterval(heartbeat, 30000);
     return () => { stopped = true; clearInterval(t); if (channel) supabase.removeChannel(channel); };
-  }, [user?.id]);
+  }, [canAccess, user?.id]);
 
   // Admin history is loaded independently of the rest of the dashboard so a
   // slow/failing payments/orders query can never leave it blank. Tries, in
   // order: direct select *, unordered select * (older schema), then the
   // admin_notifications / my_notifications RPCs from migration 0009.
   async function loadAdminNotifications() {
-    if (!supabase || !isAdmin) return [];
+    if (!supabase || !isAdmin || !canAccess) return [];
     setAdminNotifLoading(true);
     try {
-      let rows = null; let lastError = null;
-      let res = await supabase.from('notifications')
-        .select('*').order('created_at', { ascending: false }).limit(100);
-      if (!res.error) rows = res.data || []; else lastError = res.error;
-      if (!rows?.length) {
-        res = await supabase.from('notifications').select('*').limit(100);
-        if (!res.error && res.data?.length) rows = res.data; else if (res.error) lastError = res.error;
-      }
-      if (!rows?.length) {
-        for (const rpc of ['admin_notifications', 'my_notifications']) {
-          const r = await supabase.rpc(rpc);
-          if (!r.error && Array.isArray(r.data) && r.data.length) { rows = r.data; lastError = null; break; }
-          if (r.error && !/function|schema cache|does not exist/i.test(r.error.message || '')) lastError = r.error;
-        }
-      }
-      if (rows?.length) {
-        setNotifNeedsMigration(false); setAdminNotifError('');
-        setAdminNotifications(prev => mergeNotifications(rows, prev.filter(n => String(n.id).startsWith('local-'))));
-        return rows;
-      }
-      if (lastError) {
+      const { data, error } = await supabase.from('notifications')
+        .select(NOTIFICATION_SAFE_COLUMNS).order('created_at', { ascending: false }).limit(100);
+      if (error) {
         setNotifNeedsMigration(true);
-        setAdminNotifError(lastError.message || 'Could not load notification history.');
-      } else setAdminNotifError('');
-      return [];
+        setAdminNotifError(error.message || 'Could not load notification history.');
+        return [];
+      }
+      const rows = data || [];
+      setNotifNeedsMigration(false); setAdminNotifError('');
+      setAdminNotifications(prev => mergeNotifications(rows, prev.filter(n => String(n.id).startsWith('local-'))));
+      return rows;
     } catch (e) {
       console.error('[StudyHub] admin notifications', e);
       setAdminNotifError(e?.message || 'Could not load notification history.');
@@ -663,27 +924,18 @@ export default function App() {
     } finally { setAdminNotifLoading(false); }
   }
   async function loadNotifications() {
-    if (!supabase || !user) { setNotifItems([]); return; }
-    let { data, error } = await supabase.from('notifications')
-      .select('*').order('created_at', { ascending: false }).limit(50);
-    if (error) { // older schema without created_at ordering
-      const retry = await supabase.from('notifications').select('*').limit(50);
-      if (!retry.error) { data = retry.data; error = null; }
-    }
-    if (error) {
-      const rpc = await supabase.rpc('my_notifications');
-      if (!rpc.error && Array.isArray(rpc.data)) { data = rpc.data; error = null; }
-    }
+    if (!supabase || !canAccess) { setNotifItems([]); return; }
+    const { data, error } = await supabase.from('notifications')
+      .select(NOTIFICATION_SAFE_COLUMNS).order('created_at', { ascending: false }).limit(50);
     if (error) { if (isAdmin) setNotifNeedsMigration(true); return; }
     setNotifNeedsMigration(false);
     setNotifItems(mergeNotifications(data || []));
-    if (user) {
-      const { data: reads } = await supabase.from('notification_reads')
-        .select('notification_id').eq('user_id', user.id);
-      if (reads) setNotifReadIds(new Set(reads.map(r => r.notification_id)));
-    }
+    const { data: reads } = await supabase.from('notification_reads')
+      .select('notification_id').eq('user_id', user.id);
+    if (reads) setNotifReadIds(new Set(reads.map(r => r.notification_id)));
   }
   useEffect(() => {
+    if (!canAccess) { setNotifItems([]); return; }
     loadNotifications();
     const t = setInterval(loadNotifications, 30000);
     let channel = null;
@@ -695,7 +947,7 @@ export default function App() {
       } catch (e) { console.error('[StudyHub] notifications realtime', e); }
     }
     return () => { clearInterval(t); if (channel) supabase.removeChannel(channel); };
-  }, [user?.id]);
+  }, [canAccess, user?.id]);
   async function markNotificationsRead(ids) {
     const next = new Set(notifReadIds); ids.forEach(id => next.add(id));
     setNotifReadIds(next);
@@ -711,10 +963,10 @@ export default function App() {
     const title = notifForm.title.trim(); const body = notifForm.body.trim(); const link = notifForm.link.trim();
     if (!title || !body) { setMsg('Notification title and message are required.'); return; }
     if (title.length > 160 || body.length > 2000 || link.length > 1000) { setMsg('Notification is too long: title max 160, message max 2000 and link max 1000 characters.'); return; }
-    if (link && !/^(https:\/\/|\/)/i.test(link)) { setMsg('Notification link must start with https:// or /'); return; }
+    if (link && !safeNotificationLink(link)) { setMsg('Notification link must be a StudyHub path (starting with /) or a Telegram / WhatsApp https link.'); return; }
     if (notifForm.recipientMode !== 'all' && !notifForm.recipient) { setMsg(notifForm.recipientMode === 'team' ? 'Please select a co-admin for this notification.' : 'Please select a student for this notification.'); return; }
     setAdminBusy('notification-send');
-    const row = { title, body, link: link || null, recipient_id: notifForm.recipientMode === 'all' ? null : notifForm.recipient, created_by: user.id };
+    const row = { title, body, link: link ? safeNotificationLink(link) : null, recipient_id: notifForm.recipientMode === 'all' ? null : notifForm.recipient, created_by: user.id };
     let inserted = null;
     let { data, error } = await supabase.rpc('admin_send_notification', {
       p_title: row.title, p_body: row.body, p_link: row.link, p_recipient_id: row.recipient_id,
@@ -722,13 +974,16 @@ export default function App() {
     if (!error) inserted = data;
     else if (/admin_send_notification|function|schema cache/i.test(error.message || '')) {
       // Pre-0017 database: one direct insert only (never retry, to avoid duplicates).
-      const direct = await supabase.from('notifications').insert(row).select('*').single();
+      const direct = await supabase.from('notifications').insert(row).select(NOTIFICATION_SAFE_COLUMNS).single();
       inserted = direct.data; error = direct.error;
     }
     setAdminBusy('');
     if (error) { setNotifNeedsMigration(true); setMsg(friendlyError(error, 'Could not send notification. Please try again.', true)); return; }
     // Show it in History immediately, then refresh from the server.
-    const optimistic = inserted || { ...row, id: `local-${Date.now()}`, created_at: new Date().toISOString() };
+    const safeInserted = inserted && typeof inserted === 'object'
+      ? { id: inserted.id, title: inserted.title ?? row.title, body: inserted.body ?? row.body, link: inserted.link ?? row.link, recipient_id: inserted.recipient_id ?? row.recipient_id, created_at: inserted.created_at }
+      : null;
+    const optimistic = safeInserted?.id ? safeInserted : { title: row.title, body: row.body, link: row.link, recipient_id: row.recipient_id, id: `local-${Date.now()}`, created_at: new Date().toISOString() };
     setAdminNotifications(prev => mergeNotifications([optimistic], prev));
     setNotifItems(prev => mergeNotifications([optimistic], prev));
     setNotifForm({ title: '', body: '', link: '', recipientMode: 'all', recipient: '', studentSearch: '' });
@@ -759,32 +1014,37 @@ export default function App() {
     if (!supabase) { setAuthReady(true); return; }
     supabase.auth.getSession().then(({ data }) => { setUser(data.session?.user || null); setAuthReady(true); })
       .catch(() => setAuthReady(true));
-    const { data: sub } = supabase.auth.onAuthStateChange((_e, s) => { setUser(s?.user || null); setAuthReady(true); });
+    const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
+      // A fresh sign-in may be a different account on a shared device:
+      // wipe the previous account's local/admin state before switching.
+      if (event === 'SIGNED_IN' || event === 'SIGNED_OUT') clearSensitiveClientState();
+      setUser(session?.user || null); setAuthReady(true);
+    });
     return () => sub.subscription.unsubscribe();
   }, []);
 
-  // Catalogue loads only after login (login-first gate).
+  // Catalogue loads only after login (login-first gate), with explicit
+  // safe columns. Students never fetch coupons: a typed code is verified
+  // server-side at payment submission (STUDY20 is the public launch offer
+  // shown in the cart placeholder; admins load the full list via RPC).
   useEffect(() => {
-    if (!supabase || !user) return;
+    if (!supabase || !canAccess) return;
     // Paid catalogue must always be visible: live published rows when they
     // exist, otherwise the seed catalogue (never an empty Premium section).
-    supabase.from('products').select('*').eq('published', true).then(({ data, error }) => {
+    supabase.from('products').select(PRODUCT_SAFE_COLUMNS).eq('published', true).then(({ data, error }) => {
       if (!error && data?.length) setProducts(data.map(p => ({ ...p, emoji: p.emoji || '📚', gradient: p.gradient || 'from-pink-400 via-violet-500 to-blue-500', published: true })));
       else setProducts(seedProducts);
     }).catch(() => setProducts(seedProducts));
-    supabase.from('bundles').select('*').eq('published', true).then(({ data, error }) => {
+    supabase.from('bundles').select(BUNDLE_SAFE_COLUMNS).eq('published', true).then(({ data, error }) => {
       if (!error && data?.length) setBundles(data.map(b => ({ ...b, emoji: b.emoji || '🎒', gradient: b.gradient || 'from-pink-400 via-violet-500 to-blue-500', published: true })));
       else setBundles(seedBundles);
     }).catch(() => setBundles(seedBundles));
-    supabase.from('coupons').select('*').eq('active', true).then(({ data }) => {
-      if (data?.length) setCoupons(data);
-    });
-  }, [user?.id]);
+  }, [canAccess, user?.id]);
 
   // Live tab counts only (head-only count queries, no rows downloaded).
   // Headings show '…' until the real count arrives — never a hardcoded number.
   useEffect(() => {
-    if (!supabase || !user) return;
+    if (!supabase || !canAccess) return;
     let cancelled = false;
     (async () => {
       const pairs = await Promise.all(resourceSections.map(async (sec) => {
@@ -805,7 +1065,7 @@ export default function App() {
       });
     })();
       return () => { cancelled = true; };
-  }, [user?.id]);
+  }, [canAccess, user?.id]);
 
   // Server-side search/filter/sort with 50-per-page pagination — students
   // never download every row; Supabase does the filtering.
@@ -813,9 +1073,9 @@ export default function App() {
     const requestId = ++resourceRequestRef.current;
     const requestedSection = section;
     const isCurrentRequest = () => requestId === resourceRequestRef.current && requestedSection === sectionRef.current;
-    if (!supabase || !user) { setResources([]); setResourcesSection(requestedSection); setResTotal(0); setResLoading(false); return; }
+    if (!supabase || !canAccess) { setResources([]); setResourcesSection(requestedSection); setResTotal(0); setResLoading(false); return; }
     setResLoading(true);
-    let q = supabase.from('resources').select('*', { count: 'exact' })
+    let q = supabase.from('resources').select(RESOURCE_SAFE_COLUMNS, { count: 'exact' })
       .eq('section', section).eq('published', true);
     if (resBoard !== 'All') q = q.eq('board', resBoard);
     if (resSem !== 'All') q = q.eq('semester', Number(resSem));
@@ -860,7 +1120,7 @@ export default function App() {
   useEffect(() => {
     const t = setTimeout(() => loadResources(0), 350); // debounce typing
     return () => clearTimeout(t);
-  }, [section, query, resBoard, resSem, resSession, resYear, resSort, user?.id]);
+  }, [section, query, resBoard, resSem, resSession, resYear, resSort, canAccess, user?.id]);
 
   // Keep the address bar shareable while browsing the free library.
   useEffect(() => {
@@ -930,11 +1190,11 @@ export default function App() {
     return prof;
   }
   async function loadAccountData() {
-    if (!supabase || !user) { setMyOrders([]); setMyPurchases([]); setProfile(null); return; }
+    if (!supabase || !canAccess) { if (!user) { setMyOrders([]); setMyPurchases([]); } return; }
     setAccountLoading(true);
     try {
       const [{ data: orders }, { data: purchases }] = await Promise.all([
-        supabase.from('orders').select('*, order_items(item_id,item_kind,price), manual_payments(utr,status,amount,created_at)')
+        supabase.from('orders').select('id,amount_paise,coupon,status,created_at,paid_at, order_items(item_id,item_kind,price), manual_payments(utr,status,amount,created_at)')
           .eq('user_id', user.id).order('created_at', { ascending: false }),
         supabase.from('purchases').select('product_id, created_at').eq('user_id', user.id)
           .order('created_at', { ascending: false }),
@@ -989,13 +1249,13 @@ export default function App() {
     if (!supabase || !user || !avatarDraft?.blob) return;
     setAvatarBusy('uploading');
     const oldPath = avatarStoragePath(profile?.avatar_url);
-    const path = `${user.id}/avatar-${Date.now()}.webp`;
+    const path = `${user.id}/${randomStorageName('webp')}`;
     try {
-      const { error: uploadError } = await supabase.storage.from('avatars').upload(path, avatarDraft.blob, { contentType: 'image/webp', cacheControl: '31536000', upsert: false });
+      const { error: uploadError } = await supabase.storage.from('avatars').upload(path, avatarDraft.blob, { contentType: 'image/webp', cacheControl: '3600', upsert: false });
       if (uploadError) throw uploadError;
-      const { data: publicData } = supabase.storage.from('avatars').getPublicUrl(path);
-      const avatarUrl = publicData?.publicUrl || '';
-      if (!avatarUrl) throw new Error('Photo uploaded but its public link could not be created.');
+      // Private bucket: store only the storage path. Rendering creates a
+      // short-lived signed URL; there is no public avatar link.
+      const avatarUrl = path;
       const { data, error } = await supabase.from('profiles').update({ avatar_url: avatarUrl }).eq('id', user.id)
         .select('id, email, role, suspended, created_at, full_name, phone, course, university, avatar_url').single();
       if (error) { await supabase.storage.from('avatars').remove([path]); throw error; }
@@ -1041,7 +1301,7 @@ export default function App() {
     setMsg('✅ Password changed successfully.');
   }
   async function loadAdminDashboard() {
-    if (!supabase || !isAdmin) return;
+    if (!supabase || !isAdmin || !canAccess) return;
     setAdminLoading(true);
     const errors = [];
     const take = (label, result, setter) => {
@@ -1049,31 +1309,47 @@ export default function App() {
       else setter(result.data || []);
       return result;
     };
+    // Admin catalogue data comes through the DB 0022 admin RPCs (they may
+    // include admin-only fields such as file_path / drive_file_id that
+    // students must never receive). Accept a bare array or a wrapped rows
+    // payload so the UI is stable across RPC return shapes.
+    const takeRpc = (label, result, keys, setter) => {
+      if (result.error) { errors.push(`${label}: ${result.error.message}`); return []; }
+      const rows = normalizeRpcRows(result.data, keys);
+      if (!rows) { errors.push(`${label}: unexpected response`); return []; }
+      setter(rows);
+      return rows;
+    };
     try {
       const [
         paymentsRes, ordersRes, productsRes, bundlesRes, bundleProductsRes,
-        couponsRes, messagesRes, syncRes, statsRes,
+        couponsRes, resourcesRes, messagesRes, syncRes, statsRes,
       ] = await Promise.all([
         supabase.from('manual_payments')
-          .select('*, orders(email, amount_paise, status, coupon, order_items(item_id,item_kind,price))')
+          .select('id,order_id,user_id,amount,utr,screenshot_path,payer_name,payer_phone,status,reviewed_at,created_at, orders(email, amount_paise, status, coupon, order_items(item_id,item_kind,price))')
           .order('created_at', { ascending: false }).limit(500),
         supabase.from('orders')
-          .select('*, order_items(item_id,item_kind,price), manual_payments(utr,status,amount,payer_name,payer_phone,created_at)')
+          .select('id,user_id,email,amount_paise,coupon,status,created_at,paid_at, order_items(item_id,item_kind,price), manual_payments(utr,status,amount,payer_name,payer_phone,created_at)')
           .order('created_at', { ascending: false }).limit(500),
-        supabase.from('products').select('*').order('title'),
-        supabase.from('bundles').select('*').order('semester').order('title'),
-        supabase.from('bundle_products').select('*'),
-        supabase.from('coupons').select('*').order('code'),
-        supabase.from('messages').select('*').order('created_at', { ascending: false }).limit(200),
-        supabase.from('sync_runs').select('*').order('started_at', { ascending: false }).limit(20),
+        supabase.rpc('admin_list_products'),
+        supabase.from('bundles').select(BUNDLE_SAFE_COLUMNS).order('semester').order('title'),
+        supabase.from('bundle_products').select('bundle_id,product_id'),
+        supabase.rpc('admin_list_coupons'),
+        supabase.rpc('admin_list_resources'),
+        // Support messages are owner-only: co-admins never fetch them.
+        isOwner
+          ? supabase.from('messages').select('id,name,email,body,is_read,replied_at,created_at,updated_at').order('created_at', { ascending: false }).limit(200)
+          : Promise.resolve({ data: [], error: null }),
+        supabase.from('sync_runs').select('id,source,found,added,updated,skipped,error,started_at,finished_at').order('started_at', { ascending: false }).limit(20),
         supabase.rpc('admin_dashboard_stats'),
       ]);
       take('Payments', paymentsRes, setAdminPayments);
       take('Orders', ordersRes, setAdminOrders);
-      take('Products', productsRes, rows => {
+      takeRpc('Products', productsRes, ['products'], rows => {
         setAdminProducts(rows);
         const published = rows.filter(p => p.published);
-        if (published.length) setProducts(published.map(p => ({ ...p, emoji: p.emoji || '📚', gradient: p.gradient || 'from-pink-400 via-violet-500 to-blue-500' })));
+        // Student catalogue state never carries the private file_path.
+        if (published.length) setProducts(published.map(({ file_path, ...p }) => ({ ...p, emoji: p.emoji || '📚', gradient: p.gradient || 'from-pink-400 via-violet-500 to-blue-500' })));
       });
       take('Bundles', bundlesRes, rows => {
         setAdminBundles(rows);
@@ -1081,11 +1357,12 @@ export default function App() {
         if (published.length) setBundles(published.map(b => ({ ...b, emoji: b.emoji || '🎒', gradient: b.gradient || 'from-pink-400 via-violet-500 to-blue-500' })));
       });
       take('Bundle products', bundleProductsRes, setAdminBundleProducts);
-      take('Coupons', couponsRes, rows => {
+      takeRpc('Coupons', couponsRes, ['coupons'], rows => {
         setAdminCoupons(rows);
         const active = rows.filter(c => c.active);
         if (active.length) setCoupons(active);
       });
+      const adminResourceRows = takeRpc('Resources', resourcesRes, ['resources'], setAdminResources);
       take('Messages', messagesRes, setAdminMessages);
       take('Drive sync runs', syncRes, setAdminSyncRuns);
       loadAdminNotifications();
@@ -1099,8 +1376,9 @@ export default function App() {
         if (statsRes.data?.resourcesBySection) setAdminResourceCounts(statsRes.data.resourcesBySection);
       }
 
-      // Students: full profile columns, with graceful fallback if an older
-      // database has not run 0005/0006 yet.
+      // Students: explicit profile columns, with graceful fallback if an
+      // older database has not run 0005/0006 yet. For co-admins, email and
+      // phone are masked before they ever enter UI state.
       let studentsRes = await supabase.from('profiles')
         .select('id,email,role,suspended,created_at,full_name,phone,course,university,avatar_url')
         .order('created_at', { ascending: false }).limit(1000);
@@ -1114,12 +1392,15 @@ export default function App() {
           .select('id,email,role,suspended,created_at')
           .order('created_at', { ascending: false }).limit(1000);
       }
-      take('Students', studentsRes, setAdminStudents);
+      const studentRows = studentsRes.data || [];
+      take('Students', studentsRes, () => setAdminStudents(isOwner
+        ? studentRows
+        : studentRows.map(student => ({ ...student, email: maskEmail(student.email), phone: maskPhone(student.phone) }))));
       if (isOwner) {
         const coAdminsRes = await supabase.rpc('list_co_admins');
         if (coAdminsRes.error) {
           setCoAdminNeedsMigration(/list_co_admins|function|schema cache/i.test(coAdminsRes.error.message || ''));
-          setCoAdmins((studentsRes.data || []).filter(x => x.role === 'co_admin'));
+          setCoAdmins(studentRows.filter(x => x.role === 'co_admin'));
           if (!/list_co_admins|function|schema cache/i.test(coAdminsRes.error.message || '')) {
             errors.push(`Co-admins: ${coAdminsRes.error.message}`);
           }
@@ -1132,25 +1413,27 @@ export default function App() {
         setCoAdminNeedsMigration(false);
       }
 
-      // Exact resource counts by section (also works before 0007).
-      const countPairs = await Promise.all(resourceSections.map(async sec => {
-        const { count, error } = await supabase.from('resources')
-          .select('id', { count: 'exact', head: true }).eq('section', sec.key).eq('published', true);
-        if (error) errors.push(`Resources ${sec.key}: ${error.message}`);
-        return [sec.key, count || 0];
-      }));
-      setAdminResourceCounts(Object.fromEntries(countPairs));
-      setResCounts(prev => ({ ...prev, ...Object.fromEntries(countPairs) }));
+      // Resource counts by section from the admin RPC rows (published
+      // only, matching what students see). No direct resources-table
+      // reads for admin data.
+      if (adminResourceRows.length || !resourcesRes.error) {
+        const counts = Object.fromEntries(resourceSections.map(sec => [
+          sec.key,
+          adminResourceRows.filter(r => r.section === sec.key && r.published !== false).length,
+        ]));
+        setAdminResourceCounts(counts);
+        setResCounts(prev => ({ ...prev, ...counts }));
+      }
 
       if (errors.length) setMsg(`Some admin data could not load. Admin detail: ${errors.join(' · ')}`);
     } finally { setAdminLoading(false); }
   }
   const loadAdminPayments = loadAdminDashboard;
-  useEffect(() => { if (page === 'account' || page === 'downloads') loadAccountData(); }, [page, user]);
-  useEffect(() => { if (user) { setProfileCheckedId(null); loadProfile(); } else { setProfile(null); setProfileCheckedId(null); setMyOrders([]); setMyPurchases([]); } }, [user?.id]);
-  useEffect(() => { if (page === 'admin' && isAdmin) loadAdminDashboard(); }, [page, user?.id, profile?.role, profile?.suspended]);
-  useEffect(() => { if (page === 'admin' && adminTab === 'notifications' && isAdmin) loadAdminNotifications(); }, [page, adminTab, user?.id, profile?.role, profile?.suspended]);
-  useEffect(() => { if (!isOwner && adminTab === 'team') setAdminTab('overview'); }, [isOwner, adminTab]);
+  useEffect(() => { if (canAccess && (page === 'account' || page === 'downloads')) loadAccountData(); }, [page, canAccess, user?.id]);
+  useEffect(() => { if (user) { setProfileCheckedId(null); loadProfile(); } else { setProfile(null); setProfileCheckedId(null); setMyOrders([]); setMyPurchases([]); } }, [user?.id, profileReloadKey]);
+  useEffect(() => { if (page === 'admin' && isAdmin && canAccess) loadAdminDashboard(); }, [page, canAccess, user?.id, profile?.role, profile?.suspended]);
+  useEffect(() => { if (page === 'admin' && adminTab === 'notifications' && isAdmin && canAccess) loadAdminNotifications(); }, [page, adminTab, canAccess, user?.id, profile?.role, profile?.suspended]);
+  useEffect(() => { if (!isOwner && (adminTab === 'team' || adminTab === 'messages')) setAdminTab('overview'); }, [isOwner, adminTab]);
   useEffect(() => { if (user && ['login', 'signup', 'forgot'].includes(page)) setPage('home'); }, [user?.id, page]);
 
   const paidProducts = products.filter(p => p.published !== false && Number(p.price) > 0);
@@ -1202,7 +1485,7 @@ export default function App() {
     // start/submit RPCs so correct answers and explanations stay server-side
     // until submission. This loader only refreshes attempts + leaderboard.
     const [{ data: attempts, error: attemptError }, { data: board }] = await Promise.all([
-      supabase.from('quiz_attempts').select('*').eq('user_id', user.id).order('created_at', { ascending: false }).limit(100),
+      supabase.from('quiz_attempts').select('id,mode,subject,quiz_date,total,score,time_taken_seconds,created_at').eq('user_id', user.id).order('created_at', { ascending: false }).limit(100),
       supabase.rpc('quiz_leaderboard', { p_limit: 20 }),
     ]);
     if (attempts) {
@@ -1212,14 +1495,14 @@ export default function App() {
     setQuizNeedsMigration(!!attemptError);
     if (Array.isArray(board)) setQuizLeaderboard(board);
   }
-  useEffect(() => { if (user && page === 'quiz') loadQuiz(); }, [page, user?.id]);
+  useEffect(() => { if (canAccess && page === 'quiz') loadQuiz(); }, [page, canAccess, user?.id]);
 
   // ---------- Student Doubts ----------
   const saveLocalDoubts = (rows) => { setDoubts(rows); localStorage.setItem('sh_doubts_local', JSON.stringify(rows)); };
   async function loadDoubts() {
-    if (!user || !supabase) return;
+    if (!canAccess || !supabase) return;
     const { data, error } = await supabase.from('doubts')
-      .select('*, doubt_answers(*)')
+      .select(isAdmin ? DOUBT_ADMIN_COLUMNS : DOUBT_SAFE_COLUMNS)
       .order('pinned', { ascending: false }).order('created_at', { ascending: false }).limit(200);
     if (error) { setDoubtsNeedsMigration(true); return; }
     setDoubtsNeedsMigration(false);
@@ -1238,7 +1521,7 @@ export default function App() {
         .map(a => ({ ...a, author_avatar_url: avatarById[a.user_id] || '' })),
     })));
   }
-  useEffect(() => { if (user && (page === 'doubts' || (page === 'admin' && adminTab === 'doubts'))) loadDoubts(); }, [page, adminTab, user?.id]);
+  useEffect(() => { if (canAccess && (page === 'doubts' || (page === 'admin' && adminTab === 'doubts'))) loadDoubts(); }, [page, adminTab, canAccess, user?.id, profile?.role]);
   async function askDoubt(e) {
     e.preventDefault();
     if (!user) { navigate('login'); return; }
@@ -1314,7 +1597,7 @@ export default function App() {
   const rememberRecentSearch = (term) => setRecentSearches(prev => rememberSearch(term, prev));
   useEffect(() => {
     const term = query.trim().replace(/[,()]/g, ' ');
-    if (!supabase || !user || term.length < 2) { setRemoteSuggestions([]); setSuggestionsLoading(false); return; }
+    if (!supabase || !canAccess || term.length < 2) { setRemoteSuggestions([]); setSuggestionsLoading(false); return; }
     let cancelled = false;
     setSuggestionsLoading(true);
     const t = setTimeout(async () => {
@@ -1329,7 +1612,7 @@ export default function App() {
       setRemoteSuggestions(error ? [] : (data || []));
     }, 300);
     return () => { cancelled = true; clearTimeout(t); };
-  }, [query, user?.id]);
+  }, [query, canAccess, user?.id]);
 
   function searchSuggestions() {
     const term = query.trim().toLowerCase();
@@ -1448,16 +1731,16 @@ export default function App() {
     if (data) setRewardsSummary(data);
   }
   useEffect(() => {
-    if (!user?.id) { setLoginDays([]); setRewardsSummary(null); return; }
+    if (!canAccess) { if (!user?.id) { setLoginDays([]); setRewardsSummary(null); } return; }
     setLoginDays(recordLoginDay(user.id));
     if (supabase) {
       supabase.rpc('record_daily_activity', { p_kind: 'login' })
         .then(() => loadRewardsSummary()).catch(() => loadRewardsSummary());
     }
-  }, [user?.id]);
+  }, [canAccess, user?.id]);
   useEffect(() => {
-    if (user && ['rewards', 'account', 'home'].includes(page)) loadRewardsSummary();
-  }, [page, user?.id]);
+    if (canAccess && ['rewards', 'account', 'home'].includes(page)) loadRewardsSummary();
+  }, [page, canAccess, user?.id]);
 
   async function copyText(text, successMessage) {
     try { await navigator.clipboard.writeText(text); setMsg(successMessage); }
@@ -1480,7 +1763,7 @@ export default function App() {
   const shareOnTelegram = () => window.open(telegramShareUrl(myInviteLink, myInviteMessage), '_blank', 'noopener,noreferrer');
   function requestRewardCoupon() {
     const text = encodeURIComponent(
-      `StudyHub Referral Reward Request\nName: ${profile?.full_name || displayName}\nEmail: ${user?.email || ''}\nReferral code: ${myReferralCode}\nFriends joined: ${referral.friends}\nReward points: ${referral.points}\nPlease verify and send my reward coupon.`);
+      `StudyHub Referral Reward Request\nName: ${profile?.full_name || displayName}\nReferral code: ${myReferralCode}\nFriends joined: ${referral.friends}\nReward points: ${referral.points}\nPlease verify and send my reward coupon.`);
     window.open(`https://t.me/StudyHubOwner?text=${text}`, '_blank', 'noopener,noreferrer');
     setMsg('Reward request opened in Telegram — send it to admin for verification.');
   }
@@ -1509,8 +1792,8 @@ export default function App() {
     if (subjects.length && !subjects.includes(predSubject)) setPredSubject(subjects[0]);
   }, [predDepartment, predSemester]);
   useEffect(() => {
-    if (user && page === 'predictor') loadPrediction();
-  }, [page, user?.id, predDepartment, predSemester, predBoard, predSubject]);
+    if (canAccess && page === 'predictor') loadPrediction();
+  }, [page, canAccess, user?.id, predDepartment, predSemester, predBoard, predSubject]);
 
   async function signInWithProvider(provider) {
     if (provider === 'apple') {
@@ -1637,15 +1920,18 @@ export default function App() {
     if (payerName.length < 2) { setMsg('Please enter your full name (at least 2 characters). Name is compulsory.'); return; }
     const payerPhone = normalizePhone(payForm.payerPhone);
     if (!payerPhone) { setMsg('Please enter a valid 10-digit Indian mobile / WhatsApp number. Phone is compulsory.'); return; }
-    if (proofFile && proofFile.size > 5 * 1024 * 1024) { setMsg('Screenshot is too large — please upload an image under 5 MB.'); return; }
+    if (proofFile && (!['image/jpeg', 'image/png', 'image/webp'].includes(proofFile.type) || proofFile.size > 5 * 1024 * 1024)) { setMsg('Payment screenshot must be a JPG, PNG or WebP image under 5 MB.'); return; }
     setSubmitting(true);
     try {
       let screenshotPath = null;
       if (proofFile) {
-        const ext = (proofFile.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '') || 'jpg';
-        screenshotPath = `${user.id}/${Date.now()}-${utr}.${ext}`;
+        let proofBlob;
+        try { proofBlob = await preparePaymentProofFile(proofFile); }
+        catch (proofError) { setMsg(proofError.message || 'Payment screenshot could not be prepared.'); return; }
+        // Random private path: never embeds the UTR or original filename.
+        screenshotPath = `${user.id}/${randomStorageName('webp')}`;
         const { error: upErr } = await supabase.storage.from('payment-proofs')
-          .upload(screenshotPath, proofFile, { contentType: proofFile.type || 'image/jpeg' });
+          .upload(screenshotPath, proofBlob, { contentType: 'image/webp', cacheControl: '3600', upsert: false });
         if (upErr) { setMsg(friendlyError(upErr, 'Screenshot upload failed.', isAdmin)); return; }
       }
       const { data, error } = await supabase.rpc('submit_manual_payment', {
@@ -1663,10 +1949,8 @@ export default function App() {
       }
       setCart([]); setCoupon(''); setProofFile(null);
       setPayForm({ utr: '', payerName, payerPhone });
-      // Remember name/phone on the profile for next time (best-effort;
-      // ignored until migration 0005 has run).
-      supabase.from('profiles').update({ full_name: payerName, phone: payerPhone })
-        .eq('id', user.id).then(() => loadProfile());
+      // Payer name/phone belong to this payment only: never overwrite the
+      // student's profile with them (the payer may be someone else).
       setMsg(`Payment submitted — waiting admin approval. Amount ${inr(data?.amount ?? total)}, UTR ${utr}. Your files unlock in My Profile after approval.`);
       navigate('account');
     } finally { setSubmitting(false); }
@@ -1748,6 +2032,7 @@ export default function App() {
   const bundlesWithoutProducts = adminBundles.filter(b => !adminBundleProducts.some(x => x.bundle_id === b.id));
 
   function exportPaymentsCsv() {
+    if (!isOwner) { setMsg('CSV export is owner-only.'); return; }
     downloadCsv(`studyhub-payments-${new Date().toISOString().slice(0, 10)}.csv`, [
       ['Date', 'Status', 'Amount (INR)', 'Student email', 'Payer name', 'Payer phone', 'UTR', 'Items', 'Coupon', 'Screenshot path', 'Reviewed at'],
       ...filteredAdminPayments.map(payment => [
@@ -1759,11 +2044,12 @@ export default function App() {
     setMsg(`⬇️ Exported ${filteredAdminPayments.length} payment(s) to CSV.`);
   }
 
-  async function uploadAdminFile(bucket, folder, file) {
-    const ext = (file.name.split('.').pop() || 'bin').toLowerCase().replace(/[^a-z0-9]/g, '') || 'bin';
-    const path = `${folder}/${Date.now()}-${slugify(file.name.replace(/\.[^.]+$/, '')) || 'file'}.${ext}`;
+  async function uploadAdminFile(bucket, folder, file, extOverride = '') {
+    const ext = (extOverride || file.name?.split('.').pop() || 'bin').toLowerCase().replace(/[^a-z0-9]/g, '') || 'bin';
+    // Random storage name: original filenames are never exposed in paths.
+    const path = `${folder}/${randomStorageName(ext)}`;
     const { error } = await supabase.storage.from(bucket).upload(path, file, {
-      contentType: file.type || undefined, upsert: false,
+      contentType: file.type || undefined, cacheControl: '3600', upsert: false,
     });
     if (error) throw error;
     return path;
@@ -1799,15 +2085,24 @@ export default function App() {
     const originalPrice = productForm.original_price === '' ? null : Number(productForm.original_price);
     if (semester !== null && (!Number.isInteger(semester) || semester < 1 || semester > 8)) { setMsg('Semester must be between 1 and 8.'); return; }
     if (originalPrice !== null && (!Number.isFinite(originalPrice) || originalPrice < 0)) { setMsg('Original price must be ₹0 or more.'); return; }
-    if (coverFile && (!coverFile.type.startsWith('image/') || coverFile.type === 'image/svg+xml')) { setMsg('Cover must be a JPG, PNG, WebP or GIF image (not SVG).'); return; }
+    if (coverFile && !['image/jpeg', 'image/png', 'image/webp'].includes(coverFile.type)) { setMsg('Cover must be a JPG, PNG or WebP image.'); return; }
     if (coverFile && coverFile.size > 5 * 1024 * 1024) { setMsg('Cover image is over 5 MB. Please upload a smaller image.'); return; }
     if (productFile && productFile.size > 50 * 1024 * 1024) { setMsg('Product file is over 50 MB. Upload a smaller PDF/ZIP or use Supabase Storage directly.'); return; }
     if (productFile && !/\.(pdf|zip|docx?|pptx?)$/i.test(productFile.name)) { setMsg('Product file must be PDF, ZIP, DOC, DOCX, PPT or PPTX.'); return; }
     setAdminBusy('product-save');
     try {
       let coverPath = productForm.cover_path.trim() || null;
+      if (coverPath) {
+        // Covers are private: store a storage path only, never an
+        // external/public image URL.
+        coverPath = storagePathFromValue(coverPath, 'covers');
+        if (!coverPath) { setMsg('Cover must be an uploaded image or a private covers storage path (for example products/dsa/cover.webp). External image URLs are not used.'); setAdminBusy(''); return; }
+      }
       let filePath = productForm.file_path.trim() || null;
-      if (coverFile) coverPath = await uploadAdminFile('covers', `products/${id}`, coverFile);
+      if (coverFile) {
+        const coverBlob = await reencodeImageFile(coverFile, { label: 'Cover image', maxDimension: 1600 });
+        coverPath = await uploadAdminFile('covers', `products/${id}`, coverBlob, 'webp');
+      }
       if (productFile) filePath = await uploadAdminFile('product-files', id, productFile);
       const row = {
         id, slug, title,
@@ -1826,8 +2121,8 @@ export default function App() {
         published: Boolean(productForm.published), featured: Boolean(productForm.featured),
       };
       const result = editingProductId
-        ? await supabase.from('products').update(row).eq('id', editingProductId).select('*').single()
-        : await supabase.from('products').insert(row).select('*').single();
+        ? await supabase.from('products').update(row).eq('id', editingProductId).select(PRODUCT_SAFE_COLUMNS).single()
+        : await supabase.from('products').insert(row).select(PRODUCT_SAFE_COLUMNS).single();
       if (result.error) throw result.error;
       setMsg(`✅ Product ${editingProductId ? 'updated' : 'added'}: ${title} (${inr(row.price)}${row.published ? ', published' : ', unpublished'}).`);
       resetProductForm();
@@ -2047,7 +2342,7 @@ export default function App() {
   }
 
   async function updateMessage(message, patch, label) {
-    if (!supabase || !isAdmin || adminBusy) return;
+    if (!supabase || !isOwner || adminBusy) return;
     setAdminBusy(`message-${message.id}`);
     const { error } = await supabase.from('messages')
       .update({ ...patch, updated_at: new Date().toISOString() }).eq('id', message.id);
@@ -2061,7 +2356,7 @@ export default function App() {
     loadAdminDashboard();
   }
   async function deleteMessage(message) {
-    if (!supabase || !isAdmin || adminBusy || !window.confirm('Delete this message?')) return;
+    if (!supabase || !isOwner || adminBusy || !window.confirm('Delete this message?')) return;
     setAdminBusy(`message-${message.id}`);
     const { error } = await supabase.from('messages').delete().eq('id', message.id);
     setAdminBusy('');
@@ -2070,29 +2365,68 @@ export default function App() {
     loadAdminDashboard();
   }
 
-  // Razorpay checkout kept dormant for later re-enable (no UI button).
-  async function razorpayCheckoutDormant() {
-    if (!supabase) { setMsg(isAdmin ? 'Payment service is not configured yet. Cart total ' + inr(total) : `Payments are temporarily unavailable. ${SUPPORT}`); return; }
-    if (!user) { navigate('login'); setMsg('Please log in first so purchases bind to your account.'); return; }
-    // Server creates the Razorpay order from database prices — the client
-    // total is never trusted. See supabase/functions/create-razorpay-order.
-    const { data, error } = await supabase.functions.invoke('create-razorpay-order', {
-      body: { itemIds: cart, coupon: coupon.trim().toUpperCase() || null },
-    });
-    if (error || !data?.razorpayOrderId) { setMsg(friendlyError(error, 'Could not start checkout.', isAdmin)); return; }
-    const rzp = new window.Razorpay({
-      key: import.meta.env.VITE_RAZORPAY_KEY_ID,
-      amount: data.amountPaise, currency: 'INR', order_id: data.razorpayOrderId,
-      name: 'StudyHub', description: 'Premium Study Materials',
-      prefill: { email: user.email },
-      handler: async (resp) => {
-        const { data: v, error: ve } = await supabase.functions.invoke('verify-razorpay-payment', { body: resp });
-        if (ve || !v?.ok) { setMsg('Payment received but verification pending — it will unlock via webhook shortly.'); return; }
-        setCart([]); setMsg('Payment successful! Open My Profile to view your files inside StudyHub.');
-      },
-      modal: { ondismiss: () => setMsg('Payment cancelled — your cart is saved.') },
-    });
-    rzp.open();
+  // Free resources: files are fetched through the authenticated
+  // get-resource-file Edge Function as a blob. Students never receive a
+  // Drive file ID or Drive link; preview/download use a local object URL.
+  async function openResourceFile(resource, mode = 'preview') {
+    if (!resource?.id) return;
+    if (!supabase || !user) { navigate('login'); setMsg('Please log in first to open free resources.'); return; }
+    const busyKey = `${resource.id}:${mode}`;
+    if (resourceFileBusy) return;
+    setResourceFileBusy(busyKey);
+    // Open the preview tab synchronously so popup blockers allow it,
+    // then point it at the blob URL once the file arrives.
+    const previewWindow = mode === 'preview' ? window.open('', '_blank') : null;
+    if (previewWindow) { try { previewWindow.opener = null; } catch { /* ignore */ } }
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const accessToken = sessionData?.session?.access_token;
+      if (!accessToken || !SUPABASE_URL) throw new Error('Please log in again to open this file.');
+      const response = await fetch(`${SUPABASE_URL.replace(/\/$/, '')}/functions/v1/get-resource-file`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${accessToken}`,
+          ...(SUPABASE_ANON_KEY ? { apikey: SUPABASE_ANON_KEY } : {}),
+        },
+        body: JSON.stringify({ resource_id: resource.id, mode }),
+      });
+      if (!response.ok) {
+        let detail = '';
+        try {
+          const text = await response.text();
+          try { detail = JSON.parse(text)?.error || JSON.parse(text)?.message || ''; } catch { detail = text; }
+        } catch { /* keep generic message */ }
+        throw new Error(detail || `Could not open this file (${response.status}).`);
+      }
+      const blob = await response.blob();
+      if (!blob.size) throw new Error('This file is empty or unavailable right now.');
+      const objectUrl = URL.createObjectURL(blob);
+      if (mode === 'download') {
+        const disposition = response.headers.get('content-disposition') || '';
+        const filenameMatch = disposition.match(/filename\*?=(?:UTF-8'')?"?([^";]+)"?/i);
+        let filename = filenameMatch ? decodeURIComponent(filenameMatch[1]) : '';
+        if (!filename) {
+          const ext = /pdf/i.test(blob.type) ? 'pdf' : (resource.mime_type || '').split('/').pop()?.replace(/[^a-z0-9]/gi, '') || 'pdf';
+          filename = `${cleanDisplayTitle(resource.title).replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'StudyHub resource'}.${ext}`;
+        }
+        const a = document.createElement('a');
+        a.href = objectUrl; a.download = filename; a.rel = 'noreferrer';
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(objectUrl), 60000);
+      } else if (previewWindow) {
+        previewWindow.location.href = objectUrl;
+        setTimeout(() => URL.revokeObjectURL(objectUrl), 10 * 60 * 1000);
+      } else {
+        const a = document.createElement('a');
+        a.href = objectUrl; a.target = '_blank'; a.rel = 'noreferrer';
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(objectUrl), 10 * 60 * 1000);
+      }
+    } catch (error) {
+      if (previewWindow) { try { previewWindow.close(); } catch { /* ignore */ } }
+      setMsg(friendlyError(error, 'Could not open this file. Please try again.', isAdmin));
+    } finally { setResourceFileBusy(''); }
   }
 
   async function openViewer(item) {
@@ -2166,11 +2500,7 @@ export default function App() {
             <section className="bg-white/90 rounded-[2rem] shadow-soft p-6 mt-8">
               <h1 className="text-2xl font-black text-violet-950">{authPage === 'privacy' ? 'Privacy Policy' : 'Terms of Service'}</h1>
               <div className="text-sm text-slate-600 space-y-3 mt-4 leading-relaxed">
-                {authPage === 'privacy' ? <>
-                  <p>StudyHub stores your account email, profile details, purchases, quiz attempts and doubts so your library and progress stay with your account.</p>
-                  <p>Payment screenshots and paid files are private. Paid files open view-only inside StudyHub after admin approval.</p>
-                  <p>We do not sell your personal data. For privacy questions, contact studyhubowner@gmail.com or Telegram @StudyHubOwner.</p>
-                </> : <>
+                {authPage === 'privacy' ? <PrivacyPolicyContent /> : <>
                   <p>StudyHub material is for your personal study use. Please do not share paid notes, screenshots or account access with others.</p>
                   <p>Free PYQs, notes and micro projects are provided for student learning. Paid access unlocks after payment verification and admin approval.</p>
                   <p>Abusive doubts, spam or misuse may lead to account suspension. Support: Telegram @StudyHubOwner.</p>
@@ -2288,13 +2618,30 @@ export default function App() {
   }
 
   const profilePhone = normalizePhone(profile?.phone || user?.user_metadata?.phone || '');
-  const needsPhoneCompletion = !!user && !isOwner && profileCheckedId === user.id && !profilePhone;
+  const needsPhoneCompletion = !!user && !isOwner && profileCheckedId === user.id && !profilePhone && !isSuspended;
   if (user && profileCheckedId !== user.id) {
     return (
       <div className="min-h-screen w-full flex flex-col items-center justify-center bg-[linear-gradient(160deg,#f5f3ff,#ede9fe_55%,#ddd6fe)] px-4">
         <div className="float-soft text-7xl">🎓</div>
         <div className="text-4xl font-black text-violet-950 mt-3">Study<span className="text-violet-600">Hub</span></div>
         <p role="status" aria-live="polite" className="text-slate-500 font-semibold mt-2">Loading your profile…</p>
+      </div>
+    );
+  }
+  if (isSuspended) {
+    return (
+      <div className="exact-auth min-h-screen w-full overflow-x-hidden relative">
+        <div aria-hidden="true" className="exact-auth-blob-a" /><div aria-hidden="true" className="exact-auth-blob-b" />
+        <main className="demo-auth exact-auth-main page-enter relative w-full max-w-[520px] min-w-0 mx-auto min-h-[100dvh] flex flex-col">
+          <section className="bg-white/90 rounded-[2rem] shadow-soft p-6 mt-8 text-center">
+            <div className="text-6xl" aria-hidden="true">⛔</div>
+            <h1 className="text-2xl font-black text-violet-950 mt-3">Account Suspended</h1>
+            <p className="text-sm text-slate-600 mt-3 leading-relaxed">Your StudyHub account is suspended, so study material, quiz, doubts and payments are blocked for this account. If you think this is a mistake, please contact support on Telegram @StudyHubOwner.</p>
+            <a href={TELEGRAM} target="_blank" rel="noreferrer" className="block w-full mt-6 bg-gradient-to-r from-violet-800 to-violet-600 text-white py-3.5 rounded-full font-black shadow-soft">Contact Support on Telegram</a>
+            <button type="button" onClick={() => signOutAndClear('')} className="w-full mt-3 bg-violet-100 text-violet-800 py-3.5 rounded-full font-black">Logout / Use Another Account</button>
+          </section>
+        </main>
+        {installHelpModal}
       </div>
     );
   }
@@ -2321,7 +2668,7 @@ export default function App() {
             </div>
             <button disabled={phoneCompletionBusy} className="w-full bg-gradient-to-r from-violet-800 via-violet-600 to-indigo-600 text-white py-4 rounded-full font-black text-lg shadow-soft disabled:opacity-50">{phoneCompletionBusy ? 'Please wait…' : 'Save & Continue →'}</button>
           </form>
-          <button type="button" onClick={async () => { await supabase?.auth.signOut(); setUser(null); setProfile(null); setProfileCheckedId(null); navigate('login'); }} className="mt-6 font-black text-violet-700">Use another account</button>
+          <button type="button" onClick={() => signOutAndClear('')} className="mt-6 font-black text-violet-700">Use another account</button>
         </main>
       </div>
     );
@@ -2372,7 +2719,7 @@ export default function App() {
                   <div className="flex gap-2"><b className="flex-1 min-w-0 break-words">{n.title}</b>{!notifReadIds.has(n.id) && <span className="w-2.5 h-2.5 mt-1.5 shrink-0 rounded-full bg-pink-600" />}</div>
                   <p className="text-sm text-slate-600 mt-1 whitespace-pre-wrap break-words">{n.body}</p>
                   <div className="flex flex-wrap items-center gap-3 mt-2 text-xs text-slate-500"><span>{fmtDateTime(n.created_at)}</span>
-                    {n.link && <a href={n.link} target={/^https?:/i.test(n.link) ? '_blank' : undefined} rel="noreferrer" onClick={() => markNotificationsRead([n.id])} className="font-extrabold text-violet-700">Open →</a>}
+                    {safeNotificationLink(n.link) && <a href={safeNotificationLink(n.link)} target={/^https:/i.test(safeNotificationLink(n.link)) ? '_blank' : undefined} rel="noreferrer" onClick={() => markNotificationsRead([n.id])} className="font-extrabold text-violet-700">Open →</a>}
                     {!notifReadIds.has(n.id) && <button onClick={() => markNotificationsRead([n.id])} className="font-extrabold text-violet-700">Mark read</button>}
                   </div>
                 </article>
@@ -2434,7 +2781,7 @@ export default function App() {
             <div className="flex items-center mt-7 mb-3"><h2 className="min-w-0 text-xl font-black">Recent Uploads</h2><button onClick={()=>goLibrary(section)} className="ml-auto shrink-0 whitespace-nowrap text-violet-700 font-extrabold text-sm">View All →</button></div>
             <div className="stagger space-y-2">
               {(resources.length ? resources.slice(0,3) : products.slice(0,3).map(p=>({id:p.id,title:p.title,subject:p.type,board:p.board,semester:p.semester,product:p}))).map(r=>(
-                <div key={r.id} className="bg-white rounded-3xl p-4 shadow-sm flex items-center gap-3 max-w-full min-w-0 overflow-hidden"><span className="w-11 h-11 shrink-0 rounded-2xl bg-red-50 flex items-center justify-center font-black text-red-600 text-xs">PDF</span><div className="flex-1 min-w-0 max-w-full"><b className="block max-w-full break-words [overflow-wrap:anywhere] line-clamp-2">{cleanDisplayTitle(r.title)}</b><span className="block max-w-full break-words [overflow-wrap:anywhere] line-clamp-2 text-xs text-slate-500">{[cleanDisplaySubject(r.subject,r.title),r.board,r.semester?`Sem ${r.semester}`:''].filter(Boolean).join(' · ')}</span></div>{r.drive_file_id ? <a aria-label="Download" className="w-10 h-10 rounded-full bg-violet-100 flex items-center justify-center font-black text-violet-700" href={`https://drive.google.com/uc?export=download&id=${r.drive_file_id}`}>↓</a> : <button aria-label="View" onClick={()=>openViewer(r.product)} className="w-10 h-10 rounded-full bg-violet-100 font-black text-violet-700">›</button>}</div>
+                <div key={r.id} className="bg-white rounded-3xl p-4 shadow-sm flex items-center gap-3 max-w-full min-w-0 overflow-hidden"><span className="w-11 h-11 shrink-0 rounded-2xl bg-red-50 flex items-center justify-center font-black text-red-600 text-xs">PDF</span><div className="flex-1 min-w-0 max-w-full"><b className="block max-w-full break-words [overflow-wrap:anywhere] line-clamp-2">{cleanDisplayTitle(r.title)}</b><span className="block max-w-full break-words [overflow-wrap:anywhere] line-clamp-2 text-xs text-slate-500">{[cleanDisplaySubject(r.subject,r.title),r.board,r.semester?`Sem ${r.semester}`:''].filter(Boolean).join(' · ')}</span></div>{r.product ? <button aria-label="View" onClick={()=>openViewer(r.product)} className="w-10 h-10 rounded-full bg-violet-100 font-black text-violet-700">›</button> : <button type="button" aria-label="Download" disabled={!!resourceFileBusy} onClick={()=>openResourceFile(r,'download')} className="w-10 h-10 rounded-full bg-violet-100 flex items-center justify-center font-black text-violet-700 disabled:opacity-40">{resourceFileBusy===`${r.id}:download`?'…':'↓'}</button>}</div>
               ))}
             </div>
           </section>
@@ -2602,8 +2949,8 @@ export default function App() {
                   <button type="button" onClick={()=>setResourceDetail(r)} className="single-tap block max-w-full min-w-0 font-extrabold leading-snug text-left break-words [overflow-wrap:anywhere] line-clamp-3">{cleanDisplayTitle(r.title)}</button>
                   <div className="max-w-full break-words [overflow-wrap:anywhere] line-clamp-3 text-sm text-slate-500 mt-1">{[cleanDisplaySubject(r.subject,r.title), r.board, r.semester ? `Sem ${r.semester}` : '', r.session, r.academic_year, r.unit, r.department, r.size_bytes ? `${(r.size_bytes/1048576).toFixed(1)} MB` : ''].filter(Boolean).join(' · ')}</div>
                   <div className="exact-resource-pills"><span>{section==='pyq'?'PYQs':section==='notes'?'Notes':'Projects'}</span><span className="exact-free">Free</span></div><div className="exact-resource-actions flex flex-wrap gap-2 mt-3">
-                    <a className="single-tap inline-flex flex-1 sm:flex-none items-center justify-center max-w-full px-4 py-2.5 min-h-[44px] rounded-full bg-violet-100 text-violet-800 font-bold text-sm text-center" href={`https://drive.google.com/file/d/${r.drive_file_id}/view`} target="_blank" rel="noreferrer">👀 Preview</a>
-                    <a className="single-tap inline-flex flex-1 sm:flex-none items-center justify-center max-w-full px-4 py-2.5 min-h-[44px] rounded-full bg-violet-700 text-white font-bold text-sm text-center" href={`https://drive.google.com/uc?export=download&id=${r.drive_file_id}`}>↓ Download</a>
+                    <button type="button" disabled={!!resourceFileBusy} onClick={()=>openResourceFile(r,'preview')} className="single-tap inline-flex flex-1 sm:flex-none items-center justify-center max-w-full px-4 py-2.5 min-h-[44px] rounded-full bg-violet-100 text-violet-800 font-bold text-sm text-center disabled:opacity-40">{resourceFileBusy===`${r.id}:preview`?'Opening…':'👀 Preview'}</button>
+                    <button type="button" disabled={!!resourceFileBusy} onClick={()=>openResourceFile(r,'download')} className="single-tap inline-flex flex-1 sm:flex-none items-center justify-center max-w-full px-4 py-2.5 min-h-[44px] rounded-full bg-violet-700 text-white font-bold text-sm text-center disabled:opacity-40">{resourceFileBusy===`${r.id}:download`?'Downloading…':'↓ Download'}</button>
                     <button type="button" onClick={()=>toggleSavedResource(r)} className="single-tap flex-1 sm:flex-none max-w-full px-4 py-2.5 min-h-[44px] rounded-full bg-violet-50 font-bold text-sm text-center">{savedResources.some(x=>x.id===r.id)?'🔖 Saved':'🔖 Save'}</button>
                     <button type="button" onClick={() => shareResources(r.title)} className="single-tap flex-1 sm:flex-none max-w-full px-4 py-2.5 min-h-[44px] rounded-full bg-pink-100 font-bold text-sm text-center">🔗 Share</button>
                   </div>
@@ -2639,6 +2986,7 @@ export default function App() {
             <div className="flex gap-2 mt-4">
               <input aria-label="Coupon code" value={coupon} onChange={e => setCoupon(e.target.value)} placeholder="Coupon code (try STUDY20)" className="flex-1 min-w-0 border rounded-full px-4 py-2.5 bg-white" />
             </div>
+            {coupon.trim() && !appliedCoupon && <p className="text-xs font-semibold text-slate-500 mt-2">This code will be verified when you submit payment. If admin gave you this code, confirm the final amount with admin before paying.</p>}
             <div className="bg-white rounded-3xl p-5 mt-4 shadow-soft space-y-1 font-semibold">
               <div className="flex justify-between gap-3"><span>Subtotal</span><span className="shrink-0">{inr(subtotal)}</span></div>
               {discount > 0 && appliedCoupon && <div className="flex justify-between gap-3 text-emerald-600"><span className="min-w-0 break-words">{appliedCoupon.code} ({appliedCoupon.percent_off}% off {appliedCoupon.applies_to === 'all' ? 'everything' : 'bundles'})</span><span className="shrink-0">−{inr(discount)}</span></div>}
@@ -2665,7 +3013,7 @@ export default function App() {
                 <label className="block mt-4 font-bold text-sm">UTR / Transaction ID *</label>
                 <input required aria-label="UTR or transaction ID" value={payForm.utr} onChange={e => setPayForm({ ...payForm, utr: e.target.value })} placeholder="e.g. 412345678901" className="w-full border rounded-full px-4 py-3 mt-1" autoComplete="off" />
                 <label className="block mt-3 font-bold text-sm">Payment screenshot (optional, max 5 MB)</label>
-                <input aria-label="Upload payment screenshot" type="file" accept="image/*" onChange={e => setProofFile(e.target.files?.[0] || null)} className="w-full border rounded-full px-4 py-2.5 mt-1 bg-white" />
+                <input aria-label="Upload payment screenshot" type="file" accept="image/jpeg,image/png,image/webp" onChange={e => setProofFile(e.target.files?.[0] || null)} className="w-full border rounded-full px-4 py-2.5 mt-1 bg-white" />
                 <div className="grid md:grid-cols-2 gap-3 mt-3">
                   <div>
                     <label className="block font-bold text-sm mb-1">Your name *</label>
@@ -2690,11 +3038,7 @@ export default function App() {
             <div className="bg-white rounded-[2rem] shadow-soft p-6 sm:p-8">
               <h2 className="text-2xl sm:text-3xl font-black text-violet-950">{page === 'privacy' ? 'Privacy Policy' : 'Terms of Service'}</h2>
               <div className="text-sm sm:text-base text-slate-600 space-y-3 mt-4 leading-relaxed">
-                {page === 'privacy' ? <>
-                  <p>StudyHub stores your account email, profile details, purchases, quiz attempts and doubts so your library and progress stay with your account.</p>
-                  <p>Payment screenshots and paid files are private. Paid files open view-only inside StudyHub after admin approval.</p>
-                  <p>We do not sell your personal data. For privacy questions, contact studyhubowner@gmail.com or Telegram @StudyHubOwner.</p>
-                </> : <>
+                {page === 'privacy' ? <PrivacyPolicyContent /> : <>
                   <p>StudyHub material is for your personal study use. Please do not share paid notes, screenshots or account access with others.</p>
                   <p>Free PYQs, notes and micro projects are provided for student learning. Paid access unlocks after payment verification and admin approval.</p>
                   <p>Abusive doubts, spam or misuse may lead to account suspension. Support: Telegram @StudyHubOwner.</p>
@@ -3178,7 +3522,7 @@ export default function App() {
               {showContribute && (
                 <form className="p-5 bg-violet-50/60" onSubmit={e => { e.preventDefault();
                   const text = encodeURIComponent(`StudyHub Contribution\nName: ${profile?.full_name || user.email}\nType: ${contribution.type}\nTitle: ${contribution.title}\nLink: ${contribution.link}\nNote: ${contribution.note}`);
-                  window.open(`https://t.me/StudyHubOwner?text=${text}`, '_blank');
+                  window.open(`https://t.me/StudyHubOwner?text=${text}`, '_blank', 'noopener,noreferrer');
                   setMsg('Contribution opened in Telegram — send it to admin for review. Nothing is published without admin approval.');
                 }}>
                   <p className="text-sm text-slate-600">Share your notes/PYQ/project link. Admin reviews first — nothing publishes automatically. You can also email <a className="font-bold text-violet-700" href="mailto:studyhubowner@gmail.com">studyhubowner@gmail.com</a>.</p>
@@ -3315,7 +3659,7 @@ export default function App() {
               <button onClick={loadAccountData} className="px-5 py-3 rounded-2xl bg-violet-100 font-extrabold">↻ Refresh</button>
             </div>
             <div className="flex flex-wrap gap-2 mt-3">
-              <button onClick={async () => { await supabase?.auth.signOut(); setUser(null); setProfile(null); navigate('login'); setMsg('Logged out. See you soon!'); }} className="px-5 py-2.5 rounded-full bg-pink-100 text-pink-700 font-extrabold">Logout</button>
+              <button onClick={() => signOutAndClear()} className="px-5 py-2.5 rounded-full bg-pink-100 text-pink-700 font-extrabold">Logout</button>
             </div>
           </section>
         ))}
@@ -3331,7 +3675,7 @@ export default function App() {
               {!myPurchases.length && <p className="bg-white rounded-3xl p-5 shadow-sm text-slate-500">No purchases yet. Approved payments will appear here.</p>}
             </>}
             <h3 className="font-black mt-7 mb-2">Saved Free Resources</h3>
-            {savedResources.filter(r=>`${r.title} ${cleanDisplayTitle(r.title)} ${r.subject || ''}`.toLowerCase().includes(downloadQuery.toLowerCase())).map(r=><div key={r.id} className="bg-white rounded-3xl p-4 mb-2 shadow-sm flex flex-wrap items-center gap-3 max-w-full min-w-0 overflow-hidden"><span className="w-11 h-14 shrink-0 rounded-2xl bg-red-50 text-red-600 font-black text-xs flex items-center justify-center">PDF</span><div className="flex-1 basis-40 min-w-0"><b className="block max-w-full break-words [overflow-wrap:anywhere] line-clamp-2">{cleanDisplayTitle(r.title)}</b><span className="block max-w-full break-words [overflow-wrap:anywhere] line-clamp-2 text-xs text-slate-500">{[cleanDisplaySubject(r.subject,r.title),r.board,r.academic_year].filter(Boolean).join(' · ')}</span></div><a className="shrink-0 whitespace-nowrap px-4 py-2 rounded-full bg-violet-100 font-bold text-sm" href={`https://drive.google.com/file/d/${r.drive_file_id}/view`} target="_blank" rel="noreferrer">Preview</a><a aria-label="Download" className="shrink-0 w-10 h-10 rounded-full bg-violet-700 text-white flex items-center justify-center font-black" href={`https://drive.google.com/uc?export=download&id=${r.drive_file_id}`}>↓</a><button aria-label="Remove saved" onClick={()=>toggleSavedResource(r)} className="shrink-0 w-9 h-9 rounded-full font-black text-slate-400">•••</button></div>)}
+            {savedResources.filter(r=>`${r.title} ${cleanDisplayTitle(r.title)} ${r.subject || ''}`.toLowerCase().includes(downloadQuery.toLowerCase())).map(r=><div key={r.id} className="bg-white rounded-3xl p-4 mb-2 shadow-sm flex flex-wrap items-center gap-3 max-w-full min-w-0 overflow-hidden"><span className="w-11 h-14 shrink-0 rounded-2xl bg-red-50 text-red-600 font-black text-xs flex items-center justify-center">PDF</span><div className="flex-1 basis-40 min-w-0"><b className="block max-w-full break-words [overflow-wrap:anywhere] line-clamp-2">{cleanDisplayTitle(r.title)}</b><span className="block max-w-full break-words [overflow-wrap:anywhere] line-clamp-2 text-xs text-slate-500">{[cleanDisplaySubject(r.subject,r.title),r.board,r.academic_year].filter(Boolean).join(' · ')}</span></div><button type="button" disabled={!!resourceFileBusy} onClick={()=>openResourceFile(r,'preview')} className="shrink-0 whitespace-nowrap px-4 py-2 rounded-full bg-violet-100 font-bold text-sm disabled:opacity-40">{resourceFileBusy===`${r.id}:preview`?'Opening…':'Preview'}</button><button type="button" aria-label="Download" disabled={!!resourceFileBusy} onClick={()=>openResourceFile(r,'download')} className="shrink-0 w-10 h-10 rounded-full bg-violet-700 text-white flex items-center justify-center font-black disabled:opacity-40">{resourceFileBusy===`${r.id}:download`?'…':'↓'}</button><button aria-label="Remove saved" onClick={()=>toggleSavedResource(r)} className="shrink-0 w-9 h-9 rounded-full font-black text-slate-400">•••</button></div>)}
             {!savedResources.length && <p className="bg-white rounded-3xl p-5 shadow-sm text-slate-500">Tap 🔖 Save on any free PYQ, note or project and it will appear here.</p>}
           </section>
         )}
@@ -3389,7 +3733,7 @@ export default function App() {
                 </form>
               )}
               <div className="flex items-center gap-4 p-5 min-w-0"><span className="text-xl shrink-0">ℹ️</span><span className="flex-1 min-w-0"><b className="block">{L.about}</b><span className="text-sm text-slate-500">Notes • PYQs • Projects · App version 1.0.0</span></span><span className="shrink-0 font-black text-slate-400">›</span></div>
-              {user && <button onClick={async () => { await supabase?.auth.signOut(); setUser(null); setProfile(null); navigate('login'); setMsg('Logged out. See you soon!'); }} className="w-full flex items-center gap-4 p-5 text-left text-red-600 min-w-0"><span className="text-xl shrink-0">↩️</span><b>{L.logout}</b></button>}
+              {user && <button onClick={() => signOutAndClear()} className="w-full flex items-center gap-4 p-5 text-left text-red-600 min-w-0"><span className="text-xl shrink-0">↩️</span><b>{L.logout}</b></button>}
             </div>
 
             <div className="mt-6 rounded-[2rem] overflow-hidden bg-[linear-gradient(180deg,#ede9fe,#c4b5fd)] text-center pt-8 pb-6 px-4 w-full">
@@ -3406,7 +3750,7 @@ export default function App() {
             <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-3 min-w-0">
               <div className="flex-1 min-w-0">
                 <h2 className="text-3xl sm:text-4xl font-black text-violet-950 leading-tight">👑 Admin Dashboard</h2>
-                <p className="text-sm text-slate-600 mt-1">{isOwner ? '👑 Owner Admin' : '🛡️ Co-Admin'} · Manual UPI approval, catalogue, students, resources and support in one place.{isCoAdmin ? ' Team/co-admin management is owner-only.' : ''}</p>
+                <p className="text-sm text-slate-600 mt-1">{isOwner ? '👑 Owner Admin' : '🛡️ Co-Admin'} · Manual UPI approval, catalogue, students, resources and notifications in one place.{isCoAdmin ? ' Team, support messages and CSV export are owner-only; student email/phone are masked.' : ''}</p>
               </div>
               {isAdmin && <button disabled={adminLoading} onClick={loadAdminDashboard} className="self-start sm:self-auto sm:ml-auto shrink-0 whitespace-nowrap px-5 py-2.5 rounded-full bg-violet-700 text-white font-extrabold shadow-soft disabled:opacity-40">{adminLoading ? 'Refreshing…' : '↻ Refresh All'}</button>}
             </div>
@@ -3424,7 +3768,7 @@ export default function App() {
                 {[
                   ['overview', '📊 Overview'], ['payments', `💸 Payments${adminOverview.pending ? ` (${adminOverview.pending})` : ''}`],
                   ['products', '📦 Products'], ['bundles', '🎒 Bundles'], ['coupons', '🏷️ Coupons'],
-                  ['students', '🎓 Students'], ['resources', '📚 Resources'], ['quiz', '🎯 Quiz'], ['doubts', '🙋 Doubts'], ['notifications', '🔔 Notifications'], ['messages', `✉️ Messages${adminOverview.unread ? ` (${adminOverview.unread})` : ''}`], ...(isOwner ? [['team', `🛡️ Team${coAdmins.length ? ` (${coAdmins.length})` : ''}`]] : []),
+                  ['students', '🎓 Students'], ['resources', '📚 Resources'], ['quiz', '🎯 Quiz'], ['doubts', '🙋 Doubts'], ['notifications', '🔔 Notifications'], ...(isOwner ? [['messages', `✉️ Messages${adminOverview.unread ? ` (${adminOverview.unread})` : ''}`], ['team', `🛡️ Team${coAdmins.length ? ` (${coAdmins.length})` : ''}`]] : []),
                 ].map(([key, label]) => (
                   <button key={key} role="tab" aria-selected={adminTab === key} onClick={() => setAdminTab(key)}
                     className={`shrink-0 whitespace-nowrap px-4 sm:px-5 py-2.5 rounded-full font-extrabold text-sm shadow-sm ${adminTab === key ? 'bg-gradient-to-r from-violet-800 to-fuchsia-600 text-white' : 'bg-white text-violet-900 border border-violet-100'}`}>
@@ -3434,10 +3778,10 @@ export default function App() {
               </div>
 
               {adminLoading && <p role="status" aria-live="polite" className="loading-state mt-4">Loading admin data…</p>}
-              {adminStats && (adminOverview.orders > adminOrders.length || adminOverview.messages > adminMessages.length || (adminStats.totalAccounts ?? 0) > adminStudents.length) && (
+              {adminStats && (adminOverview.orders > adminOrders.length || (isOwner && adminOverview.messages > adminMessages.length) || (adminStats.totalAccounts ?? 0) > adminStudents.length) && (
                 <p className="mt-4 bg-sky-50 border border-sky-200 text-sky-900 rounded-3xl p-4 text-sm font-semibold">
                   ℹ️ Overview totals are exact from the database. Lists load the most recent records only
-                  ({adminOrders.length} orders, {adminPayments.length} payments, {adminStudents.length} accounts, {adminMessages.length} messages),
+                  ({adminOrders.length} orders, {adminPayments.length} payments, {adminStudents.length} accounts{isOwner ? `, ${adminMessages.length} messages` : ''}),
                   so search works within those loaded records.
                 </p>
               )}
@@ -3452,7 +3796,7 @@ export default function App() {
                     ['📦', 'Products', adminOverview.products, `${adminOverview.publishedProducts} published`],
                     ['📚', 'Free resources', adminOverview.resources.toLocaleString('en-IN'), resourceSections.map(sec => `${sec.title} ${(adminResourceCounts[sec.key] || 0).toLocaleString('en-IN')}`).join(' · ')],
                     ['🎒', 'Bundles', adminOverview.bundles, `${adminCoupons.filter(c => c.active).length} active coupon(s)`],
-                    ['✉️', 'Messages', adminOverview.messages, `${adminOverview.unread} unread`],
+                    ...(isOwner ? [['✉️', 'Messages', adminOverview.messages, `${adminOverview.unread} unread`]] : []),
                   ].map(([icon, label, value, sub]) => (
                     <div key={label} className="bg-white rounded-3xl p-4 sm:p-5 shadow-soft border border-violet-50 min-w-0 overflow-hidden">
                       <div className="text-2xl">{icon}</div>
@@ -3512,7 +3856,7 @@ export default function App() {
                 <div className="flex flex-wrap items-center gap-3 mt-4">
                   <h3 className="text-2xl font-black">💸 Manual UPI Payments</h3>
                   <span className="px-3 py-1 rounded-full bg-amber-100 font-bold text-sm">{adminOverview.pending} pending</span>
-                  <button onClick={exportPaymentsCsv} className="ml-auto px-4 py-2.5 rounded-full bg-emerald-600 text-white font-extrabold">⬇️ Export CSV</button>
+                  {isOwner && <button onClick={exportPaymentsCsv} className="ml-auto px-4 py-2.5 rounded-full bg-emerald-600 text-white font-extrabold">⬇️ Export CSV</button>}
                 </div>
                 <p className="text-sm text-slate-600 mt-1">Verify the UTR + exact amount in your PhonePe/UPI app first, then Approve to unlock the student library. Reject fake/wrong payments.</p>
                 <div className="grid sm:grid-cols-[1fr_auto] gap-2 mt-4">
@@ -3572,8 +3916,8 @@ export default function App() {
                   </div>
                   <label className="block font-bold text-sm mt-3">Description<textarea rows={3} value={productForm.description} onChange={e => setProductForm({ ...productForm, description: e.target.value })} className="w-full border rounded-3xl px-4 py-3 mt-1 font-normal" placeholder="What students get, subjects/units, source code/report included or not…" /></label>
                   <div className="grid sm:grid-cols-2 gap-3 mt-3">
-                    <label className="font-bold text-sm">Cover path / image URL<input value={productForm.cover_path} onChange={e => setProductForm({ ...productForm, cover_path: e.target.value })} className="w-full border rounded-2xl px-4 py-3 mt-1 font-normal" placeholder="products/dsa/cover.jpg or https://…" /></label>
-                    <label className="font-bold text-sm">Upload cover image<input type="file" accept="image/*" onChange={e => setCoverFile(e.target.files?.[0] || null)} className="w-full border rounded-2xl px-4 py-2.5 mt-1 font-normal bg-white" /></label>
+                    <label className="font-bold text-sm">Cover storage path<input value={productForm.cover_path} onChange={e => setProductForm({ ...productForm, cover_path: e.target.value })} className="w-full border rounded-2xl px-4 py-3 mt-1 font-normal" placeholder="products/dsa/cover.webp (private)" /></label>
+                    <label className="font-bold text-sm">Upload cover image<input type="file" accept="image/jpeg,image/png,image/webp" onChange={e => setCoverFile(e.target.files?.[0] || null)} className="w-full border rounded-2xl px-4 py-2.5 mt-1 font-normal bg-white" /></label>
                     <label className="font-bold text-sm">Private file_path<input value={productForm.file_path} onChange={e => setProductForm({ ...productForm, file_path: e.target.value })} className="w-full border rounded-2xl px-4 py-3 mt-1 font-normal" placeholder="dsa/dsa-notes.pdf" /></label>
                     <label className="font-bold text-sm">Upload private PDF/ZIP<input type="file" accept=".pdf,.zip,.doc,.docx,.ppt,.pptx,application/pdf,application/zip" onChange={e => setProductFile(e.target.files?.[0] || null)} className="w-full border rounded-2xl px-4 py-2.5 mt-1 font-normal bg-white" /></label>
                   </div>
@@ -3707,8 +4051,8 @@ export default function App() {
                           </div>
                         </div>
                         <div className="flex flex-wrap gap-2 mt-3">
-                          <a className="px-4 py-2 rounded-full bg-violet-100 font-bold text-sm" href={`mailto:${student.email}`}>✉️ Email</a>
-                          {student.phone && <a className="px-4 py-2 rounded-full bg-emerald-100 text-emerald-800 font-bold text-sm" href={`https://wa.me/${String(student.phone).replace(/\D/g, '')}`} target="_blank" rel="noreferrer">💬 WhatsApp</a>}
+                          {isOwner && <a className="px-4 py-2 rounded-full bg-violet-100 font-bold text-sm" href={`mailto:${student.email}`}>✉️ Email</a>}
+                          {isOwner && student.phone && <a className="px-4 py-2 rounded-full bg-emerald-100 text-emerald-800 font-bold text-sm" href={`https://wa.me/${String(student.phone).replace(/\D/g, '')}`} target="_blank" rel="noreferrer">💬 WhatsApp</a>}
                           {(studentIsOwner || studentIsCoAdmin) && <span className="px-4 py-2 rounded-full bg-slate-100 text-slate-600 font-bold text-sm">Protected team account</span>}
                           {!studentIsOwner && !studentIsCoAdmin && (
                             <button disabled={adminBusy === `student-${student.id}`} onClick={() => setStudentSuspended(student, !student.suspended)}
@@ -3779,7 +4123,7 @@ export default function App() {
                     <table className="w-full text-xs sm:text-sm">
                       <thead><tr className="text-left text-slate-500"><th className="py-2 pr-3">Action</th><th className="py-2 px-2">👑 Owner</th><th className="py-2 px-2">🛡️ Co-Admin</th><th className="py-2 px-2">🎓 Student</th></tr></thead>
                       <tbody className="[&_td]:py-2.5 [&_td]:px-2 [&_tr]:border-t [&_tr]:border-violet-50 font-semibold">
-                        {[['Open Admin Dashboard','✅','✅','❌'],['Approve / reject manual UPI payments','✅','✅','❌'],['Add / edit products, bundles & coupons','✅','✅','❌'],['Manage students, quiz, doubts & notifications','✅','✅','❌'],['Assign / remove co-admins','✅','❌','❌'],['Change owner admin','✅','❌','❌'],['Buy notes & view purchased files','✅','✅','✅']].map(row=>(
+                        {[['Open Admin Dashboard','✅','✅','❌'],['Approve / reject manual UPI payments','✅','✅','❌'],['Add / edit products, bundles & coupons','✅','✅','❌'],['Manage students, quiz, doubts & notifications','✅','✅','❌'],['Support messages & payment CSV export','✅','❌','❌'],['Assign / remove co-admins','✅','❌','❌'],['Change owner admin','✅','❌','❌'],['Buy notes & view purchased files','✅','✅','✅']].map(row=>(
                           <tr key={row[0]}><td className="pr-3">{row[0]}</td><td>{row[1]}</td><td>{row[2]}</td><td>{row[3]}</td></tr>
                         ))}
                       </tbody>
@@ -3793,7 +4137,7 @@ export default function App() {
                   <h3 className="text-2xl font-black">📚 Free Resources &amp; Drive Sync</h3>
                   <button disabled={adminBusy === 'drive-sync'} onClick={runDriveSync} className="ml-auto px-5 py-2.5 rounded-full bg-gradient-to-r from-violet-800 to-fuchsia-600 text-white font-extrabold disabled:opacity-40">{adminBusy === 'drive-sync' ? 'Syncing…' : '🔄 Run Drive Sync'}</button>
                 </div>
-                <p className="text-sm text-slate-600 mt-1">Sync imports/updates metadata from your four Drive folders without duplicates. Counts below are published files shown to students. Folders must stay shared as “Anyone with the link can view”.</p>
+                <p className="text-sm text-slate-600 mt-1">Sync imports/updates metadata from your four Drive folders without duplicates. Counts below are published files shown to students. Files are delivered to signed-in students through StudyHub — Drive file IDs and links are not shown in the student app.</p>
                 <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4 mt-4">
                   <div className="bg-violet-700 text-white rounded-3xl p-5 shadow-soft min-w-0"><div className="text-4xl">🗂️</div><div className="text-3xl font-black mt-2">{adminOverview.resources.toLocaleString('en-IN')}</div><div className="font-extrabold">Total published resources</div><div className="text-sm text-violet-100 mt-1">From 4 Drive folders, grouped into the 3 sections.</div></div>
                   {resourceSections.map(sec => (
@@ -3827,7 +4171,7 @@ export default function App() {
                   <p className="text-sm text-slate-500">Send to all students, one individual student, or one team co-admin. They see it in the bell panel with an unread badge.</p>
                   <input required maxLength={160} value={notifForm.title} onChange={e => setNotifForm({ ...notifForm, title: e.target.value })} placeholder="Title — e.g. New PYQ papers added" className="w-full border rounded-2xl px-4 py-3" />
                   <textarea required maxLength={2000} value={notifForm.body} onChange={e => setNotifForm({ ...notifForm, body: e.target.value })} placeholder="Message for students…" rows={3} className="w-full border rounded-2xl px-4 py-3" />
-                  <input maxLength={1000} value={notifForm.link} onChange={e => setNotifForm({ ...notifForm, link: e.target.value })} placeholder="Optional link — https://… or /?section=pyq" className="w-full border rounded-2xl px-4 py-3" />
+                  <input maxLength={1000} value={notifForm.link} onChange={e => setNotifForm({ ...notifForm, link: e.target.value })} placeholder="Optional link — /?section=pyq or a Telegram / WhatsApp link" className="w-full border rounded-2xl px-4 py-3" />
                   <div className="grid sm:grid-cols-3 gap-3">
                     {[['all','📣 All students'],['student','👤 Individual student'],['team','🛡️ Team co-admin']].map(([mode,label]) => (
                       <label key={mode} className={`rounded-2xl border p-4 font-extrabold cursor-pointer ${notifForm.recipientMode === mode ? 'border-violet-600 bg-violet-50' : 'border-violet-100'}`}>
@@ -3837,7 +4181,7 @@ export default function App() {
                     ))}
                   </div>
                   {notifForm.recipientMode !== 'all' && (<>
-                    <input value={notifForm.studentSearch} onChange={e => setNotifForm({ ...notifForm, studentSearch: e.target.value })} placeholder={notifForm.recipientMode === 'team' ? 'Search co-admin by name or email…' : 'Search student by name, email, phone or course…'} className="w-full border rounded-full px-4 py-3" />
+                    <input value={notifForm.studentSearch} onChange={e => setNotifForm({ ...notifForm, studentSearch: e.target.value })} placeholder={notifForm.recipientMode === 'team' ? 'Search co-admin by name or email…' : isOwner ? 'Search student by name, email, phone or course…' : 'Search student by name or course…'} className="w-full border rounded-full px-4 py-3" />
                     <select required value={notifForm.recipient} onChange={e => setNotifForm({ ...notifForm, recipient: e.target.value })} className="w-full border rounded-full px-4 py-3 bg-white font-semibold">
                       <option value="">{notifForm.recipientMode === 'team' ? 'Select co-admin…' : 'Select student…'}</option>
                       {adminStudents.filter(x => x.role === (notifForm.recipientMode === 'team' ? 'co_admin' : 'student') && `${x.full_name || ''} ${x.email} ${x.phone || ''} ${x.course || ''}`.toLowerCase().includes(notifForm.studentSearch.toLowerCase()))
@@ -3860,7 +4204,7 @@ export default function App() {
                           <span className="px-2.5 py-1 rounded-full bg-violet-100 text-[11px] font-black">{n.recipient_id ? '👤 ' + (adminStudents.find(x => x.id === n.recipient_id)?.email || 'Individual') : '📣 ALL STUDENTS'}</span>
                           <span className="ml-auto text-xs text-slate-500">{fmtDateTime(n.created_at)}</span></div>
                         <p className="text-sm text-slate-600 mt-1 whitespace-pre-wrap break-words">{n.body}</p>
-                        {n.link && <a href={n.link} target="_blank" rel="noreferrer" className="text-sm font-bold text-violet-700 break-all">{n.link}</a>}
+                        {safeNotificationLink(n.link) && <a href={safeNotificationLink(n.link)} target="_blank" rel="noreferrer" className="text-sm font-bold text-violet-700 break-all">{safeNotificationLink(n.link)}</a>}
                         <div><button disabled={adminBusy === `notification-${n.id}`} onClick={() => deleteAdminNotification(n.id)} className="mt-2 px-4 py-2 rounded-full bg-pink-100 text-pink-700 font-bold text-sm disabled:opacity-40">Delete</button></div>
                       </div>
                     ))}
@@ -3915,7 +4259,7 @@ export default function App() {
                 </div>
               </>)}
 
-              {adminTab === 'messages' && (<>
+              {adminTab === 'messages' && isOwner && (<>
                 <div className="flex flex-wrap items-center gap-3 mt-4"><h3 className="text-2xl font-black">✉️ Messages</h3><span className="px-3 py-1 rounded-full bg-amber-100 font-bold text-sm">{adminOverview.unread} unread</span></div>
                 <input value={messageSearch} onChange={e => setMessageSearch(e.target.value)} placeholder="🔍 Search name, email or message…" className="w-full border border-violet-100 rounded-full px-5 py-3 bg-white shadow-sm mt-4" />
                 <p className="text-sm font-semibold text-slate-500 mt-3">Showing {filteredAdminMessages.length} of {adminMessages.length} message(s)</p>
@@ -3973,9 +4317,9 @@ export default function App() {
               {[['🏫 Board',resourceDetail.board],['🎓 Department',resourceDetail.department],['📅 Semester',resourceDetail.semester?`Semester ${resourceDetail.semester}`:''],['📝 Session / Year',[resourceDetail.session,resourceDetail.academic_year].filter(Boolean).join(' ')],['📖 Unit',resourceDetail.unit],['💾 Size',resourceDetail.size_bytes?`${(resourceDetail.size_bytes/1048576).toFixed(1)} MB`:''],['🗓️ Added',resourceDetail.synced_at?fmtDate(resourceDetail.synced_at):'']].filter(([,v])=>v).map(([k,v])=><div key={k} className="flex gap-3 max-w-full min-w-0"><span className="w-28 min-[430px]:w-32 sm:w-36 shrink-0 font-bold text-slate-500">{k}</span><span className="flex-1 min-w-0 max-w-full break-words [overflow-wrap:anywhere]">{v}</span></div>)}
             </div>
             <div className="grid grid-cols-[1fr_auto_auto] gap-2 mt-6">
-              <a className="text-center bg-violet-700 text-white py-3.5 rounded-full font-black" href={`https://drive.google.com/uc?export=download&id=${resourceDetail.drive_file_id}`}>↓ Download PDF</a>
+              <button type="button" disabled={!!resourceFileBusy} onClick={()=>openResourceFile(resourceDetail,'download')} className="text-center bg-violet-700 text-white py-3.5 rounded-full font-black disabled:opacity-40">{resourceFileBusy===`${resourceDetail.id}:download`?'Downloading…':'↓ Download PDF'}</button>
               <button aria-label="Save" onClick={()=>toggleSavedResource(resourceDetail)} className="w-12 rounded-full bg-violet-100">{savedResources.some(x=>x.id===resourceDetail.id)?'🔖':'☆'}</button>
-              <a aria-label="Preview" className="w-12 rounded-full bg-violet-100 flex items-center justify-center" href={`https://drive.google.com/file/d/${resourceDetail.drive_file_id}/view`} target="_blank" rel="noreferrer">👀</a>
+              <button type="button" aria-label="Preview" disabled={!!resourceFileBusy} onClick={()=>openResourceFile(resourceDetail,'preview')} className="w-12 rounded-full bg-violet-100 flex items-center justify-center disabled:opacity-40">{resourceFileBusy===`${resourceDetail.id}:preview`?'…':'👀'}</button>
             </div>
           </div>
         </div>

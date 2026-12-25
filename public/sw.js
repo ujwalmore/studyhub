@@ -3,7 +3,7 @@
  * It never caches Supabase/API responses, auth data, payment data,
  * private product files, payment proofs, or user-specific pages.
  */
-const CACHE_VERSION = 'studyhub-shell-v1';
+const CACHE_VERSION = 'studyhub-shell-v2';
 const SHELL_CACHE = `${CACHE_VERSION}-shell`;
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const APP_SHELL = [
@@ -85,7 +85,7 @@ self.addEventListener('fetch', (event) => {
   }
 
   // Only hashed build assets and public brand/manifest files are cached.
-  // Everything else (Supabase, Drive, Razorpay, APIs, downloads) goes
+  // Everything else (Supabase, APIs, signed/blob downloads) goes
   // straight to the network and is never stored by this service worker.
   if (!isSafeStaticRequest(url)) return;
 

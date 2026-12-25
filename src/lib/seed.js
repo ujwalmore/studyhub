@@ -25,9 +25,3 @@ export const resourceSections = [
   { key:'micro', title:'Micro Projects', emoji:'🔧', blurb:'Micro project files, reports and source code.' },
 ];
 
-export const driveFolders = [
-  { key:'dbatu-1', label:'DBATU Question Papers 1', id:'1CPd_YlMDRUDD1EKDbwWwHBk0axFU49lk', section:'pyq', board:'DBATU' },
-  { key:'dbatu-2', label:'DBATU Question Papers 2', id:'1MOlWPY4tcmA3H3dBQnczf9_emiAkCh0T', section:'pyq', board:'DBATU' },
-  { key:'msbte', label:'MSBTE IT & CO', id:'1yDKVz-ObRfclR0Bk6fT9O1ByjCsYmeo8', section:'pyq', board:'MSBTE' },
-  { key:'micro', label:'Micro Projects', id:'1nv8bVPK9k2ZyPw-Ch1CeLCRT6Yq3BDKM', section:'micro', board:'MSBTE' },
-];
