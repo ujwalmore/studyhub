@@ -125,7 +125,18 @@ settings yourself. **Never send secret keys in chat or commit them to GitHub.**
    from sign-up metadata into `profiles.phone` with the full name, and
    backfills existing profiles from sign-up metadata where available.
    Safe to re-run. Run before deploying the required-phone sign-up form.)
-3o. **Google + Apple login (optional, configure before announcing it):**
+3o. **SQL Editor** → paste and run
+   `supabase/migrations/0017_admin_audit_fixes.sql`
+   (admin/database audit repair: atomic bundle + notification RPCs,
+   required-phone profile completion RPC, payment cart de-duplication and
+   deliverable-file checks, doubt/message/quiz guard triggers, storage
+   bucket limits/MIME types, and re-asserted RLS/grants for all admin
+   tables. No rows are deleted. Run this **before** deploying the matching
+   frontend, because bundle saving now calls `admin_save_bundle`.)
+   Also redeploy the `drive-sync` and `get-view-url` Edge Functions from
+   this repo so co-admin checks and Drive-sync de-duplication in
+   `supabase/functions/` are the versions running in Supabase.
+3p. **Google + Apple login (optional, configure before announcing it):**
    The login screen shows Google / Apple / student-sign-up tiles. Google and
    Apple use Supabase OAuth (`signInWithOAuth`) and redirect back to the site
    origin; the cap tile opens normal student Sign Up. After OAuth, a student

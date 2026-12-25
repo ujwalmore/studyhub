@@ -533,7 +533,6 @@ body{background:var(--x-bg)!important;color:var(--x-ink);font-family:"Plus Jakar
 .exact-auth-blob-a{position:absolute;top:-90px;right:-70px;width:300px;height:300px;border-radius:50%;background:#c4b5fd;opacity:.75}
 .exact-auth-blob-b{position:absolute;top:70px;right:-150px;width:330px;height:330px;border-radius:50%;background:#ddd6fe;opacity:.8}
 .exact-auth-main{padding:22px 28px calc(34px + env(safe-area-inset-bottom));z-index:1}
-.exact-back{width:44px;height:44px;font-size:30px;font-weight:800;color:var(--x-ink);background:transparent;text-align:left}
 .exact-auth-main .text-center.mt-4{margin-top:34px}
 .exact-cap{width:104px;height:72px;margin:0 auto 8px;display:block}
 .exact-auth-main h1{font-size:54px!important;line-height:1.05;font-weight:900;letter-spacing:-2px;color:var(--x-ink)}

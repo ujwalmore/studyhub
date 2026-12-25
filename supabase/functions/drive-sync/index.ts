@@ -68,15 +68,31 @@ Deno.serve(async (req) => {
     const started = new Date().toISOString();
     try {
       const files = await listFolder(folder.id, apiKey);
-      const rows = files.filter(f => !SKIP_MIME.includes(f.mimeType)).map(f => parseMeta(f, folder));
+      const parsed = files.filter(f => !SKIP_MIME.includes(f.mimeType)).map(f => parseMeta(f, folder));
+      // Same Drive file can appear in overlapping folders. Dedupe before
+      // upsert: Postgres cannot update the same conflict row twice in one batch.
+      const rows = [...new Map(parsed.map(r => [r.drive_file_id, r])).values()];
+      // Preserve an admin's unpublished choice and count added vs updated.
+      const existing = new Map<string, boolean>();
+      for (let i = 0; i < rows.length; i += 500) {
+        const ids = rows.slice(i, i + 500).map(r => r.drive_file_id);
+        const { data, error } = await db.from('resources').select('drive_file_id,published').in('drive_file_id', ids);
+        if (error) throw error;
+        (data || []).forEach(r => existing.set(r.drive_file_id, r.published));
+      }
+      rows.forEach(r => { if (existing.has(r.drive_file_id)) r.published = existing.get(r.drive_file_id); });
       for (let i = 0; i < rows.length; i += 500) {
         const { error } = await db.from('resources').upsert(rows.slice(i, i + 500), { onConflict: 'drive_file_id' });
         if (error) throw error;
       }
-      await db.from('sync_runs').insert({ source: folder.key, found: files.length, added: rows.length, skipped: files.length - rows.length, started_at: started, finished_at: new Date().toISOString() });
-      results.push({ source: folder.key, found: files.length, imported: rows.length });
+      const added = rows.filter(r => !existing.has(r.drive_file_id)).length;
+      const updated = rows.length - added;
+      const { error: runError } = await db.from('sync_runs').insert({ source: folder.key, found: files.length, added, updated, skipped: files.length - rows.length, started_at: started, finished_at: new Date().toISOString() });
+      if (runError) throw runError;
+      results.push({ source: folder.key, found: files.length, imported: rows.length, added, updated });
     } catch (e) {
-      await db.from('sync_runs').insert({ source: folder.key, error: String(e), started_at: started, finished_at: new Date().toISOString() });
+      const { error: runError } = await db.from('sync_runs').insert({ source: folder.key, error: String(e), started_at: started, finished_at: new Date().toISOString() });
+      if (runError) console.error('[drive-sync] could not record failed run', runError);
       results.push({ source: folder.key, error: String(e) });
     }
   }

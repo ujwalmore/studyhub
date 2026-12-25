@@ -122,7 +122,7 @@ const mergeNotifications = (...lists) => {
     .sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0));
 };
 const slugify = (v) => String(v || '').toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80);
-const csvCell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+const csvCell = (v) => { const text = String(v ?? ''); const safe = /^[=+\-@\t\r]/.test(text) ? `'${text}` : text; return `"${safe.replace(/"/g, '""')}"`; };
 const downloadCsv = (filename, rows) => {
   const blob = new Blob([rows.map(row => row.map(csvCell).join(',')).join('\n')], { type: 'text/csv;charset=utf-8' });
   const url = URL.createObjectURL(blob);
@@ -201,6 +201,7 @@ export default function App() {
   const [myPurchases, setMyPurchases] = useState([]);
   const [adminPayments, setAdminPayments] = useState([]);
   const [reviewing, setReviewing] = useState(null);
+  const [proofViewer, setProofViewer] = useState(null);
   const [adminTab, setAdminTab] = useState('overview');
   const [adminLoading, setAdminLoading] = useState(false);
   const [adminBusy, setAdminBusy] = useState('');
@@ -223,12 +224,12 @@ export default function App() {
   const [productSearch, setProductSearch] = useState('');
   const [studentSearch, setStudentSearch] = useState('');
   const [messageSearch, setMessageSearch] = useState('');
-  const emptyProductForm = { id: '', slug: '', title: '', description: '', board: 'MSBTE', department: '', semester: 3, type: 'Notes', price: 49, original_price: '', rating: 4.9, sales: 0, emoji: '📚', gradient: 'from-pink-400 via-violet-500 to-blue-500', cover_path: '', file_path: '', published: true, featured: false };
+  const emptyProductForm = { id: '', slug: '', title: '', description: '', board: 'MSBTE', department: '', semester: 3, type: 'Notes', price: 49, original_price: '', rating: 4.9, sales: 0, emoji: '📚', gradient: 'from-pink-400 via-violet-500 to-blue-500', cover_path: '', file_path: '', published: false, featured: false };
   const [productForm, setProductForm] = useState(emptyProductForm);
   const [editingProductId, setEditingProductId] = useState(null);
   const [coverFile, setCoverFile] = useState(null);
   const [productFile, setProductFile] = useState(null);
-  const emptyBundleForm = { id: '', title: '', semester: 3, price: 199, original_price: '', emoji: '🎒', gradient: 'from-pink-400 via-violet-500 to-blue-500', published: true, product_ids: [] };
+  const emptyBundleForm = { id: '', title: '', semester: 3, price: 199, original_price: '', emoji: '🎒', gradient: 'from-pink-400 via-violet-500 to-blue-500', published: false, product_ids: [] };
   const [bundleForm, setBundleForm] = useState(emptyBundleForm);
   const [editingBundleId, setEditingBundleId] = useState(null);
   const emptyCouponForm = { code: '', percent_off: 20, applies_to: 'bundles', active: true };
@@ -273,7 +274,7 @@ export default function App() {
   const [adminNotifications, setAdminNotifications] = useState([]);
   const [adminNotifError, setAdminNotifError] = useState('');
   const [adminNotifLoading, setAdminNotifLoading] = useState(false);
-  const [notifForm, setNotifForm] = useState({ title: '', body: '', link: '', recipient: 'all', studentSearch: '' });
+  const [notifForm, setNotifForm] = useState({ title: '', body: '', link: '', recipientMode: 'all', recipient: '', studentSearch: '' });
   const [notifNeedsMigration, setNotifNeedsMigration] = useState(false);
   // Daily Quiz / MCQ
   const [quizQuestions, setQuizQuestions] = useState(expandedSeedQuizQuestions);
@@ -433,7 +434,7 @@ export default function App() {
   const visibleResTotal = resourcesSection === section ? resTotal : 0;
   const resourcesPending = resLoading || resourcesSection !== section;
   const displayName = profile?.full_name?.split(' ')[0] || user?.email?.split('@')[0] || 'Student';
-  const unreadNotifications = notifItems.filter(n => !notifReadIds.has(n.id)).length;
+  const unreadNotifications = notifications ? notifItems.filter(n => !notifReadIds.has(n.id)).length : 0;
 
   useEffect(() => {
     const syncInstalled = () => setAppInstalled(isStandaloneApp() || wasAppInstalled());
@@ -652,37 +653,38 @@ export default function App() {
   async function sendAdminNotification(e) {
     e.preventDefault();
     if (!supabase || !isAdmin || adminBusy) return;
-    if (!notifForm.title.trim() || !notifForm.body.trim()) { setMsg('Notification title and message are required.'); return; }
+    const title = notifForm.title.trim(); const body = notifForm.body.trim(); const link = notifForm.link.trim();
+    if (!title || !body) { setMsg('Notification title and message are required.'); return; }
+    if (title.length > 160 || body.length > 2000 || link.length > 1000) { setMsg('Notification is too long: title max 160, message max 2000 and link max 1000 characters.'); return; }
+    if (link && !/^(https:\/\/|\/)/i.test(link)) { setMsg('Notification link must start with https:// or /'); return; }
+    if (notifForm.recipientMode !== 'all' && !notifForm.recipient) { setMsg(notifForm.recipientMode === 'team' ? 'Please select a co-admin for this notification.' : 'Please select a student for this notification.'); return; }
     setAdminBusy('notification-send');
-    const row = {
-      title: notifForm.title.trim(), body: notifForm.body.trim(),
-      link: notifForm.link.trim() || null,
-      recipient_id: notifForm.recipient === 'all' ? null : notifForm.recipient,
-      created_by: user.id,
-    };
-    // Ask for the inserted row back; if RETURNING is blocked by an older
-    // select policy, retry a plain insert so sending still works.
+    const row = { title, body, link: link || null, recipient_id: notifForm.recipientMode === 'all' ? null : notifForm.recipient, created_by: user.id };
     let inserted = null;
-    let { data, error } = await supabase.from('notifications').insert(row).select('*').single();
+    let { data, error } = await supabase.rpc('admin_send_notification', {
+      p_title: row.title, p_body: row.body, p_link: row.link, p_recipient_id: row.recipient_id,
+    });
     if (!error) inserted = data;
-    else {
-      const retry = await supabase.from('notifications').insert(row);
-      error = retry.error;
+    else if (/admin_send_notification|function|schema cache/i.test(error.message || '')) {
+      // Pre-0017 database: one direct insert only (never retry, to avoid duplicates).
+      const direct = await supabase.from('notifications').insert(row).select('*').single();
+      inserted = direct.data; error = direct.error;
     }
     setAdminBusy('');
-    if (error) { setNotifNeedsMigration(true); setMsg(friendlyError(error, 'Could not send notification. Run migrations 0008 and 0009 first.', true)); return; }
+    if (error) { setNotifNeedsMigration(true); setMsg(friendlyError(error, 'Could not send notification. Please try again.', true)); return; }
     // Show it in History immediately, then refresh from the server.
     const optimistic = inserted || { ...row, id: `local-${Date.now()}`, created_at: new Date().toISOString() };
     setAdminNotifications(prev => mergeNotifications([optimistic], prev));
     setNotifItems(prev => mergeNotifications([optimistic], prev));
-    setNotifForm({ title: '', body: '', link: '', recipient: 'all', studentSearch: '' });
-    setMsg(row.recipient_id ? '🔔 Notification sent to the selected student.' : '🔔 Notification sent to all students.');
+    setNotifForm({ title: '', body: '', link: '', recipientMode: 'all', recipient: '', studentSearch: '' });
+    setMsg(row.recipient_id ? `🔔 Notification sent to the selected ${notifForm.recipientMode === 'team' ? 'co-admin' : 'student'}.` : '🔔 Notification sent to all students.');
     await loadAdminNotifications();
     loadNotifications();
   }
   async function deleteAdminNotification(id) {
     if (!supabase || !isAdmin || adminBusy) return;
     if (String(id).startsWith('local-')) { setAdminNotifications(prev => prev.filter(n => n.id !== id)); return; }
+    if (!window.confirm('Delete this notification for all students?')) return;
     setAdminBusy(`notification-${id}`);
     const { error } = await supabase.from('notifications').delete().eq('id', id);
     setAdminBusy('');
@@ -1027,7 +1029,7 @@ export default function App() {
       // Exact resource counts by section (also works before 0007).
       const countPairs = await Promise.all(resourceSections.map(async sec => {
         const { count, error } = await supabase.from('resources')
-          .select('id', { count: 'exact', head: true }).eq('section', sec.key);
+          .select('id', { count: 'exact', head: true }).eq('section', sec.key).eq('published', true);
         if (error) errors.push(`Resources ${sec.key}: ${error.message}`);
         return [sec.key, count || 0];
       }));
@@ -1215,18 +1217,28 @@ export default function App() {
   async function saveQuizQuestion(e) {
     e.preventDefault();
     if (!isAdmin) return;
-    const options = quizForm.options.map(x => x.trim()).filter(Boolean);
+    if (adminBusy) return;
+    const rawOptions = quizForm.options.map(x => x.trim());
+    const selected = Number(quizForm.correct_index) || 0;
+    if (!rawOptions[selected]) { setMsg('The correct option cannot be blank.'); return; }
+    const options = rawOptions.filter(Boolean);
+    const correctIndex = rawOptions.slice(0, selected).filter(Boolean).length;
     if (quizForm.question.trim().length < 5 || options.length < 2) { setMsg('Question and at least 2 options are required.'); return; }
+    if (new Set(options.map(x => x.toLowerCase())).size !== options.length) { setMsg('Quiz options must be different from each other.'); return; }
     const row = {
       department: quizForm.department || 'All',
       subject: (quizForm.customSubject || '').trim() || quizForm.subject,
       board: quizForm.board, semester: Number(quizForm.semester) || null,
       question: quizForm.question.trim(), options,
-      correct_index: Math.min(Number(quizForm.correct_index) || 0, options.length - 1),
+      correct_index: correctIndex,
       explanation: quizForm.explanation.trim(), difficulty: quizForm.difficulty, published: !!quizForm.published,
     };
-    if (supabase && !/^(seed|sample)-/.test(String(quizForm.id))) {
-      const runQuery = (r) => quizForm.id
+    const isSampleQuestion = /^(seed|sample)-/.test(String(quizForm.id));
+    if (supabase) {
+      setAdminBusy('quiz-save');
+      // Editing a generated sample saves it as a real database question;
+      // the generated sample itself is not silently changed only on this device.
+      const runQuery = (r) => quizForm.id && !isSampleQuestion
         ? supabase.from('quiz_questions').update(r).eq('id', quizForm.id)
         : supabase.from('quiz_questions').insert({ ...r, created_by: user.id });
       let { error } = await runQuery(row);
@@ -1235,22 +1247,30 @@ export default function App() {
         ({ error } = await runQuery(legacy));
         if (!error) setQuizNeedsMigration(true);
       }
-      if (error) { setQuizNeedsMigration(true); setMsg(friendlyError(error, 'Could not save quiz question. Run migrations 0010 + 0011 first.', true)); return; }
+      setAdminBusy('');
+      if (error) { setQuizNeedsMigration(true); setMsg(friendlyError(error, 'Could not save quiz question. Please try again.', true)); return; }
       await loadQuiz();
     } else {
       setQuizQuestions(prev => expandQuizQuestionBank(quizForm.id
         ? prev.map(q => q.id === quizForm.id ? { ...q, ...row } : q)
         : [{ id: `seed-${Date.now()}`, ...row }, ...prev]));
     }
-    setQuizForm(emptyQuizForm); setMsg('✅ Quiz question saved.');
+    setQuizForm(emptyQuizForm); setMsg(isSampleQuestion ? '✅ Sample saved as a real database quiz question.' : '✅ Quiz question saved.');
   }
   async function deleteQuizQuestion(q) {
-    if (!isAdmin || !window.confirm(`Delete this ${q.subject} question?`)) return;
-    if (supabase && !/^(seed|sample)-/.test(String(q.id))) {
-      const { error } = await supabase.from('quiz_questions').delete().eq('id', q.id);
-      if (error) { setMsg(friendlyError(error, 'Could not delete quiz question.', true)); return; }
-      await loadQuiz();
-    } else setQuizQuestions(prev => expandQuizQuestionBank(prev.filter(x => x.id !== q.id)));
+    if (!isAdmin || adminBusy) return;
+    if (/^(seed|sample)-/.test(String(q.id))) {
+      setMsg('This is a generated sample question, so it cannot be deleted from the database. Edit and save it as a real question, or add your own questions for this subject.');
+      return;
+    }
+    if (!window.confirm(`Delete this ${q.subject} question?`)) return;
+    setAdminBusy(`quiz-delete-${q.id}`);
+    const { error } = supabase
+      ? await supabase.from('quiz_questions').delete().eq('id', q.id)
+      : { error: new Error('Database is not configured') };
+    setAdminBusy('');
+    if (error) { setMsg(friendlyError(error, 'Could not delete quiz question.', true)); return; }
+    await loadQuiz();
     setMsg('Quiz question deleted.');
   }
   useEffect(() => { if (user && (page === 'quiz' || (page === 'admin' && adminTab === 'quiz'))) loadQuiz(); }, [page, adminTab, user?.id]);
@@ -1300,7 +1320,7 @@ export default function App() {
     const row = { doubt_id: doubt.id, user_id: user.id, author_name: profile?.full_name || displayName, body, is_admin_answer: !!isAdmin };
     if (supabase && !doubtsNeedsMigration && !String(doubt.id).startsWith('local-') && !String(doubt.id).startsWith('seed-')) {
       const { error } = await supabase.from('doubt_answers').insert(row);
-      if (!error) { setAnswerDrafts(prev => ({ ...prev, [doubt.id]: '' })); setMsg('✅ Answer posted.'); loadDoubts(); return; }
+      if (!error) { setAnswerDrafts(prev => ({ ...prev, [doubt.id]: '' })); setDoubts(prev => prev.map(d => d.id === doubt.id ? { ...d, answers: [...(d.answers || []), { id: `pending-${Date.now()}`, ...row, hidden: false, created_at: new Date().toISOString() }] } : d)); setMsg('✅ Answer posted.'); await loadDoubts(); return; }
       setDoubtsNeedsMigration(true);
     }
     saveLocalDoubts(doubts.map(d => d.id === doubt.id
@@ -1312,7 +1332,8 @@ export default function App() {
     if (supabase && !doubtsNeedsMigration && !String(doubt.id).startsWith('local-') && !String(doubt.id).startsWith('seed-')) {
       const { error } = await supabase.from('doubts').update({ ...patch, updated_at: new Date().toISOString() }).eq('id', doubt.id);
       if (error) { setMsg(friendlyError(error, `Could not ${label} doubt.`, isAdmin)); return; }
-      loadDoubts();
+      setDoubts(prev => prev.map(d => d.id === doubt.id ? { ...d, ...patch } : d));
+      await loadDoubts();
     } else saveLocalDoubts(doubts.map(d => d.id === doubt.id ? { ...d, ...patch } : d));
     setMsg(`✅ Doubt ${label}.`);
   }
@@ -1321,7 +1342,8 @@ export default function App() {
     if (supabase && !doubtsNeedsMigration && !String(doubt.id).startsWith('local-') && !String(doubt.id).startsWith('seed-')) {
       const { error } = await supabase.from('doubts').delete().eq('id', doubt.id);
       if (error) { setMsg(friendlyError(error, 'Could not delete doubt.', isAdmin)); return; }
-      loadDoubts();
+      setDoubts(prev => prev.filter(d => d.id !== doubt.id));
+      await loadDoubts();
     } else saveLocalDoubts(doubts.filter(d => d.id !== doubt.id));
     setMsg('Doubt deleted.');
   }
@@ -1577,14 +1599,14 @@ export default function App() {
     if (fullName.length < 2) { setMsg('Please enter your full name.'); return; }
     if (!phone) { setMsg('Please enter a valid 10-digit Indian mobile number. Phone number is required.'); return; }
     setPhoneCompletionBusy(true);
-    let { data, error } = await supabase.from('profiles')
-      .update({ full_name: fullName, phone }).eq('id', user.id)
-      .select('id, email, role, suspended, created_at, full_name, phone').maybeSingle();
-    if (!error && !data) {
-      const inserted = await supabase.from('profiles')
-        .upsert({ id: user.id, email: user.email, full_name: fullName, phone }, { onConflict: 'id' })
+    let { data, error } = await supabase.rpc('complete_required_profile', { p_full_name: fullName, p_phone: phone });
+    if (error && /complete_required_profile|function|schema cache/i.test(error.message || '')) {
+      // Pre-0017 fallback: update the trigger-created profile row.
+      const updated = await supabase.from('profiles')
+        .update({ full_name: fullName, phone }).eq('id', user.id)
         .select('id, email, role, suspended, created_at, full_name, phone').maybeSingle();
-      data = inserted.data; error = inserted.error;
+      data = updated.data; error = updated.error;
+      if (!error && !data) error = new Error('Profile row is missing. Run migration 0017_admin_audit_fixes.sql.');
     }
     if (!error) await supabase.auth.updateUser({ data: { full_name: fullName, phone } }).catch(() => {});
     setPhoneCompletionBusy(false);
@@ -1718,11 +1740,20 @@ export default function App() {
   }
 
   async function viewProof(payment) {
-    if (!payment.screenshot_path) return;
+    if (!payment.screenshot_path || !supabase) return;
+    const rawPath = String(payment.screenshot_path).trim();
+    const marker = '/payment-proofs/';
+    const path = decodeURIComponent((rawPath.includes(marker) ? rawPath.split(marker).pop() : rawPath)
+      .split('?')[0].replace(/^\/+/, '').replace(/^payment-proofs\//, ''));
+    setProofViewer({ payment, path, url: '', loading: true, error: '' });
     const { data, error } = await supabase.storage.from('payment-proofs')
-      .createSignedUrl(payment.screenshot_path, 300);
-    if (error || !data?.signedUrl) { setMsg(friendlyError(error, 'Could not open screenshot.', true)); return; }
-    window.open(data.signedUrl, '_blank', 'noopener,noreferrer');
+      .createSignedUrl(path, 300);
+    if (error || !data?.signedUrl) {
+      const message = friendlyError(error, 'Could not load this payment screenshot. It may have been removed, or access is unavailable. Please try again.', true);
+      setProofViewer({ payment, path, url: '', loading: false, error: message });
+      return;
+    }
+    setProofViewer({ payment, path, url: data.signedUrl, loading: false, error: '' });
   }
 
 
@@ -1759,6 +1790,7 @@ export default function App() {
     pending: Number(adminStats?.pendingPayments ?? adminPayments.filter(p => p.status === 'pending').length),
     orders: Number(adminStats?.orders ?? adminOrders.length),
     students: Number(adminStats?.students ?? adminStudents.filter(x => x.role === 'student').length),
+    coAdmins: Number(adminStats?.coAdmins ?? adminStudents.filter(x => x.role === 'co_admin').length),
     products: Number(adminStats?.products ?? adminProducts.length),
     publishedProducts: Number(adminStats?.publishedProducts ?? adminProducts.filter(x => x.published).length),
     noFile: Number(adminStats?.productsWithoutFile ?? adminProducts.filter(x => x.published && !String(x.file_path || '').trim()).length),
@@ -1766,7 +1798,7 @@ export default function App() {
     coupons: Number(adminStats?.activeCoupons ?? adminCoupons.filter(x => x.active).length),
     messages: Number(adminStats?.messages ?? adminMessages.length),
     unread: Number(adminStats?.unreadMessages ?? adminMessages.filter(x => !x.is_read).length),
-    resources: Number(adminStats?.resourcesTotal ?? Object.values(adminResourceCounts).reduce((a, b) => a + Number(b || 0), 0)),
+    resources: Object.values(adminResourceCounts).reduce((a, b) => a + Number(b || 0), 0),
   };
   const productsWithoutFile = adminProducts.filter(x => x.published && !String(x.file_path || '').trim());
   const bundlesWithoutProducts = adminBundles.filter(b => !adminBundleProducts.some(x => x.bundle_id === b.id));
@@ -1819,8 +1851,14 @@ export default function App() {
       setMsg('Product title, ID/slug and a valid price (₹0 or more) are required. Confirm the price before publishing.');
       return;
     }
-    if (coverFile && !coverFile.type.startsWith('image/')) { setMsg('Cover must be an image file.'); return; }
+    const semester = productForm.semester === '' ? null : Number(productForm.semester);
+    const originalPrice = productForm.original_price === '' ? null : Number(productForm.original_price);
+    if (semester !== null && (!Number.isInteger(semester) || semester < 1 || semester > 8)) { setMsg('Semester must be between 1 and 8.'); return; }
+    if (originalPrice !== null && (!Number.isFinite(originalPrice) || originalPrice < 0)) { setMsg('Original price must be ₹0 or more.'); return; }
+    if (coverFile && (!coverFile.type.startsWith('image/') || coverFile.type === 'image/svg+xml')) { setMsg('Cover must be a JPG, PNG, WebP or GIF image (not SVG).'); return; }
+    if (coverFile && coverFile.size > 5 * 1024 * 1024) { setMsg('Cover image is over 5 MB. Please upload a smaller image.'); return; }
     if (productFile && productFile.size > 50 * 1024 * 1024) { setMsg('Product file is over 50 MB. Upload a smaller PDF/ZIP or use Supabase Storage directly.'); return; }
+    if (productFile && !/\.(pdf|zip|docx?|pptx?)$/i.test(productFile.name)) { setMsg('Product file must be PDF, ZIP, DOC, DOCX, PPT or PPTX.'); return; }
     setAdminBusy('product-save');
     try {
       let coverPath = productForm.cover_path.trim() || null;
@@ -1832,11 +1870,11 @@ export default function App() {
         description: productForm.description.trim(),
         board: productForm.board || null,
         department: cleanName(productForm.department),
-        semester: productForm.semester === '' ? null : Number(productForm.semester),
+        semester,
         type: cleanName(productForm.type) || 'Notes',
         price: Math.round(price),
-        original_price: productForm.original_price === '' ? null : Math.round(Number(productForm.original_price)),
-        rating: Math.min(5, Math.max(0, Number(productForm.rating) || 4.9)),
+        original_price: originalPrice === null ? null : Math.round(originalPrice),
+        rating: Math.round(Math.min(5, Math.max(0, Number.isFinite(Number(productForm.rating)) && productForm.rating !== '' ? Number(productForm.rating) : 4.9)) * 10) / 10,
         sales: Math.max(0, Math.round(Number(productForm.sales) || 0)),
         emoji: productForm.emoji.trim() || '📚',
         gradient: productForm.gradient.trim() || 'from-pink-400 via-violet-500 to-blue-500',
@@ -1864,8 +1902,17 @@ export default function App() {
     loadAdminDashboard();
   }
   async function deleteProduct(product) {
-    if (!window.confirm(`Delete product “${product.title}”? Existing buyers will lose this library item. This cannot be undone.`)) return;
+    if (!supabase || !isAdmin || adminBusy) return;
     setAdminBusy(`product-${product.id}`);
+    const { count, error: purchaseError } = await supabase.from('purchases')
+      .select('product_id', { count: 'exact', head: true }).eq('product_id', product.id);
+    if (purchaseError) { setAdminBusy(''); setMsg(friendlyError(purchaseError, 'Could not check existing buyers before deleting.', true)); return; }
+    if (count > 0) {
+      setAdminBusy('');
+      setMsg(`Cannot delete “${product.title}” because ${count} student(s) already bought it. Unpublish it instead so buyers keep access.`);
+      return;
+    }
+    if (!window.confirm(`Delete product “${product.title}”? This cannot be undone.`)) { setAdminBusy(''); return; }
     const { error } = await supabase.from('products').delete().eq('id', product.id);
     setAdminBusy('');
     if (error) { setMsg(friendlyError(error, 'Could not delete product.', true)); return; }
@@ -1890,30 +1937,30 @@ export default function App() {
     const title = cleanName(bundleForm.title);
     const id = editingBundleId || slugify(bundleForm.id || title).replace(/-/g, '_');
     const price = Number(bundleForm.price);
+    const semester = bundleForm.semester === '' ? null : Number(bundleForm.semester);
+    const originalPrice = bundleForm.original_price === '' ? null : Number(bundleForm.original_price);
+    const productIds = [...new Set(bundleForm.product_ids)];
     if (!title || !id || !Number.isFinite(price) || price < 0) { setMsg('Bundle title, ID and a valid price are required. Confirm the price before publishing.'); return; }
+    if (semester !== null && (!Number.isInteger(semester) || semester < 1 || semester > 8)) { setMsg('Semester must be between 1 and 8.'); return; }
+    if (originalPrice !== null && (!Number.isFinite(originalPrice) || originalPrice < 0)) { setMsg('Original price must be ₹0 or more.'); return; }
+    if (bundleForm.published && !productIds.length) { setMsg('A published bundle must include at least one product. Add products or save it unpublished.'); return; }
     setAdminBusy('bundle-save');
     try {
       const row = {
-        id, title,
-        semester: bundleForm.semester === '' ? null : Number(bundleForm.semester),
+        id, title, semester,
         price: Math.round(price),
-        original_price: bundleForm.original_price === '' ? null : Math.round(Number(bundleForm.original_price)),
+        original_price: originalPrice === null ? null : Math.round(originalPrice),
         emoji: bundleForm.emoji.trim() || '🎒',
         gradient: bundleForm.gradient.trim() || 'from-pink-400 via-violet-500 to-blue-500',
         published: Boolean(bundleForm.published),
       };
-      const result = editingBundleId
-        ? await supabase.from('bundles').update(row).eq('id', editingBundleId)
-        : await supabase.from('bundles').insert(row);
+      // Atomic RPC: bundle row + included products change together, so a
+      // failed link insert can never leave an empty bundle behind.
+      const result = await supabase.rpc('admin_save_bundle', {
+        p_bundle: row, p_product_ids: productIds, p_is_new: !editingBundleId,
+      });
       if (result.error) throw result.error;
-      const del = await supabase.from('bundle_products').delete().eq('bundle_id', id);
-      if (del.error) throw del.error;
-      if (bundleForm.product_ids.length) {
-        const ins = await supabase.from('bundle_products')
-          .insert(bundleForm.product_ids.map(product_id => ({ bundle_id: id, product_id })));
-        if (ins.error) throw ins.error;
-      }
-      setMsg(`✅ Bundle ${editingBundleId ? 'updated' : 'added'}: ${title} (${inr(row.price)}, ${bundleForm.product_ids.length} product(s)).`);
+      setMsg(`✅ Bundle ${editingBundleId ? 'updated' : 'added'}: ${title} (${inr(row.price)}, ${productIds.length} product(s)).`);
       resetBundleForm();
       await loadAdminDashboard();
     } catch (error) {
@@ -1921,7 +1968,7 @@ export default function App() {
     } finally { setAdminBusy(''); }
   }
   async function deleteBundle(bundle) {
-    if (!window.confirm(`Delete bundle “${bundle.title}”? Products inside it will not be deleted.`)) return;
+    if (!supabase || !isAdmin || adminBusy || !window.confirm(`Delete bundle “${bundle.title}”? Products inside it will not be deleted.`)) return;
     setAdminBusy(`bundle-${bundle.id}`);
     const { error } = await supabase.from('bundles').delete().eq('id', bundle.id);
     setAdminBusy('');
@@ -1946,6 +1993,10 @@ export default function App() {
       setMsg('Coupon code must be 3–30 letters/numbers and discount must be 1–90%.');
       return;
     }
+    if (adminCoupons.some(c => c.code === code && c.code !== editingCouponCode)) {
+      setMsg(`Coupon ${code} already exists. Edit that coupon instead of creating a duplicate.`);
+      return;
+    }
     setAdminBusy('coupon-save');
     const row = { code, percent_off: percent, applies_to: couponForm.applies_to, active: Boolean(couponForm.active) };
     const result = editingCouponCode && editingCouponCode !== code
@@ -1958,6 +2009,7 @@ export default function App() {
     loadAdminDashboard();
   }
   async function toggleCoupon(couponRow) {
+    if (!supabase || !isAdmin || adminBusy) return;
     setAdminBusy(`coupon-${couponRow.code}`);
     const { error } = await supabase.from('coupons').update({ active: !couponRow.active }).eq('code', couponRow.code);
     setAdminBusy('');
@@ -1966,7 +2018,7 @@ export default function App() {
     loadAdminDashboard();
   }
   async function deleteCoupon(couponRow) {
-    if (!window.confirm(`Delete coupon ${couponRow.code}?`)) return;
+    if (!supabase || !isAdmin || adminBusy || !window.confirm(`Delete coupon ${couponRow.code}?`)) return;
     setAdminBusy(`coupon-${couponRow.code}`);
     const { error } = await supabase.from('coupons').delete().eq('code', couponRow.code);
     setAdminBusy('');
@@ -2043,7 +2095,10 @@ export default function App() {
       return;
     }
     const summary = (data?.results || []).map(r => r.error ? `${r.source}: ${r.error}` : `${r.source}: ${r.imported ?? r.added ?? 0} imported`).join(' · ');
-    setMsg(`✅ Drive sync finished.${summary ? ' ' + summary : ''}`);
+    const failed = (data?.results || []).filter(r => r.error);
+    setMsg(failed.length
+      ? `⚠️ Drive sync finished with ${failed.length} folder error(s). ${summary}`
+      : `✅ Drive sync finished.${summary ? ' ' + summary : ''}`);
     loadAdminDashboard();
   }
 
@@ -2062,7 +2117,7 @@ export default function App() {
     loadAdminDashboard();
   }
   async function deleteMessage(message) {
-    if (!window.confirm('Delete this message?')) return;
+    if (!supabase || !isAdmin || adminBusy || !window.confirm('Delete this message?')) return;
     setAdminBusy(`message-${message.id}`);
     const { error } = await supabase.from('messages').delete().eq('id', message.id);
     setAdminBusy('');
@@ -2146,9 +2201,6 @@ export default function App() {
         <div aria-hidden="true" className="exact-auth-blob-a" /><div aria-hidden="true" className="exact-auth-blob-b" />
         
         <main key={authPage} id="main-content" className="demo-auth exact-auth-main page-enter relative w-full max-w-[520px] min-w-0 mx-auto min-h-[100dvh] flex flex-col">
-          <button aria-label="Back" onClick={() => authPage === 'login' ? setMsg('Please log in or create an account to access StudyHub material.') : navigate('login')}
-            className="exact-back self-start">←</button>
-
           {(authPage === 'privacy' || authPage === 'terms') ? (
             <section className="bg-white/90 rounded-[2rem] shadow-soft p-6 mt-8">
               <h1 className="text-2xl font-black text-violet-950">{authPage === 'privacy' ? 'Privacy Policy' : 'Terms of Service'}</h1>
@@ -2702,7 +2754,7 @@ export default function App() {
               </div>
               <div className="exact-stat-grid"><div><b>🔥 {myQuizStreak}</b><span>Day Streak</span></div><div><b>{quizAttempts.reduce((a,x)=>a+Number(x.score||0),0)}</b><span>Total Points</span></div><div><b>{quizAttempts[0]?.score ?? '—'}</b><span>Last Score</span></div></div>
             </div>
-            {quizNeedsMigration && isAdmin && <p className="mt-4 bg-amber-50 border border-amber-200 text-amber-900 rounded-3xl p-4 text-sm font-semibold">Admin: run <code>0010_quiz_doubts_auth.sql</code> + <code>0011_quiz_departments.sql</code> + <code>0012_quiz_random_20.sql</code> to save quiz catalogue/questions/attempts in Supabase. The local sample bank is shown meanwhile.</p>}
+            {quizNeedsMigration && isAdmin && <p className="mt-4 bg-amber-50 border border-amber-200 text-amber-900 rounded-3xl p-4 text-sm font-semibold">Some quiz questions could not be loaded, so the built-in question bank is shown. Please refresh and try again.</p>}
 
             <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_320px] gap-4 mt-5 items-start w-full min-w-0">
               <div className="bg-white rounded-[2rem] shadow-soft p-3 sm:p-6 w-full min-w-0 overflow-hidden">
@@ -3470,12 +3522,22 @@ export default function App() {
               <a href={TELEGRAM} target="_blank" rel="noreferrer" className="flex items-center gap-4 p-5 min-w-0"><span className="text-xl shrink-0">❓</span><span className="flex-1 min-w-0"><b className="block">{L.help}</b><span className="text-sm text-slate-500">{L.helpSub} · Telegram @StudyHubOwner</span></span><span className="shrink-0 font-black text-slate-400">›</span></a>
               <button onClick={() => setShowFeedback(v => !v)} className="w-full flex items-center gap-4 p-5 text-left min-w-0"><span className="text-xl shrink-0">✉️</span><span className="flex-1 min-w-0"><b className="block">{L.feedback}</b><span className="text-sm text-slate-500">{L.feedbackSub}</span></span><span className="shrink-0 font-black text-slate-400">›</span></button>
               {showFeedback && (
-                <form className="p-5 bg-violet-50/60" onSubmit={e => { e.preventDefault();
-                  window.location.href = `mailto:studyhubowner@gmail.com?subject=${encodeURIComponent('StudyHub Feedback')}&body=${encodeURIComponent(feedbackText)}`;
+                <form className="p-5 bg-violet-50/60" onSubmit={async e => {
+                  e.preventDefault();
+                  const body = feedbackText.trim();
+                  if (body.length < 5 || body.length > 2000) { setMsg('Feedback must be between 5 and 2000 characters.'); return; }
+                  if (!supabase || !user) { setMsg('Please log in first so admin can reply to your feedback.'); return; }
+                  const { error } = await supabase.from('messages').insert({
+                    name: profile?.full_name || displayName, email: user.email, body,
+                  });
+                  if (error) { setMsg(friendlyError(error, 'Could not send feedback.', isAdmin)); return; }
+                  setFeedbackText(''); setShowFeedback(false);
+                  setMsg('✅ Feedback sent to StudyHub admin.');
                 }}>
-                  <textarea required value={feedbackText} onChange={e => setFeedbackText(e.target.value)} rows={4} placeholder="Write your feedback…" className="w-full border rounded-3xl px-4 py-3 bg-white" />
+                  <textarea required maxLength={2000} value={feedbackText} onChange={e => setFeedbackText(e.target.value)} rows={4} placeholder="Write your feedback…" className="w-full border rounded-3xl px-4 py-3 bg-white" />
                   <div className="flex flex-wrap gap-2 mt-3">
-                    <button className="bg-violet-700 text-white px-7 py-3 rounded-full font-extrabold">✉️ Send by Email</button>
+                    <button className="bg-violet-700 text-white px-7 py-3 rounded-full font-extrabold">✉️ Send Feedback</button>
+                    <a className="px-7 py-3 rounded-full bg-violet-100 font-extrabold" href={`mailto:studyhubowner@gmail.com?subject=${encodeURIComponent('StudyHub Feedback')}&body=${encodeURIComponent(feedbackText)}`}>Email</a>
                     <a className="px-7 py-3 rounded-full bg-sky-500 text-white font-extrabold" href={TELEGRAM} target="_blank" rel="noreferrer">✈️ Telegram</a>
                   </div>
                 </form>
@@ -3526,6 +3588,13 @@ export default function App() {
               </div>
 
               {adminLoading && <p role="status" aria-live="polite" className="loading-state mt-4">Loading admin data…</p>}
+              {adminStats && (adminOverview.orders > adminOrders.length || adminOverview.messages > adminMessages.length || (adminStats.totalAccounts ?? 0) > adminStudents.length) && (
+                <p className="mt-4 bg-sky-50 border border-sky-200 text-sky-900 rounded-3xl p-4 text-sm font-semibold">
+                  ℹ️ Overview totals are exact from the database. Lists load the most recent records only
+                  ({adminOrders.length} orders, {adminPayments.length} payments, {adminStudents.length} accounts, {adminMessages.length} messages),
+                  so search works within those loaded records.
+                </p>
+              )}
 
               {adminTab === 'overview' && (<>
                 <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mt-4">
@@ -3533,7 +3602,7 @@ export default function App() {
                     ['💰', 'Approved revenue', inr(Math.round(adminOverview.revenue)), 'Manual + other paid orders'],
                     ['⏳', 'Pending payments', adminOverview.pending, 'Need UTR verification'],
                     ['🧾', 'Orders', adminOverview.orders, `${adminOrders.filter(o => o.status === 'paid').length} paid in recent list`],
-                    ['🎓', 'Students', adminOverview.students, `${adminStudents.filter(x => x.suspended).length} suspended`],
+                    ['🎓', 'Students', adminOverview.students, `${adminOverview.coAdmins} co-admin(s) · ${adminStudents.filter(x => x.suspended).length} suspended in loaded list`],
                     ['📦', 'Products', adminOverview.products, `${adminOverview.publishedProducts} published`],
                     ['📚', 'Free resources', adminOverview.resources.toLocaleString('en-IN'), resourceSections.map(sec => `${sec.title} ${(adminResourceCounts[sec.key] || 0).toLocaleString('en-IN')}`).join(' · ')],
                     ['🎒', 'Bundles', adminOverview.bundles, `${adminCoupons.filter(c => c.active).length} active coupon(s)`],
@@ -3681,7 +3750,7 @@ export default function App() {
                         {product.featured && <span className="px-2.5 py-1 rounded-full text-[11px] font-black bg-amber-100">⭐ FEATURED</span>}
                         <span className={`px-2.5 py-1 rounded-full text-[11px] font-black ${product.file_path ? 'bg-violet-100' : 'bg-pink-100'}`}>{product.file_path ? '🔒 FILE READY' : '⚠️ NO FILE'}</span>
                       </div>
-                      <div className="text-sm text-slate-600 mt-2 break-words [overflow-wrap:anywhere]">{product.board} · {product.department} · Sem {product.semester} · {product.type}<br /><b className="text-violet-950 text-lg">{inr(product.price)}</b>{product.original_price ? <s className="ml-2">{inr(product.original_price)}</s> : null} · ⭐ {product.rating || 4.9} · {product.sales || 0} sales<br />ID: <code>{product.id}</code>{product.file_path && <><br />File: <code className="break-all">{product.file_path}</code></>}</div>
+                      <div className="text-sm text-slate-600 mt-2 break-words [overflow-wrap:anywhere]">{product.board} · {product.department} · Sem {product.semester} · {product.type}<br /><b className="text-violet-950 text-lg">{inr(product.price)}</b>{product.original_price ? <s className="ml-2">{inr(product.original_price)}</s> : null} · ⭐ {product.rating ?? 4.9} · {product.sales || 0} sales<br />ID: <code>{product.id}</code>{product.file_path && <><br />File: <code className="break-all">{product.file_path}</code></>}</div>
                       <div className="grid grid-cols-2 gap-2 mt-3">
                         <button onClick={() => editProduct(product)} className="py-2.5 rounded-full bg-violet-700 text-white font-extrabold text-sm">✏️ Edit</button>
                         <button disabled={adminBusy === `product-${product.id}`} onClick={() => quickProduct(product, { published: !product.published }, product.published ? 'unpublished' : 'published')} className="py-2.5 rounded-full bg-violet-100 font-extrabold text-sm disabled:opacity-40">{product.published ? 'Unpublish' : 'Publish'}</button>
@@ -3744,7 +3813,7 @@ export default function App() {
               {adminTab === 'coupons' && (<>
                 <form onSubmit={saveCoupon} className="bg-white rounded-[2rem] p-5 shadow-soft mt-4">
                   <div className="flex flex-wrap items-center gap-3"><h3 className="text-2xl font-black">{editingCouponCode ? '✏️ Edit Coupon' : '➕ Add Coupon'}</h3>{editingCouponCode && <button type="button" onClick={resetCouponForm} className="ml-auto px-4 py-2 rounded-full bg-violet-100 font-bold">Cancel edit</button>}</div>
-                  <p className="text-sm text-slate-600 mt-1">Active coupons apply at checkout and are re-checked server-side in the payment RPC after migration 0007.</p>
+                  <p className="text-sm text-slate-600 mt-1">Active coupons apply at checkout and the final amount is checked again before payment approval.</p>
                   <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 mt-4">
                     <label className="font-bold text-sm">Code *<input required value={couponForm.code} onChange={e => setCouponForm({ ...couponForm, code: e.target.value.toUpperCase() })} className="w-full border rounded-2xl px-4 py-3 mt-1 font-normal uppercase" placeholder="STUDY20" /></label>
                     <label className="font-bold text-sm">Percent off *<input required type="number" min="1" max="90" value={couponForm.percent_off} onChange={e => setCouponForm({ ...couponForm, percent_off: e.target.value })} className="w-full border rounded-2xl px-4 py-3 mt-1 font-normal" /></label>
@@ -3770,9 +3839,9 @@ export default function App() {
               </>)}
 
               {adminTab === 'students' && (<>
-                <div className="flex flex-wrap items-center gap-3 mt-4"><h3 className="text-2xl font-black">🎓 Students</h3><span className="px-3 py-1 rounded-full bg-violet-100 font-bold text-sm">{adminStudents.filter(x => x.role === 'student').length} student(s)</span></div>
+                <div className="flex flex-wrap items-center gap-3 mt-4"><h3 className="text-2xl font-black">🎓 Accounts</h3><span className="px-3 py-1 rounded-full bg-violet-100 font-bold text-sm">{adminStudents.filter(x => x.role === 'student').length} student(s) · {adminStudents.length} account(s)</span></div>
                 <input value={studentSearch} onChange={e => setStudentSearch(e.target.value)} placeholder="🔍 Search name, email, phone, course or university…" className="w-full border border-violet-100 rounded-full px-5 py-3 bg-white shadow-sm mt-4" />
-                <p className="text-sm font-semibold text-slate-500 mt-3">Showing {filteredAdminStudents.length} of {adminStudents.length} account(s). Suspension blocks new manual-payment submissions after migration 0007.</p>
+                <p className="text-sm font-semibold text-slate-500 mt-3">Showing {filteredAdminStudents.length} of {adminStudents.length} account(s), including owner/co-admin accounts. Suspension blocks new manual-payment submissions.</p>
                 <div className="space-y-3 mt-3">
                   {filteredAdminStudents.map(student => {
                     const stats = studentOrderStats[student.id] || { orders: 0, spent: 0 };
@@ -3794,6 +3863,7 @@ export default function App() {
                         <div className="flex flex-wrap gap-2 mt-3">
                           <a className="px-4 py-2 rounded-full bg-violet-100 font-bold text-sm" href={`mailto:${student.email}`}>✉️ Email</a>
                           {student.phone && <a className="px-4 py-2 rounded-full bg-emerald-100 text-emerald-800 font-bold text-sm" href={`https://wa.me/${String(student.phone).replace(/\D/g, '')}`} target="_blank" rel="noreferrer">💬 WhatsApp</a>}
+                          {(studentIsOwner || studentIsCoAdmin) && <span className="px-4 py-2 rounded-full bg-slate-100 text-slate-600 font-bold text-sm">Protected team account</span>}
                           {!studentIsOwner && !studentIsCoAdmin && (
                             <button disabled={adminBusy === `student-${student.id}`} onClick={() => setStudentSuspended(student, !student.suspended)}
                               className={`px-4 py-2 rounded-full font-extrabold text-sm disabled:opacity-40 ${student.suspended ? 'bg-emerald-600 text-white' : 'bg-pink-600 text-white'}`}>
@@ -3845,7 +3915,7 @@ export default function App() {
                         <div className="w-12 h-12 rounded-full bg-gradient-to-br from-violet-500 to-indigo-700 text-white flex items-center justify-center font-black shrink-0">{initialsOf(coAdmin.full_name, coAdmin.email)}</div>
                         <div className="flex-1 min-w-0">
                           <b className="break-words [overflow-wrap:anywhere]">{coAdmin.full_name || coAdmin.email}</b>
-                          <span className="ml-2 px-2.5 py-1 rounded-full bg-violet-100 text-violet-800 text-[11px] font-black">🛡️ CO-ADMIN</span>
+                          <span className="ml-2 px-2.5 py-1 rounded-full bg-violet-100 text-violet-800 text-[11px] font-black">🛡️ CO-ADMIN</span>{coAdmin.suspended && <span className="ml-2 px-2.5 py-1 rounded-full bg-pink-100 text-pink-700 text-[11px] font-black">SUSPENDED</span>}
                           <div className="text-sm text-slate-600 break-all">{coAdmin.email}{coAdmin.phone ? ` · ${coAdmin.phone}` : ''} · Joined {fmtDate(coAdmin.created_at)}</div>
                         </div>
                         <button disabled={adminBusy === `co-admin-remove-${coAdmin.id}`} onClick={() => removeCoAdmin(coAdmin)} className="shrink-0 px-4 py-2.5 rounded-full bg-pink-100 text-pink-700 font-extrabold text-sm disabled:opacity-40">
@@ -3860,7 +3930,7 @@ export default function App() {
                   <h4 className="font-black text-lg">Who Can Do What</h4>
                   <p className="text-sm text-slate-500 mt-1">Permissions are enforced securely for every account.</p>
                   <div className="overflow-x-auto no-scrollbar mt-4 -mx-1 px-1">
-                    <table className="w-full min-w-[34rem] text-sm">
+                    <table className="w-full text-xs sm:text-sm">
                       <thead><tr className="text-left text-slate-500"><th className="py-2 pr-3">Action</th><th className="py-2 px-2">👑 Owner</th><th className="py-2 px-2">🛡️ Co-Admin</th><th className="py-2 px-2">🎓 Student</th></tr></thead>
                       <tbody className="[&_td]:py-2.5 [&_td]:px-2 [&_tr]:border-t [&_tr]:border-violet-50 font-semibold">
                         {[['Open Admin Dashboard','✅','✅','❌'],['Approve / reject manual UPI payments','✅','✅','❌'],['Add / edit products, bundles & coupons','✅','✅','❌'],['Manage students, quiz, doubts & notifications','✅','✅','❌'],['Assign / remove co-admins','✅','❌','❌'],['Change owner admin','✅','❌','❌'],['Buy notes & view purchased files','✅','✅','✅']].map(row=>(
@@ -3877,8 +3947,9 @@ export default function App() {
                   <h3 className="text-2xl font-black">📚 Free Resources &amp; Drive Sync</h3>
                   <button disabled={adminBusy === 'drive-sync'} onClick={runDriveSync} className="ml-auto px-5 py-2.5 rounded-full bg-gradient-to-r from-violet-800 to-fuchsia-600 text-white font-extrabold disabled:opacity-40">{adminBusy === 'drive-sync' ? 'Syncing…' : '🔄 Run Drive Sync'}</button>
                 </div>
-                <p className="text-sm text-slate-600 mt-1">Sync imports/updates metadata from your four Drive folders without duplicates. Folders must stay shared as “Anyone with the link can view”.</p>
-                <div className="grid sm:grid-cols-3 gap-4 mt-4">
+                <p className="text-sm text-slate-600 mt-1">Sync imports/updates metadata from your four Drive folders without duplicates. Counts below are published files shown to students. Folders must stay shared as “Anyone with the link can view”.</p>
+                <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4 mt-4">
+                  <div className="bg-violet-700 text-white rounded-3xl p-5 shadow-soft min-w-0"><div className="text-4xl">🗂️</div><div className="text-3xl font-black mt-2">{adminOverview.resources.toLocaleString('en-IN')}</div><div className="font-extrabold">Total published resources</div><div className="text-sm text-violet-100 mt-1">From 4 Drive folders, grouped into the 3 sections.</div></div>
                   {resourceSections.map(sec => (
                     <button key={sec.key} onClick={() => goLibrary(sec.key)} className="text-left bg-white rounded-3xl p-5 shadow-soft min-w-0">
                       <div className="text-4xl">{sec.emoji}</div>
@@ -3907,30 +3978,29 @@ export default function App() {
                 {notifNeedsMigration && <div className="mt-4 bg-amber-50 border border-amber-200 text-amber-900 rounded-3xl p-4 text-sm font-semibold">⚠️ Admin: run <code>supabase/migrations/0008_notifications_presence.sql</code> and <code>0009_notifications_history_fix.sql</code> in the Supabase SQL Editor to enable notifications and live-visitor heartbeat.</div>}
                 <form onSubmit={sendAdminNotification} className="bg-white rounded-3xl p-5 shadow-soft mt-4 space-y-3">
                   <h3 className="text-xl font-black">🔔 Send Notification</h3>
-                  <p className="text-sm text-slate-500">Send to every student, or choose one student. Students see it in the bell panel with an unread badge.</p>
-                  <input required value={notifForm.title} onChange={e => setNotifForm({ ...notifForm, title: e.target.value })} placeholder="Title — e.g. New PYQ papers added" className="w-full border rounded-2xl px-4 py-3" />
-                  <textarea required value={notifForm.body} onChange={e => setNotifForm({ ...notifForm, body: e.target.value })} placeholder="Message for students…" rows={3} className="w-full border rounded-2xl px-4 py-3" />
-                  <input value={notifForm.link} onChange={e => setNotifForm({ ...notifForm, link: e.target.value })} placeholder="Optional link — https://… or /?section=pyq" className="w-full border rounded-2xl px-4 py-3" />
-                  <div className="grid sm:grid-cols-2 gap-3">
-                    <label className={`rounded-2xl border p-4 font-extrabold cursor-pointer ${notifForm.recipient === 'all' ? 'border-violet-600 bg-violet-50' : 'border-violet-100'}`}>
-                      <input type="radio" name="notif-recipient" className="mr-2" checked={notifForm.recipient === 'all'} onChange={() => setNotifForm({ ...notifForm, recipient: 'all' })} />
-                      📣 All students
-                    </label>
-                    <label className={`rounded-2xl border p-4 font-extrabold cursor-pointer ${notifForm.recipient !== 'all' ? 'border-violet-600 bg-violet-50' : 'border-violet-100'}`}>
-                      <input type="radio" name="notif-recipient" className="mr-2" checked={notifForm.recipient !== 'all'} onChange={() => setNotifForm({ ...notifForm, recipient: adminStudents.find(x => x.role === 'student')?.id || '' })} />
-                      👤 Individual student
-                    </label>
+                  <p className="text-sm text-slate-500">Send to all students, one individual student, or one team co-admin. They see it in the bell panel with an unread badge.</p>
+                  <input required maxLength={160} value={notifForm.title} onChange={e => setNotifForm({ ...notifForm, title: e.target.value })} placeholder="Title — e.g. New PYQ papers added" className="w-full border rounded-2xl px-4 py-3" />
+                  <textarea required maxLength={2000} value={notifForm.body} onChange={e => setNotifForm({ ...notifForm, body: e.target.value })} placeholder="Message for students…" rows={3} className="w-full border rounded-2xl px-4 py-3" />
+                  <input maxLength={1000} value={notifForm.link} onChange={e => setNotifForm({ ...notifForm, link: e.target.value })} placeholder="Optional link — https://… or /?section=pyq" className="w-full border rounded-2xl px-4 py-3" />
+                  <div className="grid sm:grid-cols-3 gap-3">
+                    {[['all','📣 All students'],['student','👤 Individual student'],['team','🛡️ Team co-admin']].map(([mode,label]) => (
+                      <label key={mode} className={`rounded-2xl border p-4 font-extrabold cursor-pointer ${notifForm.recipientMode === mode ? 'border-violet-600 bg-violet-50' : 'border-violet-100'}`}>
+                        <input type="radio" name="notif-recipient" className="mr-2" checked={notifForm.recipientMode === mode} onChange={() => setNotifForm({ ...notifForm, recipientMode: mode, recipient: '', studentSearch: '' })} />
+                        {label}
+                      </label>
+                    ))}
                   </div>
-                  {notifForm.recipient !== 'all' && (<>
-                    <input value={notifForm.studentSearch} onChange={e => setNotifForm({ ...notifForm, studentSearch: e.target.value })} placeholder="Search student by name, email, phone or course…" className="w-full border rounded-full px-4 py-3" />
+                  {notifForm.recipientMode !== 'all' && (<>
+                    <input value={notifForm.studentSearch} onChange={e => setNotifForm({ ...notifForm, studentSearch: e.target.value })} placeholder={notifForm.recipientMode === 'team' ? 'Search co-admin by name or email…' : 'Search student by name, email, phone or course…'} className="w-full border rounded-full px-4 py-3" />
                     <select required value={notifForm.recipient} onChange={e => setNotifForm({ ...notifForm, recipient: e.target.value })} className="w-full border rounded-full px-4 py-3 bg-white font-semibold">
-                      <option value="">Select student…</option>
-                      {adminStudents.filter(x => x.role === 'student' && `${x.full_name || ''} ${x.email} ${x.phone || ''} ${x.course || ''}`.toLowerCase().includes(notifForm.studentSearch.toLowerCase()))
-                        .map(x => <option key={x.id} value={x.id}>{x.full_name || x.email} — {x.email}{x.course ? ` · ${x.course}` : ''}</option>)}
+                      <option value="">{notifForm.recipientMode === 'team' ? 'Select co-admin…' : 'Select student…'}</option>
+                      {adminStudents.filter(x => x.role === (notifForm.recipientMode === 'team' ? 'co_admin' : 'student') && `${x.full_name || ''} ${x.email} ${x.phone || ''} ${x.course || ''}`.toLowerCase().includes(notifForm.studentSearch.toLowerCase()))
+                        .map(x => <option key={x.id} value={x.id}>{x.full_name || x.email} — {x.email}{x.role === 'co_admin' ? ' · Co-admin' : x.course ? ` · ${x.course}` : ''}</option>)}
                     </select>
+                    {!adminStudents.some(x => x.role === (notifForm.recipientMode === 'team' ? 'co_admin' : 'student')) && <p className="text-sm font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-2xl px-4 py-2">{notifForm.recipientMode === 'team' ? 'No co-admin account is available yet. Assign one from Team first.' : 'No student account is available yet.'}</p>}
                   </>)}
                   <button disabled={adminBusy === 'notification-send'} className="w-full bg-gradient-to-r from-violet-800 to-fuchsia-600 text-white py-3.5 rounded-full font-black disabled:opacity-40">
-                    {adminBusy === 'notification-send' ? 'Sending…' : notifForm.recipient === 'all' ? '📣 Send to All Students' : '🔔 Send to Selected Student'}
+                    {adminBusy === 'notification-send' ? 'Sending…' : notifForm.recipientMode === 'all' ? '📣 Send to All Students' : notifForm.recipientMode === 'team' ? '🔔 Send to Selected Co-Admin' : '🔔 Send to Selected Student'}
                   </button>
                 </form>
                 <div className="bg-white rounded-3xl p-5 shadow-soft mt-4">
@@ -3960,7 +4030,7 @@ export default function App() {
                   <span className="px-3 py-1 rounded-full bg-violet-100 font-bold text-sm">{quizQuestions.length.toLocaleString('en-IN')} question(s) including local sample bank</span>
                   <button onClick={loadQuiz} className="ml-auto px-4 py-2 rounded-full bg-white border border-violet-200 font-extrabold text-sm">↻ Refresh</button>
                 </div>
-                {quizNeedsMigration && <p className="mt-3 bg-amber-50 border border-amber-200 text-amber-900 rounded-3xl p-4 text-sm font-semibold">Run migrations <code>0010_quiz_doubts_auth.sql</code> + <code>0011_quiz_departments.sql</code> + <code>0012_quiz_random_20.sql</code> to save catalogue/questions/attempts in Supabase. Generated sample questions stay local and merge with admin questions.</p>}
+                {quizNeedsMigration && <p className="mt-3 bg-amber-50 border border-amber-200 text-amber-900 rounded-3xl p-4 text-sm font-semibold">Some saved quiz questions could not be loaded. Built-in questions are shown meanwhile; please refresh before editing.</p>}
                 <form onSubmit={saveQuizQuestion} className="bg-white rounded-[2rem] shadow-soft p-4 sm:p-6 mt-4">
                   <h4 className="font-black text-lg">{quizForm.id ? 'Edit Question' : 'Add Question'}</h4>
                   <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2 mt-3 min-w-0">
@@ -4066,9 +4136,14 @@ export default function App() {
                       </div>
                       <p className="font-extrabold mt-2 break-words [overflow-wrap:anywhere]">{d.title}</p>
                       <p className="text-sm text-slate-600 mt-1 break-words [overflow-wrap:anywhere]">{d.body}</p>
-                      <p className="text-xs font-bold text-slate-400 mt-2">By {d.author_name || 'Student'} · {(d.answers || []).length} answer(s)</p>
+                      <p className="text-xs font-bold text-slate-400 mt-2">By {d.author_name || 'Student'} · {(d.answers || []).length} answer(s){d.hidden ? ' · Hidden from students' : ''}</p>
+                      {(d.answers || []).length > 0 && <div className="mt-3 space-y-2">{(d.answers || []).map(a => <div key={a.id} className="bg-violet-50 rounded-2xl p-3 text-sm"><b>{a.author_name || 'Student'}{a.is_admin_answer ? ' · Admin' : ''}</b><p className="mt-1 whitespace-pre-wrap break-words">{a.body}</p></div>)}</div>}
+                      <form onSubmit={e => { e.preventDefault(); answerDoubt(d); }} className="mt-3 grid gap-2">
+                        <label className="font-bold text-sm">Answer this doubt<textarea required minLength={2} rows={3} value={answerDrafts[d.id] || ''} onChange={e => setAnswerDrafts(prev => ({ ...prev, [d.id]: e.target.value }))} placeholder="Write a clear answer for the student…" className="w-full border border-violet-100 rounded-2xl px-4 py-3 mt-1 font-normal bg-white" /></label>
+                        <button type="submit" className="justify-self-start px-5 py-2.5 rounded-full bg-violet-700 text-white font-extrabold text-sm">💬 Post Answer</button>
+                      </form>
                       <div className="flex flex-wrap gap-2 mt-3">
-                        <button onClick={() => { navigate('doubts'); setOpenDoubtId(d.id); }} className="px-4 py-2 rounded-full bg-violet-700 text-white font-extrabold text-sm">💬 Answer</button>
+                        <button onClick={() => { navigate('doubts'); setOpenDoubtId(d.id); }} className="px-4 py-2 rounded-full bg-violet-100 text-violet-800 font-extrabold text-sm">Open on Doubts Page</button>
                         <button onClick={() => updateDoubt(d, { pinned: !d.pinned }, d.pinned ? 'unpinned' : 'pinned')} className="px-4 py-2 rounded-full bg-amber-100 font-extrabold text-sm">{d.pinned ? 'Unpin' : '📌 Pin'}</button>
                         <button onClick={() => updateDoubt(d, { status: d.status === 'resolved' ? 'open' : 'resolved' }, d.status === 'resolved' ? 'reopened' : 'marked resolved')} className="px-4 py-2 rounded-full bg-emerald-100 font-extrabold text-sm">{d.status === 'resolved' ? 'Reopen' : '✅ Resolve'}</button>
                         <button onClick={() => updateDoubt(d, { hidden: !d.hidden }, d.hidden ? 'unhidden' : 'hidden')} className="px-4 py-2 rounded-full bg-slate-200 font-extrabold text-sm">{d.hidden ? 'Unhide' : 'Hide'}</button>
@@ -4146,6 +4221,22 @@ export default function App() {
         </div>
       )}
 
+      {proofViewer && (
+        <div className="overlay-enter fixed inset-0 z-[70] bg-black/70 flex items-center justify-center p-2 sm:p-4" role="dialog" aria-modal="true" aria-label="Payment screenshot" onClick={() => setProofViewer(null)}>
+          <div className="pop-enter bg-white rounded-3xl max-w-3xl w-full min-w-0 max-h-[calc(100dvh-1rem)] overflow-auto" onClick={e => e.stopPropagation()}>
+            <div className="flex items-center gap-3 p-4 border-b sticky top-0 bg-white">
+              <div className="flex-1 min-w-0"><b className="block">Payment Screenshot</b><span className="block text-xs text-slate-500 break-words">UTR {proofViewer.payment.utr} · {inr(proofViewer.payment.amount)} · {proofViewer.payment.orders?.email || ''}</span></div>
+              <button onClick={() => setProofViewer(null)} className="shrink-0 px-4 py-1.5 rounded-full bg-pink-100 font-bold">✕ Close</button>
+            </div>
+            <div className="p-4">
+              {proofViewer.loading && <p role="status" className="py-16 text-center font-bold text-slate-500">Loading screenshot…</p>}
+              {!proofViewer.loading && proofViewer.error && <div className="bg-pink-50 border border-pink-200 text-pink-900 rounded-3xl p-5"><b>Could not load screenshot.</b><p className="text-sm mt-1">{proofViewer.error}</p><button onClick={() => viewProof(proofViewer.payment)} className="mt-4 px-5 py-2.5 rounded-full bg-violet-700 text-white font-extrabold">Try Again</button></div>}
+              {!proofViewer.loading && proofViewer.url && <><img src={proofViewer.url} alt="Student payment screenshot" className="w-full max-h-[72dvh] object-contain rounded-2xl bg-slate-50" onError={() => setProofViewer(prev => prev ? { ...prev, url: '', error: 'The screenshot link loaded, but the image could not be displayed. Please try again.' } : prev)} /><a href={proofViewer.url} target="_blank" rel="noreferrer" className="inline-block mt-4 px-5 py-2.5 rounded-full bg-violet-100 text-violet-800 font-extrabold">Open Full Size</a></>}
+            </div>
+          </div>
+        </div>
+      )}
+
       {viewer && (
         <div className="overlay-enter fixed inset-0 z-[60] bg-black/70 flex items-center justify-center p-2 sm:p-3" onContextMenu={e => e.preventDefault()}>
           <div className="pop-enter bg-white rounded-3xl max-w-3xl w-full min-w-0 max-h-[calc(100dvh-1rem)] sm:max-h-[calc(100dvh-1.5rem)] overflow-auto viewer-print-block">
@@ -4176,7 +4267,7 @@ function ProductCard({ p, onAdd, onView }) {
       <Cover item={p} />
       <div className="font-extrabold mt-3 leading-tight max-w-full min-w-0 break-words [overflow-wrap:anywhere] line-clamp-3">{cleanDisplayTitle(p.title)}</div>
       <div className="text-xs text-slate-500 max-w-full break-words [overflow-wrap:anywhere] line-clamp-2">{p.board} · {p.department} · Sem {p.semester} · {p.type}</div>
-      <div className="text-sm mt-1">⭐ {p.rating || 4.9} · {(p.sales || 0).toLocaleString('en-IN')} students</div>
+      <div className="text-sm mt-1">⭐ {p.rating ?? 4.9} · {(p.sales || 0).toLocaleString('en-IN')} students</div>
       <div className="mt-2 flex flex-wrap items-baseline gap-x-2 gap-y-1"><span className="text-xl font-extrabold">{inr(p.price)}</span>{p.original_price && <s className="text-slate-400 text-sm">{inr(p.original_price)}</s>}</div>
       <div className="mt-auto pt-3 grid grid-cols-1 min-[400px]:grid-cols-2 gap-2">
         <button onClick={() => onView(p)} className="min-w-0 max-w-full whitespace-nowrap py-2 px-2 rounded-full bg-violet-100 font-bold text-sm text-center">👀 View</button>
