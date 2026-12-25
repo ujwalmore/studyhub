@@ -1,7 +1,11 @@
 // Admin-triggered / scheduled Drive sync. Same logic as scripts/drive-sync.mjs.
-// Only the owner admin or an owner-assigned co-admin may trigger it manually;
-// schedule it daily with Supabase pg_cron + pg_net (see README), which calls
-// it with the service-role key — that path is accepted via x-sync-secret.
+// Only the owner admin or an owner-assigned co-admin may trigger it manually.
+// Schedule it daily with Supabase pg_cron + pg_net (see README); the
+// scheduled call must send header `x-sync-secret: <SYNC_SECRET>`.
+// The service-role key is never accepted as (or used as a fallback for) the
+// sync secret: if the x-sync-secret header is present, SYNC_SECRET must be
+// configured and match, otherwise the request fails closed with no fallback
+// to the admin-user path.
 import { cors, json, serviceClient, requireUser, isAdminUser } from '../_shared/util.ts';
 
 const FOLDERS = [
@@ -50,19 +54,48 @@ function parseMeta(file: any, folder: any) {
   };
 }
 
+// Timing-safe secret comparison: compare SHA-256 digests byte by byte so
+// neither length nor matching prefix leaks through response timing.
+async function timingSafeEqual(a: string, b: string): Promise<boolean> {
+  const enc = new TextEncoder();
+  const [da, db] = await Promise.all([
+    crypto.subtle.digest('SHA-256', enc.encode(a)),
+    crypto.subtle.digest('SHA-256', enc.encode(b)),
+  ]);
+  const va = new Uint8Array(da);
+  const vb = new Uint8Array(db);
+  let diff = 0;
+  for (let i = 0; i < va.length; i++) diff |= va[i] ^ vb[i];
+  return diff === 0;
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
-  const secret = Deno.env.get('SYNC_SECRET');
-  const scheduled = secret && req.headers.get('x-sync-secret') === secret;
-  if (!scheduled) {
+  const presentedSecret = req.headers.get('x-sync-secret');
+  if (presentedSecret !== null) {
+    // Scheduled path: fail closed. A missing SYNC_SECRET or a wrong secret
+    // is an error, never a reason to fall back to another credential
+    // (in particular not the service-role key).
+    const secret = Deno.env.get('SYNC_SECRET');
+    if (!secret) {
+      return json({ error: 'Drive sync is not configured: SYNC_SECRET is missing' }, 500);
+    }
+    if (!(await timingSafeEqual(presentedSecret, secret))) {
+      return json({ error: 'Invalid sync secret' }, 401);
+    }
+  } else {
+    // Manual path: owner admin or owner-assigned co-admin only.
     const user = await requireUser(req);
     if (!user || !(await isAdminUser(serviceClient(), user))) {
       return json({ error: 'Admin only' }, 403);
     }
   }
+  const apiKey = Deno.env.get('GOOGLE_DRIVE_API_KEY');
+  if (!apiKey) {
+    return json({ error: 'Drive sync is not configured: GOOGLE_DRIVE_API_KEY is missing' }, 500);
+  }
   const { source } = await req.json().catch(() => ({}));
   const db = serviceClient();
-  const apiKey = Deno.env.get('GOOGLE_DRIVE_API_KEY')!;
   const results = [];
   for (const folder of FOLDERS.filter(f => !source || source === 'all' || f.key === source)) {
     const started = new Date().toISOString();

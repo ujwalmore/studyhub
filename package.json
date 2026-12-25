@@ -1,1 +1,26 @@
-{"dependencies":{"@supabase/supabase-js":"^2.45.0","react":"^18.3.1","react-dom":"^18.3.1"},"devDependencies":{"@vitejs/plugin-react":"^4.3.1","autoprefixer":"^10.4.20","postcss":"^8.4.47","tailwindcss":"^3.4.13","vite":"^5.4.8"},"name":"studyhub-production","private":true,"scripts":{"build":"vite build","dev":"vite","drive:sync":"node scripts/drive-sync.mjs","preview":"vite preview"},"type":"module","version":"1.0.0"}
+{
+  "dependencies": {
+    "@supabase/supabase-js": "^2.45.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.3.1",
+    "autoprefixer": "^10.4.20",
+    "postcss": "^8.4.47",
+    "tailwindcss": "^3.4.13",
+    "vite": "^5.4.8"
+  },
+  "name": "studyhub-production",
+  "private": true,
+  "scripts": {
+    "build": "vite build",
+    "dev": "vite",
+    "drive:sync": "node scripts/drive-sync.mjs",
+    "preview": "vite preview",
+    "quiz:seed:generate": "node scripts/generate-dbatu-quiz-seed.mjs && node scripts/generate-dbatu-question-seed.mjs",
+    "quiz:questions:generate": "node scripts/generate-dbatu-question-seed.mjs"
+  },
+  "type": "module",
+  "version": "1.0.0"
+}

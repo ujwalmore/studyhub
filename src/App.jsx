@@ -2,7 +2,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { supabase, isConfigured, ADMIN_EMAIL } from './lib/supabase.js';
 import { seedProducts, seedBundles, resourceSections } from './lib/seed.js';
 import { PAYMENT_QR_DATA_URI, PAYMENT_PAYEE } from './lib/paymentQr.js';
-import { QUIZ_DEPARTMENTS, QUIZ_CATALOG, DOUBT_SUBJECTS, seedQuizQuestions, expandedSeedQuizQuestions, expandQuizQuestionBank, randomQuizSet, readLastQuizSet, rememberQuizSet, QUIZ_QUESTIONS_PER_ATTEMPT, seedDoubts, quizStreak, makeReferralCode, quizSubjectsFor, quizQuestionMatches } from './lib/quizDoubts.js';
+import { QUIZ_DEPARTMENTS, QUIZ_CATALOG, DOUBT_SUBJECTS, seedDoubts, quizStreak, makeReferralCode, quizSubjectsFor } from './lib/quizDoubts.js';
+import DbatuQuiz from './components/DbatuQuiz.jsx';
+import AdminDbatuQuiz from './components/AdminDbatuQuiz.jsx';
 import { isStandaloneApp, wasAppInstalled, isIosDevice, isIosSafari } from './lib/pwa.js';
 import { POPULAR_SEARCHES, readRecentSearches, rememberSearch, clearRecentSearches, REFERRAL_MILESTONES, referralProgress, STREAK_MILESTONES, recordLoginDay, streakStats, inviteLink, inviteMessage, whatsappShareUrl, telegramShareUrl, predictImportantQuestions } from './lib/growthFeatures.js';
 
@@ -276,27 +278,10 @@ export default function App() {
   const [adminNotifLoading, setAdminNotifLoading] = useState(false);
   const [notifForm, setNotifForm] = useState({ title: '', body: '', link: '', recipientMode: 'all', recipient: '', studentSearch: '' });
   const [notifNeedsMigration, setNotifNeedsMigration] = useState(false);
-  // Daily Quiz / MCQ
-  const [quizQuestions, setQuizQuestions] = useState(expandedSeedQuizQuestions);
+  // DBATU Quiz / MCQ (attempts and leaderboard; questions use secure RPCs)
   const [quizAttempts, setQuizAttempts] = useState(() => { try { return JSON.parse(localStorage.getItem('sh_quiz_attempts') || '[]'); } catch { return []; } });
   const [quizLeaderboard, setQuizLeaderboard] = useState([]);
-  const [quizMode, setQuizMode] = useState('daily');
-  const [quizDepartment, setQuizDepartment] = useState('All');
-  const [quizSemester, setQuizSemester] = useState('All');
-  const [quizSubject, setQuizSubject] = useState('All');
-  const [quizSubjectSearch, setQuizSubjectSearch] = useState('');
-  const [currentQuizSet, setCurrentQuizSet] = useState(() => randomQuizSet(expandedSeedQuizQuestions, QUIZ_QUESTIONS_PER_ATTEMPT, readLastQuizSet('guest|daily|All|All|All')));
-  const [adminQuizSearch, setAdminQuizSearch] = useState('');
-  const [adminQuizDept, setAdminQuizDept] = useState('All');
-  const [adminQuizSem, setAdminQuizSem] = useState('All');
-  const [quizAnswers, setQuizAnswers] = useState({});
-  const [quizResult, setQuizResult] = useState(null);
-  const [quizTimerOn, setQuizTimerOn] = useState(false);
-  const [quizSecondsLeft, setQuizSecondsLeft] = useState(1200);
-  const [quizStartedAt, setQuizStartedAt] = useState(null);
   const [quizNeedsMigration, setQuizNeedsMigration] = useState(false);
-  const emptyQuizForm = { id: '', department: 'CSE', subject: 'Data Structures & Algorithms', customSubject: '', board: 'Both', semester: 3, question: '', options: ['', '', '', ''], correct_index: 0, explanation: '', difficulty: 'medium', published: true };
-  const [quizForm, setQuizForm] = useState(emptyQuizForm);
   // Student Doubts
   const [doubts, setDoubts] = useState(() => { try { return JSON.parse(localStorage.getItem('sh_doubts_local') || 'null') || seedDoubts; } catch { return seedDoubts; } });
   const [doubtForm, setDoubtForm] = useState({ title: '', body: '', subject: 'DSA', board: 'Both', semester: 3 });
@@ -1081,33 +1066,7 @@ export default function App() {
   };
 
 
-  // ---------- Daily Quiz / MCQ ----------
-  const quizPool = useMemo(() => quizQuestions.filter(q => q.published !== false
-    && quizQuestionMatches(q, quizDepartment, quizSemester, quizSubject)),
-  [quizQuestions, quizDepartment, quizSemester, quizSubject]);
-  const quizSetKey = (mode, department, semester, subject) =>
-    `${user?.id || 'guest'}|${mode}|${department}|${semester}|${subject}`;
-  const previousQuizIds = (mode, department, semester, subject) => {
-    const stored = readLastQuizSet(quizSetKey(mode, department, semester, subject));
-    const lastAttempt = quizAttempts.find(a =>
-      (a.mode || 'daily') === mode
-      && (a.department || 'All') === department
-      && String(a.semester || 'All') === String(semester)
-      && (mode === 'daily' || subject === 'All' || a.subject === subject));
-    const attemptIds = (lastAttempt?.answers || []).map(a => a.question_id).filter(Boolean);
-    return [...new Set([...stored, ...attemptIds].map(String))];
-  };
-  const buildRandomQuizSet = ({ mode, department, semester, subject, questions = quizQuestions }) => {
-    const pool = questions.filter(q => q.published !== false
-      && quizQuestionMatches(q, department, semester, subject));
-    const set = randomQuizSet(
-      pool,
-      QUIZ_QUESTIONS_PER_ATTEMPT,
-      previousQuizIds(mode, department, semester, subject),
-    );
-    rememberQuizSet(quizSetKey(mode, department, semester, subject), set);
-    return set;
-  };
+  // ---------- DBATU Quiz / MCQ ----------
   const activityDayKeys = [...new Set([
     ...loginDays,
     ...(rewardsSummary?.activity_dates || []),
@@ -1117,171 +1076,22 @@ export default function App() {
   const myQuizStreak = myStreak.current;
   async function loadQuiz() {
     if (!user) return;
-    if (!supabase) { setQuizQuestions(expandedSeedQuizQuestions); return; }
-    const [{ data: qs, error: qErr }, { data: attempts }, { data: board }] = await Promise.all([
-      supabase.from('quiz_questions').select('*').order('subject').order('created_at'),
+    if (!supabase) return;
+    // DBATU questions are never read directly by students: DbatuQuiz uses
+    // start/submit RPCs so correct answers and explanations stay server-side
+    // until submission. This loader only refreshes attempts + leaderboard.
+    const [{ data: attempts, error: attemptError }, { data: board }] = await Promise.all([
       supabase.from('quiz_attempts').select('*').eq('user_id', user.id).order('created_at', { ascending: false }).limit(100),
       supabase.rpc('quiz_leaderboard', { p_limit: 20 }),
     ]);
-    if (qErr || !qs?.length) { setQuizQuestions(expandedSeedQuizQuestions); setQuizNeedsMigration(!!qErr); }
-    else {
-      // Merge real DB/admin questions with the local generated sample bank.
-      // expandQuizQuestionBank dedupes by question text and tops every
-      // subject up to 40 questions, so subject quizzes always have 20 MCQs
-      // and a requiz can avoid the previous set. No huge SQL seed needed.
-      const rows = qs.map(x => ({ ...x, options: Array.isArray(x.options) ? x.options : [] }));
-      setQuizQuestions(expandQuizQuestionBank([...rows, ...seedQuizQuestions]));
-      setQuizNeedsMigration(false);
-    }
-    if (attempts?.length) {
+    if (attempts) {
       setQuizAttempts(attempts);
       localStorage.setItem('sh_quiz_attempts', JSON.stringify(attempts));
     }
+    setQuizNeedsMigration(!!attemptError);
     if (Array.isArray(board)) setQuizLeaderboard(board);
   }
-  function startQuiz(mode = quizMode, subject = quizSubject, overrides = {}) {
-    const nextMode = mode || 'daily';
-    const department = overrides.department ?? quizDepartment;
-    const semester = overrides.semester ?? quizSemester;
-    // Daily Mixed Quiz is mixed across the chosen department/semester.
-    const nextSubject = nextMode === 'daily' ? 'All' : (subject ?? quizSubject);
-    setQuizMode(nextMode);
-    setQuizDepartment(department);
-    setQuizSemester(semester);
-    setQuizSubject(nextSubject);
-    setCurrentQuizSet(buildRandomQuizSet({
-      mode: nextMode, department, semester, subject: nextSubject,
-    }));
-    setQuizAnswers({}); setQuizResult(null); setQuizSecondsLeft(1200); setQuizStartedAt(Date.now());
-  }
-  function changeQuizFilter(patch) {
-    const department = patch.department !== undefined ? patch.department : quizDepartment;
-    const semester = patch.semester !== undefined ? patch.semester : quizSemester;
-    let subject = patch.subject !== undefined ? patch.subject : quizSubject;
-    if ((patch.department !== undefined || patch.semester !== undefined) && patch.subject === undefined) subject = 'All';
-    const mode = patch.mode || (patch.subject !== undefined && patch.subject !== 'All' ? 'subject' : quizMode);
-    setQuizMode(mode);
-    setQuizDepartment(department);
-    setQuizSemester(semester);
-    setQuizSubject(subject);
-    setCurrentQuizSet(buildRandomQuizSet({ mode, department, semester, subject }));
-    setQuizAnswers({}); setQuizResult(null); setQuizSecondsLeft(1200); setQuizStartedAt(null);
-  }
-  async function submitQuiz() {
-    if (!currentQuizSet.length) return;
-    const unanswered = currentQuizSet.filter(q => quizAnswers[q.id] == null).length;
-    if (unanswered && !window.confirm(`${unanswered} question(s) unanswered. Submit anyway?`)) return;
-    const score = currentQuizSet.reduce((sum, q) => sum + (Number(quizAnswers[q.id]) === Number(q.correct_index) ? 1 : 0), 0);
-    const attempt = {
-      id: `local-${Date.now()}`, user_id: user?.id, mode: quizMode,
-      subject: quizMode === 'subject' && quizSubject !== 'All' ? quizSubject : quizMode === 'subject' ? 'Mixed Subjects' : 'Daily Mix',
-      department: quizDepartment === 'All' ? null : quizDepartment,
-      semester: quizSemester === 'All' ? null : Number(quizSemester),
-      quiz_date: new Date().toISOString().slice(0, 10),
-      total: currentQuizSet.length, score,
-      answers: currentQuizSet.map(q => ({ question_id: q.original_id || q.id, selected: quizAnswers[q.id] ?? null, correct_index: q.correct_index })),
-      question_ids: currentQuizSet.map(q => String(q.original_id || q.id)),
-      is_random: true,
-      time_taken_seconds: quizStartedAt ? Math.round((Date.now() - quizStartedAt) / 1000) : null,
-      created_at: new Date().toISOString(),
-    };
-    setQuizResult(attempt);
-    setQuizAttempts(prev => {
-      const next = [attempt, ...prev];
-      localStorage.setItem('sh_quiz_attempts', JSON.stringify(next));
-      return next;
-    });
-    if (supabase && user) {
-      const { id, ...row } = attempt;
-      let { data, error } = await supabase.from('quiz_attempts').insert(row).select('*').single();
-      if (error && /department|semester|question_ids|is_random/.test(error.message || '')) {
-        // Migrations 0011/0012 not run yet: retry without the new columns.
-        const { department, semester, question_ids, is_random, ...legacy } = row;
-        ({ data, error } = await supabase.from('quiz_attempts').insert(legacy).select('*').single());
-        if (!error && isAdmin) setQuizNeedsMigration(true);
-      }
-      if (!error && data) {
-        setQuizAttempts(prev => {
-          const next = prev.map(a => a.id === attempt.id ? data : a);
-          localStorage.setItem('sh_quiz_attempts', JSON.stringify(next));
-          return next;
-        });
-        loadQuiz();
-      } else if (error && isAdmin) setQuizNeedsMigration(true);
-    }
-    setLoginDays(recordLoginDay(user?.id));
-    if (supabase && user) supabase.rpc('record_daily_activity', { p_kind: 'quiz' }).then(() => loadRewardsSummary()).catch(() => {});
-    setMsg(`🎯 Quiz submitted — you scored ${score}/${currentQuizSet.length}.`);
-    window.scrollTo({ top: 0 });
-  }
-  async function saveQuizQuestion(e) {
-    e.preventDefault();
-    if (!isAdmin) return;
-    if (adminBusy) return;
-    const rawOptions = quizForm.options.map(x => x.trim());
-    const selected = Number(quizForm.correct_index) || 0;
-    if (!rawOptions[selected]) { setMsg('The correct option cannot be blank.'); return; }
-    const options = rawOptions.filter(Boolean);
-    const correctIndex = rawOptions.slice(0, selected).filter(Boolean).length;
-    if (quizForm.question.trim().length < 5 || options.length < 2) { setMsg('Question and at least 2 options are required.'); return; }
-    if (new Set(options.map(x => x.toLowerCase())).size !== options.length) { setMsg('Quiz options must be different from each other.'); return; }
-    const row = {
-      department: quizForm.department || 'All',
-      subject: (quizForm.customSubject || '').trim() || quizForm.subject,
-      board: quizForm.board, semester: Number(quizForm.semester) || null,
-      question: quizForm.question.trim(), options,
-      correct_index: correctIndex,
-      explanation: quizForm.explanation.trim(), difficulty: quizForm.difficulty, published: !!quizForm.published,
-    };
-    const isSampleQuestion = /^(seed|sample)-/.test(String(quizForm.id));
-    if (supabase) {
-      setAdminBusy('quiz-save');
-      // Editing a generated sample saves it as a real database question;
-      // the generated sample itself is not silently changed only on this device.
-      const runQuery = (r) => quizForm.id && !isSampleQuestion
-        ? supabase.from('quiz_questions').update(r).eq('id', quizForm.id)
-        : supabase.from('quiz_questions').insert({ ...r, created_by: user.id });
-      let { error } = await runQuery(row);
-      if (error && /department|is_sample/.test(error.message || '')) {
-        const { department, ...legacy } = row;
-        ({ error } = await runQuery(legacy));
-        if (!error) setQuizNeedsMigration(true);
-      }
-      setAdminBusy('');
-      if (error) { setQuizNeedsMigration(true); setMsg(friendlyError(error, 'Could not save quiz question. Please try again.', true)); return; }
-      await loadQuiz();
-    } else {
-      setQuizQuestions(prev => expandQuizQuestionBank(quizForm.id
-        ? prev.map(q => q.id === quizForm.id ? { ...q, ...row } : q)
-        : [{ id: `seed-${Date.now()}`, ...row }, ...prev]));
-    }
-    setQuizForm(emptyQuizForm); setMsg(isSampleQuestion ? '✅ Sample saved as a real database quiz question.' : '✅ Quiz question saved.');
-  }
-  async function deleteQuizQuestion(q) {
-    if (!isAdmin || adminBusy) return;
-    if (/^(seed|sample)-/.test(String(q.id))) {
-      setMsg('This is a generated sample question, so it cannot be deleted from the database. Edit and save it as a real question, or add your own questions for this subject.');
-      return;
-    }
-    if (!window.confirm(`Delete this ${q.subject} question?`)) return;
-    setAdminBusy(`quiz-delete-${q.id}`);
-    const { error } = supabase
-      ? await supabase.from('quiz_questions').delete().eq('id', q.id)
-      : { error: new Error('Database is not configured') };
-    setAdminBusy('');
-    if (error) { setMsg(friendlyError(error, 'Could not delete quiz question.', true)); return; }
-    await loadQuiz();
-    setMsg('Quiz question deleted.');
-  }
-  useEffect(() => { if (user && (page === 'quiz' || (page === 'admin' && adminTab === 'quiz'))) loadQuiz(); }, [page, adminTab, user?.id]);
-  useEffect(() => {
-    if (page !== 'quiz' || !quizTimerOn || quizResult) return;
-    const t = setInterval(() => setQuizSecondsLeft(v => {
-      if (v <= 1) { clearInterval(t); setTimeout(() => submitQuiz(), 0); return 0; }
-      return v - 1;
-    }), 1000);
-    return () => clearInterval(t);
-  }, [page, quizTimerOn, quizResult, quizAnswers, currentQuizSet]);
+  useEffect(() => { if (user && page === 'quiz') loadQuiz(); }, [page, user?.id]);
 
   // ---------- Student Doubts ----------
   const saveLocalDoubts = (rows) => { setDoubts(rows); localStorage.setItem('sh_doubts_local', JSON.stringify(rows)); };
@@ -2750,139 +2560,14 @@ export default function App() {
             <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-3 w-full min-w-0">
               <div className="min-w-0 flex-1">
                 <h2 className="text-3xl sm:text-4xl font-black text-violet-950">Daily Quiz</h2>
-                <p className="exact-page-subtitle">All engineering departments and every Semester 1–8 subject. Each subject quiz has 20 random MCQs — every attempt and re-quiz brings a new set of questions.</p>
+                <p className="exact-page-subtitle">DBATU-affiliated B.Tech departments, Years 1–4 and Semesters 1–8. Each published subject has exactly 50 verified MCQs; every attempt draws 20 random questions.</p>
               </div>
               <div className="exact-stat-grid"><div><b>🔥 {myQuizStreak}</b><span>Day Streak</span></div><div><b>{quizAttempts.reduce((a,x)=>a+Number(x.score||0),0)}</b><span>Total Points</span></div><div><b>{quizAttempts[0]?.score ?? '—'}</b><span>Last Score</span></div></div>
             </div>
-            {quizNeedsMigration && isAdmin && <p className="mt-4 bg-amber-50 border border-amber-200 text-amber-900 rounded-3xl p-4 text-sm font-semibold">Some quiz questions could not be loaded, so the built-in question bank is shown. Please refresh and try again.</p>}
+            {quizNeedsMigration && isAdmin && <p className="mt-4 bg-amber-50 border border-amber-200 text-amber-900 rounded-3xl p-4 text-sm font-semibold">Quiz attempts could not be refreshed. Please check the DBATU quiz database setup and refresh.</p>}
 
             <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_320px] gap-4 mt-5 items-start w-full min-w-0">
-              <div className="bg-white rounded-[2rem] shadow-soft p-3 sm:p-6 w-full min-w-0 overflow-hidden">
-                <div className="grid grid-cols-2 gap-2 w-full min-w-0">
-                  <button onClick={() => startQuiz('daily')} className={`min-w-0 px-3 py-3 rounded-full font-black text-sm sm:text-base break-words ${quizMode === 'daily' ? 'bg-gradient-to-r from-violet-800 to-fuchsia-600 text-white' : 'bg-violet-50 text-violet-800'}`}>📅 Daily Mixed Quiz</button>
-                  <button onClick={() => startQuiz('subject', quizSubject)} className={`min-w-0 px-3 py-3 rounded-full font-black text-sm sm:text-base break-words ${quizMode === 'subject' ? 'bg-gradient-to-r from-violet-800 to-fuchsia-600 text-white' : 'bg-violet-50 text-violet-800'}`}>📚 Subject Practice</button>
-                </div>
-                <div className="flex flex-wrap items-center gap-2 mt-3 w-full min-w-0">
-                  <label className="flex items-center gap-2 font-bold text-sm bg-violet-50 px-4 py-2.5 rounded-full min-w-0">
-                    <input type="checkbox" checked={quizTimerOn} onChange={e => { setQuizTimerOn(e.target.checked); setQuizSecondsLeft(1200); setQuizStartedAt(Date.now()); }} />
-                    ⏱️ Timer {quizTimerOn && !quizResult ? `${Math.floor(quizSecondsLeft / 60)}:${String(quizSecondsLeft % 60).padStart(2, '0')}` : '(20 min)'}
-                  </label>
-                  <button onClick={() => startQuiz(quizMode, quizSubject)} className="px-4 py-2.5 rounded-full bg-violet-100 text-violet-800 font-black text-sm">↻ New Random 20</button>
-                </div>
-
-                <div className="mt-6 w-full min-w-0">
-                  <h3 className="text-lg sm:text-xl font-black text-violet-950">1. Choose your department</h3>
-                  <p className="text-sm text-slate-500 mt-0.5">10 departments · Semester 1–8 · 20 random MCQs per subject, correct answer = 10 points</p>
-                  <button onClick={() => changeQuizFilter({ department: 'All' })}
-                    className={`mt-3 w-full min-w-0 px-4 py-3 rounded-3xl border-2 font-black text-left break-words ${quizDepartment === 'All' ? 'border-violet-700 bg-violet-50 text-violet-800' : 'border-violet-100 bg-white text-violet-950'}`}>
-                    🎓 All Departments
-                  </button>
-                  <div className="stagger quiz-department-grid grid grid-cols-2 gap-2.5 mt-2.5 w-full min-w-0">
-                    {QUIZ_DEPARTMENTS.map(d => (
-                      <button key={d} onClick={() => changeQuizFilter({ department: d })} aria-pressed={quizDepartment === d}
-                        className={`w-full min-w-0 max-w-full flex items-center gap-2.5 p-3 rounded-3xl border-2 text-left overflow-hidden ${quizDepartment === d ? 'border-violet-700 bg-violet-50 text-violet-900' : 'border-violet-100 bg-white text-violet-950'}`}>
-                        <span className="w-11 h-11 shrink-0 rounded-2xl bg-gradient-to-br from-violet-700 to-fuchsia-600 text-white grid place-items-center font-black text-[11px] leading-none px-0.5 text-center break-words" >{d==='CSE'?'CE':d==='AIML'?'AI':d==='AI-DS'?'AI':d==='EXTC'?'ETC':d}</span>
-                        <span className="flex-1 min-w-0">
-                          <b className="block text-sm sm:text-base leading-tight break-words">{d === 'CSE' ? 'Computer' : d === 'IT' ? 'IT' : d === 'AIML' ? 'AI & ML' : d === 'AI-DS' ? 'AI & DS' : QUIZ_CATALOG[d].name.replace(' Engineering', '')}</b>
-                          <span className="block text-[11px] sm:text-xs font-semibold text-slate-500 leading-tight break-words">{QUIZ_CATALOG[d].name}</span>
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="mt-6 w-full min-w-0">
-                  <h3 className="text-lg sm:text-xl font-black text-violet-950">2. Choose your semester</h3>
-                  <p className="text-sm text-slate-500 mt-0.5">{quizDepartment === 'All' ? 'All departments' : QUIZ_CATALOG[quizDepartment].name}{quizSemester !== 'All' ? ` · Semester ${quizSemester}` : ''}</p>
-                  <button onClick={() => changeQuizFilter({ semester: 'All' })}
-                    className={`mt-3 w-full min-w-0 px-4 py-3 rounded-3xl border-2 font-black text-left ${quizSemester === 'All' ? 'border-violet-700 bg-violet-50 text-violet-800' : 'border-violet-100 bg-white text-violet-950'}`}>
-                    All Semesters (1–8)
-                  </button>
-                  <div className="stagger quiz-semester-grid grid grid-cols-4 gap-2 mt-2.5 w-full min-w-0">
-                    {[1,2,3,4,5,6,7,8].map(x => (
-                      <button key={x} onClick={() => changeQuizFilter({ semester: String(x) })} aria-pressed={String(quizSemester) === String(x)}
-                        className={`w-full min-w-0 px-1 py-3 rounded-3xl border-2 font-black text-sm sm:text-base ${String(quizSemester) === String(x) ? 'border-violet-700 bg-gradient-to-r from-violet-800 to-fuchsia-600 text-white' : 'border-violet-100 bg-white text-violet-950'}`}>
-                        Sem {x}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="mt-6 w-full min-w-0">
-                  <h3 className="text-lg sm:text-xl font-black text-violet-950">3. Choose your subject</h3>
-                  <p className="text-sm text-slate-500 mt-0.5">Each subject quiz has 20 random MCQs. Questions and options shuffle on every attempt.</p>
-                  <input value={quizSubjectSearch} onChange={e => setQuizSubjectSearch(e.target.value)}
-                    placeholder="Search subject…" aria-label="Search quiz subject"
-                    className="w-full min-w-0 border border-violet-100 rounded-full px-5 py-3.5 bg-violet-50/60 mt-3 font-semibold" />
-                  <button onClick={() => changeQuizFilter({ subject: 'All' })}
-                    className={`mt-2.5 w-full min-w-0 px-4 py-3 rounded-3xl border-2 font-black text-left break-words ${quizSubject === 'All' ? 'border-violet-700 bg-violet-50 text-violet-800' : 'border-violet-100 bg-white text-violet-950'}`}>
-                    All Subjects — Mixed 20 MCQs
-                  </button>
-                  {(() => {
-                    const allSubjects = quizSubjectsFor(quizDepartment, quizSemester);
-                    const query = quizSubjectSearch.trim().toLowerCase();
-                    const filtered = query ? allSubjects.filter(sub => sub.toLowerCase().includes(query)) : allSubjects;
-                    const visible = filtered.slice(0, quizDepartment !== 'All' && quizSemester !== 'All' ? filtered.length : 12);
-                    return (<>
-                      <div className="grid grid-cols-1 min-[430px]:grid-cols-2 gap-2.5 mt-2.5 w-full min-w-0">
-                        {visible.map(sub => (
-                          <button key={sub} onClick={() => changeQuizFilter({ subject: sub, mode: 'subject' })} aria-pressed={quizSubject === sub}
-                            className={`w-full min-w-0 max-w-full px-4 py-3.5 rounded-3xl border-2 text-left overflow-hidden ${quizSubject === sub ? 'border-violet-700 bg-violet-50 text-violet-900' : 'border-violet-100 bg-white text-violet-950'}`}>
-                            <b className="block text-sm sm:text-base leading-snug break-words [overflow-wrap:anywhere]">{sub}</b>
-                            <span className="block text-xs font-bold text-slate-500 mt-1">20 random MCQs · Requiz changes</span>
-                          </button>
-                        ))}
-                      </div>
-                      {!visible.length && <p className="text-sm font-semibold text-slate-500 mt-3">No subject found. Try another search, department or semester.</p>}
-                      {filtered.length > visible.length && <p className="text-xs font-bold text-slate-500 mt-3">Showing {visible.length} of {filtered.length} subjects. Search a subject, or choose a department and semester to see its subjects.</p>}
-                    </>);
-                  })()}
-                </div>
-
-                <p className="text-sm font-bold text-slate-500 mt-5 break-words">{quizMode === 'daily' ? 'Daily Mixed Quiz · random set' : 'Subject practice · random set'} · {quizDepartment === 'All' ? 'All departments' : quizDepartment}{quizSemester !== 'All' ? ` · Sem ${quizSemester}` : ''}{quizSubject !== 'All' ? ` · ${quizSubject}` : ''} · {currentQuizSet.length} questions ({quizPool.length} in question bank)</p>
-
-                {quizResult && (
-                  <div className="mt-4 rounded-3xl bg-gradient-to-r from-violet-800 to-fuchsia-600 text-white p-5 text-center">
-                    <div className="text-4xl">{quizResult.score >= quizResult.total * 0.8 ? '🏆' : quizResult.score >= quizResult.total * 0.5 ? '🎉' : '💪'}</div>
-                    <div className="text-2xl font-black mt-1">You scored {quizResult.score}/{quizResult.total}</div>
-                    <p className="text-violet-100 text-sm">Check explanations below. Requiz gives a new random set and avoids these questions when possible.</p>
-                    <button onClick={() => startQuiz(quizMode, quizSubject)} className="mt-3 bg-white text-violet-800 px-6 py-2.5 rounded-full font-black">↻ Requiz — New Random 20</button>
-                  </div>
-                )}
-
-                <div className="space-y-4 mt-5">
-                  {currentQuizSet.map((q, qi) => (
-                    <div key={q.id} className="border border-violet-100 rounded-3xl p-3.5 sm:p-5 w-full min-w-0 max-w-full overflow-hidden">
-                      <div className="flex flex-wrap gap-2 text-xs font-black">
-                        {q.department && q.department !== 'All' && <span className="px-2.5 py-1 rounded-full bg-fuchsia-100 text-fuchsia-800">{q.department}</span>}
-                        <span className="px-2.5 py-1 rounded-full bg-violet-100 text-violet-800">{q.subject}</span>
-                        {q.semester && <span className="px-2.5 py-1 rounded-full bg-slate-100">Sem {q.semester}</span>}
-                        {(q.is_sample || /^(seed|sample)-/.test(String(q.id))) && <span className="px-2.5 py-1 rounded-full bg-sky-100 text-sky-800">Sample</span>}
-                        <span className="px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 capitalize">{q.difficulty || 'medium'}</span>
-                      </div>
-                      <p className="font-extrabold text-base sm:text-lg mt-3 break-words [overflow-wrap:anywhere]">Q{qi + 1}. {q.question}</p>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-3 w-full min-w-0">
-                        {(q.options || []).map((opt, oi) => {
-                          const selected = Number(quizAnswers[q.id]) === oi;
-                          const correct = quizResult && Number(q.correct_index) === oi;
-                          const wrong = quizResult && selected && !correct;
-                          return (
-                            <button key={oi} disabled={!!quizResult} onClick={() => { if (!quizStartedAt) setQuizStartedAt(Date.now()); setQuizAnswers(prev => ({ ...prev, [q.id]: oi })); }}
-                              className={`w-full min-w-0 max-w-full text-left px-4 py-3 rounded-2xl font-bold border break-words [overflow-wrap:anywhere] ${correct ? 'bg-emerald-100 border-emerald-300 text-emerald-900' : wrong ? 'bg-pink-100 border-pink-300 text-pink-900' : selected ? 'bg-violet-700 border-violet-700 text-white' : 'bg-violet-50/60 border-violet-100 hover:bg-violet-100'}`}>
-                              {String.fromCharCode(65 + oi)}. {opt}{correct ? ' ✓' : wrong ? ' ✕' : ''}
-                            </button>
-                          );
-                        })}
-                      </div>
-                      {quizResult && q.explanation && <p className="mt-3 text-sm bg-emerald-50 border border-emerald-100 rounded-2xl px-4 py-3"><b>Explanation:</b> {q.explanation}</p>}
-                    </div>
-                  ))}
-                  {!currentQuizSet.length && <p className="text-slate-500 font-semibold">No questions for this department/semester/subject yet. Try All Departments or another semester — admin can add questions from Admin → Quiz.</p>}
-                </div>
-                {!quizResult && currentQuizSet.length > 0 && (
-                  <button onClick={submitQuiz} className="w-full mt-5 bg-gradient-to-r from-violet-800 to-fuchsia-600 text-white py-4 rounded-full font-black text-lg shadow-soft">Submit Quiz →</button>
-                )}
-              </div>
+              <DbatuQuiz supabase={supabase} user={user} isAdmin={isAdmin} setMsg={setMsg} onAttemptSaved={loadQuiz} />
 
               <aside className="space-y-4 w-full min-w-0 max-w-full overflow-hidden">
                 <div className="bg-white rounded-[2rem] shadow-soft p-4 sm:p-5 w-full min-w-0 overflow-hidden">
@@ -3010,7 +2695,7 @@ export default function App() {
                   ))}
                 </div>
                 <div className="grid sm:grid-cols-2 gap-3 mt-4">
-                  <button type="button" onClick={() => { changeQuizFilter({ department: predDepartment, semester: String(predSemester), subject: predSubject, mode: 'subject' }); navigate('quiz'); }}
+                  <button type="button" onClick={() => navigate('quiz')}
                     className="px-6 py-4 rounded-3xl bg-gradient-to-r from-violet-800 to-fuchsia-600 text-white font-black shadow-soft">🎯 Practice 20 MCQs on {predSubject}</button>
                   <button type="button" onClick={() => { setDoubtForm(prev => ({ ...prev, subject: DOUBT_SUBJECTS.includes(predSubject) ? predSubject : 'Other', semester: Number(predSemester), title: `Important topics in ${predSubject}?` })); navigate('doubts'); }}
                     className="px-6 py-4 rounded-3xl bg-white border border-violet-100 text-violet-800 font-black shadow-sm">🙋 Ask a Doubt on this Subject</button>
@@ -4024,95 +3709,9 @@ export default function App() {
               </>)}
 
 
-              {adminTab === 'quiz' && (<>
-                <div className="flex flex-wrap items-center gap-3 mt-4">
-                  <h3 className="text-2xl font-black">🎯 Quiz Questions</h3>
-                  <span className="px-3 py-1 rounded-full bg-violet-100 font-bold text-sm">{quizQuestions.length.toLocaleString('en-IN')} question(s) including local sample bank</span>
-                  <button onClick={loadQuiz} className="ml-auto px-4 py-2 rounded-full bg-white border border-violet-200 font-extrabold text-sm">↻ Refresh</button>
-                </div>
-                {quizNeedsMigration && <p className="mt-3 bg-amber-50 border border-amber-200 text-amber-900 rounded-3xl p-4 text-sm font-semibold">Some saved quiz questions could not be loaded. Built-in questions are shown meanwhile; please refresh before editing.</p>}
-                <form onSubmit={saveQuizQuestion} className="bg-white rounded-[2rem] shadow-soft p-4 sm:p-6 mt-4">
-                  <h4 className="font-black text-lg">{quizForm.id ? 'Edit Question' : 'Add Question'}</h4>
-                  <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2 mt-3 min-w-0">
-                    <select aria-label="Department" value={quizForm.department} onChange={e => { const department = e.target.value; const subs = quizSubjectsFor(department, quizForm.semester); setQuizForm({ ...quizForm, department, subject: subs[0] || quizForm.subject }); }} className="w-full sm:w-auto min-w-0 border rounded-full px-4 py-2.5 font-bold bg-white">
-                      <option value="All">🎓 All Departments</option>
-                      {QUIZ_DEPARTMENTS.map(d => <option key={d} value={d}>{QUIZ_CATALOG[d].icon} {d} — {QUIZ_CATALOG[d].name}</option>)}
-                    </select>
-                    <select aria-label="Semester" value={quizForm.semester} onChange={e => { const semester = e.target.value; const subs = quizSubjectsFor(quizForm.department, semester); setQuizForm({ ...quizForm, semester, subject: subs.includes(quizForm.subject) ? quizForm.subject : (subs[0] || quizForm.subject) }); }} className="w-full sm:w-auto min-w-0 border rounded-full px-4 py-2.5 font-bold bg-white">
-                      {[1,2,3,4,5,6,7,8].map(x => <option key={x} value={x}>Semester {x}</option>)}
-                    </select>
-                    <select aria-label="Subject" value={quizForm.subject} onChange={e => setQuizForm({ ...quizForm, subject: e.target.value })} className="w-full sm:w-auto min-w-0 border rounded-full px-4 py-2.5 font-bold bg-white max-w-full">
-                      {[...new Set([quizForm.subject, ...quizSubjectsFor(quizForm.department, quizForm.semester)])].map(x => <option key={x} value={x}>{x}</option>)}
-                    </select>
-                    <input aria-label="Custom subject" value={quizForm.customSubject || ''} onChange={e => setQuizForm({ ...quizForm, customSubject: e.target.value })} placeholder="Custom subject (optional)" className="w-full sm:w-auto min-w-0 border rounded-full px-4 py-2.5 font-bold bg-white" />
-                    <select aria-label="Board" value={quizForm.board} onChange={e => setQuizForm({ ...quizForm, board: e.target.value })} className="w-full sm:w-auto min-w-0 border rounded-full px-4 py-2.5 font-bold bg-white">
-                      {['Both', 'MSBTE', 'DBATU'].map(x => <option key={x}>{x}</option>)}
-                    </select>
-                    <select aria-label="Difficulty" value={quizForm.difficulty} onChange={e => setQuizForm({ ...quizForm, difficulty: e.target.value })} className="w-full sm:w-auto min-w-0 border rounded-full px-4 py-2.5 font-bold bg-white">
-                      {['easy','medium','hard'].map(x => <option key={x}>{x}</option>)}
-                    </select>
-                    <label className="col-span-2 sm:col-span-1 flex items-center justify-center sm:justify-start gap-2 font-bold bg-violet-50 px-4 py-2.5 rounded-full">
-                      <input type="checkbox" checked={quizForm.published} onChange={e => setQuizForm({ ...quizForm, published: e.target.checked })} /> Published
-                    </label>
-                  </div>
-                  <textarea required rows={2} value={quizForm.question} onChange={e => setQuizForm({ ...quizForm, question: e.target.value })}
-                    placeholder="Question…" className="w-full border border-violet-100 rounded-2xl px-4 py-3.5 bg-violet-50/50 mt-3 font-semibold" />
-                  <div className="grid sm:grid-cols-2 gap-2 mt-3">
-                    {quizForm.options.map((opt, i) => (
-                      <label key={i} className="flex items-center gap-2 border border-violet-100 rounded-2xl px-3 py-2 bg-violet-50/50 min-w-0">
-                        <input type="radio" name="correct-option" checked={Number(quizForm.correct_index) === i}
-                          onChange={() => setQuizForm({ ...quizForm, correct_index: i })} aria-label={`Correct option ${String.fromCharCode(65+i)}`} />
-                        <b>{String.fromCharCode(65+i)}.</b>
-                        <input value={opt} onChange={e => setQuizForm({ ...quizForm, options: quizForm.options.map((x, xi) => xi === i ? e.target.value : x) })}
-                          placeholder={`Option ${String.fromCharCode(65+i)}`} className="flex-1 min-w-0 bg-transparent outline-none font-semibold py-1.5" />
-                      </label>
-                    ))}
-                  </div>
-                  <p className="text-xs font-bold text-slate-500 mt-2">Select the radio button of the correct option.</p>
-                  <textarea rows={2} value={quizForm.explanation} onChange={e => setQuizForm({ ...quizForm, explanation: e.target.value })}
-                    placeholder="Explanation (shown after submit)…" className="w-full border border-violet-100 rounded-2xl px-4 py-3.5 bg-violet-50/50 mt-3 font-semibold" />
-                  <div className="flex flex-wrap gap-2 mt-4">
-                    <button className="bg-gradient-to-r from-violet-800 to-fuchsia-600 text-white px-7 py-3 rounded-full font-black shadow-soft">{quizForm.id ? 'Save Changes' : 'Add Question'} →</button>
-                    {quizForm.id && <button type="button" onClick={() => setQuizForm(emptyQuizForm)} className="px-6 py-3 rounded-full bg-slate-100 font-extrabold">Cancel Edit</button>}
-                    <button type="button" onClick={() => navigate('quiz')} className="px-6 py-3 rounded-full bg-violet-100 font-extrabold">Preview Quiz</button>
-                  </div>
-                </form>
-                <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2 mt-4 min-w-0">
-                  <input value={adminQuizSearch} onChange={e => setAdminQuizSearch(e.target.value)} placeholder="🔍 Search question / subject…" className="col-span-2 sm:col-span-1 flex-1 min-w-0 border border-violet-100 rounded-full px-5 py-2.5 bg-white font-semibold" />
-                  <select aria-label="Filter department" value={adminQuizDept} onChange={e => setAdminQuizDept(e.target.value)} className="w-full sm:w-auto min-w-0 border rounded-full px-4 py-2.5 font-bold bg-white">
-                    <option value="All">All Departments</option>
-                    {QUIZ_DEPARTMENTS.map(d => <option key={d} value={d}>{d}</option>)}
-                  </select>
-                  <select aria-label="Filter semester" value={adminQuizSem} onChange={e => setAdminQuizSem(e.target.value)} className="w-full sm:w-auto min-w-0 border rounded-full px-4 py-2.5 font-bold bg-white">
-                    <option value="All">Semester: All</option>
-                    {[1,2,3,4,5,6,7,8].map(x => <option key={x} value={x}>Semester {x}</option>)}
-                  </select>
-                </div>
-                {(() => { const filtered = quizQuestions.filter(q => quizQuestionMatches(q, adminQuizDept, adminQuizSem, 'All') && (!adminQuizSearch.trim() || `${q.subject} ${q.question}`.toLowerCase().includes(adminQuizSearch.trim().toLowerCase()))); return (<>
-                <p className="text-sm font-bold text-slate-500 mt-3">Showing {Math.min(filtered.length, 100)} of {filtered.length} question(s){filtered.length > 100 ? ' — use search/filters to narrow down' : ''}</p>
-                <div className="space-y-3 mt-3">
-                  {filtered.slice(0, 100).map(q => (
-                    <div key={q.id} className="bg-white rounded-3xl p-4 sm:p-5 shadow-soft min-w-0">
-                      <div className="flex flex-wrap gap-2 text-xs font-black">
-                        {q.department && q.department !== 'All' && <span className="px-2.5 py-1 rounded-full bg-fuchsia-100 text-fuchsia-800">{q.department}</span>}
-                        <span className="px-2.5 py-1 rounded-full bg-violet-100 text-violet-800">{q.subject}</span>
-                        {q.semester && <span className="px-2.5 py-1 rounded-full bg-slate-100">Sem {q.semester}</span>}
-                        {(q.is_sample || /^(seed|sample)-/.test(String(q.id))) && <span className="px-2.5 py-1 rounded-full bg-sky-100 text-sky-800">Sample</span>}
-                        <span className="px-2.5 py-1 rounded-full bg-amber-100 capitalize">{q.difficulty || 'medium'}</span>
-                        <span className={`px-2.5 py-1 rounded-full ${q.published === false ? 'bg-pink-100 text-pink-700' : 'bg-emerald-100 text-emerald-800'}`}>{q.published === false ? 'Unpublished' : 'Published'}</span>
-                      </div>
-                      <p className="font-extrabold mt-2 break-words [overflow-wrap:anywhere]">{q.question}</p>
-                      <p className="text-sm text-slate-500 mt-1 break-words [overflow-wrap:anywhere]">Correct: <b>{(q.options || [])[q.correct_index] || '—'}</b></p>
-                      <div className="flex flex-wrap gap-2 mt-3">
-                        <button onClick={() => { setQuizForm({ id: q.id, department: q.department || 'All', subject: q.subject, customSubject: '', board: q.board || 'Both', semester: q.semester || 3, question: q.question, options: [...(q.options || []), '', '', '', ''].slice(0, 4), correct_index: q.correct_index || 0, explanation: q.explanation || '', difficulty: q.difficulty || 'medium', published: q.published !== false }); window.scrollTo({ top: 0 }); }}
-                          className="px-4 py-2 rounded-full bg-violet-100 font-extrabold text-sm">✏️ Edit</button>
-                        <button onClick={() => deleteQuizQuestion(q)} className="px-4 py-2 rounded-full bg-pink-100 text-pink-700 font-extrabold text-sm">🗑️ Delete</button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-                </>); })()}
-              </>)}
+              {adminTab === 'quiz' && (
+                <AdminDbatuQuiz supabase={supabase} user={user} setMsg={setMsg} navigate={navigate} />
+              )}
 
               {adminTab === 'doubts' && (<>
                 <div className="flex flex-wrap items-center gap-3 mt-4">

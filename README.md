@@ -136,7 +136,34 @@ settings yourself. **Never send secret keys in chat or commit them to GitHub.**
    Also redeploy the `drive-sync` and `get-view-url` Edge Functions from
    this repo so co-admin checks and Drive-sync de-duplication in
    `supabase/functions/` are the versions running in Supabase.
-3p. **Google + Apple login (optional, configure before announcing it):**
+3p. **DBATU Quiz architecture:** run
+   `supabase/migrations/0018_dbatu_quiz.sql`, then
+   `supabase/seeds/0018_dbatu_catalog_seed.sql`, then
+   `supabase/seeds/0019_dbatu_question_seed.sql`, **before** deploying the
+   matching frontend. Migration 0018 removes direct student reads of
+   `quiz_questions` and direct attempt inserts; students start/submit only
+   through `start_dbatu_quiz` / `submit_dbatu_quiz`, so correct answers and
+   explanations are not exposed before submission. Only 8 scopes are seeded
+   and shown: First Year, Computer/CSE, IT, EXTC, Electrical, Mechanical,
+   Civil and AI & ML / AI & DS; the seeds archive any previously seeded
+   programme outside those scopes and the student/admin UI filters to the
+   same allowlist. Regenerate both seeds with `npm run quiz:seed:generate`
+   (8 programmes, 583 mappings, 392 deduplicated banks, 272 quiz-eligible
+   banks; question seed publishes 259 unique banks / 341 official mappings
+   from 213 deduplicated 50-question files = 12,950 question rows). The
+   remaining 35 official mappings (7 First-Year choice/audit subjects
+   repeated across programmes), 49 awaited bucket slots and 158 excluded
+   lab/project rows are listed in
+   `quiz-data/dbatu-question-import-manifest.json` and stay unpublished;
+   official gaps remain “Official syllabus awaited”. A subject bank
+   publishes only with exactly 50 unique validated MCQs; each attempt draws
+   20 random questions and requiz avoids the previous set when possible.
+   Admin/co-admin manage the 8 programmes, mappings, questions, JSON/CSV
+   import and attempts in Admin → Quiz. Redeploy `drive-sync` too:
+   scheduled calls must send `x-sync-secret` matching the `SYNC_SECRET`
+   Edge Function secret; there is no service-role fallback, and missing
+   secrets fail explicitly.
+3q. **Google + Apple login (optional, configure before announcing it):**
    The login screen shows Google / Apple / student-sign-up tiles. Google and
    Apple use Supabase OAuth (`signInWithOAuth`) and redirect back to the site
    origin; the cap tile opens normal student Sign Up. After OAuth, a student
@@ -245,21 +272,16 @@ owner/co-admins, or change the owner. Tabs:
   searched/selected student, with optional link; history and delete.
   Students see unread badge + bell panel, mark read / mark all read
   (requires migrations 0008 + 0009).
-- **Quiz:** add/edit/delete MCQ questions with department (CSE, IT, AIML,
-  AI-DS, EXTC, ECE, Electrical, Mechanical, Civil, Chemical, or All),
-  semester 1–8, subject from that department/semester catalogue (or a custom
-  subject), board/difficulty, 4 options, correct option, explanation and
-  publish toggle; question list has search + department/semester filters.
-  Students choose department (2-column mobile card grid), semester
-  (4-column grid) and subject (search + cards). Every subject quiz, requiz
-  and Daily Mixed Quiz has **20 random MCQs**; question order and option
-  order shuffle on every attempt, and requiz avoids the previous set when
-  the pool allows it. Optional 20-minute timer, score with explanations,
-  day streak and leaderboard. The 286 hand-written samples (2 per subject)
-  are expanded locally to 40 clearly-badged sample questions per subject
-  and merged with admin-added DB questions (requires 0010 + 0011 + 0012
-  for full Supabase saving; samples show before). The interface is
-  English only.
+- **Quiz:** DBATU-affiliated B.Tech Department → Year 1–4 → Semester 1–8 →
+  Subject → Quiz, using only the verified official catalogue seed. Admin and
+  co-admin manage departments/programmes, subject mappings/banks, questions,
+  exactly-50 JSON/CSV imports, publish gates and attempts/sessions with
+  search and programme/year/semester/status/difficulty filters. Published
+  subjects have exactly 50 unique MCQs (4 options, correct answer, short
+  explanation, syllabus unit, easy/medium/hard); students get 20 random
+  questions per attempt, explanations after server grading, requiz changes,
+  optional timer, streak and leaderboard. Unverified semesters show
+  “Official syllabus awaited” and are never filled from another syllabus.
 - **Doubts:** moderate Student Doubts — answer as admin, pin/resolve/hide/
   delete, reported doubts first. Students ask (title/body/subject/board/
   semester), search/filter, answer, mark own doubt resolved, delete own,
