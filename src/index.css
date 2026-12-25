@@ -460,3 +460,64 @@ html[data-theme="dark"] .app-shell>header{background:rgba(30,20,64,.92)}
 @media (prefers-reduced-motion:reduce){
   .app-shell nav.bottom-nav>button{transition:none!important}
 }
+
+/* ---------- Exact StudyHub Preview parity (production) ----------
+   One centered mobile-app shell for every real section. Admin widens
+   only enough for its tables/forms; data and permissions are unchanged. */
+body{
+  font-family:"Plus Jakarta Sans",Inter,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  background:linear-gradient(180deg,#f5f2ff 0%,#efeaff 48%,#f7f4ff 100%);
+}
+html[data-theme="dark"] body{background:linear-gradient(180deg,#120826,#1e1b4b 55%,#170b33)}
+.preview-shell{--preview-width:520px}
+.preview-shell.admin-shell{--preview-width:1120px}
+.preview-shell>header,.preview-shell>main,.preview-shell>footer{
+  width:100%;max-width:var(--preview-width);margin-inline:auto;
+}
+.preview-shell>header{border-inline:1px solid rgba(124,58,237,.10)}
+.preview-shell .site-header-inner{max-width:var(--preview-width);padding-inline:1rem}
+.preview-shell .site-header-nav,.preview-shell .site-header-profile,.preview-shell .site-header-install{display:none!important}
+.preview-shell>main{padding-inline:1rem;padding-bottom:calc(8.5rem + env(safe-area-inset-bottom))!important}
+.preview-shell>footer{padding-bottom:calc(8.5rem + env(safe-area-inset-bottom))}
+@media(min-width:768px){
+  .preview-shell>header,.preview-shell>main,.preview-shell>footer{box-shadow:0 0 0 1px rgba(124,58,237,.06),0 24px 70px rgba(76,29,149,.10)}
+  .preview-shell>main{padding-inline:1.25rem}
+}
+/* Preview cards, fields and pill actions across cart/UPI, purchases,
+   predictor, rewards, quiz, doubts, profile/settings and admin. */
+.preview-shell :where(.bg-white.rounded-3xl,.bg-white\/90.rounded-3xl,.bg-white\/95.rounded-3xl){
+  border:1px solid rgba(124,58,237,.12);border-radius:1.75rem;
+  box-shadow:0 12px 36px rgba(76,29,149,.09),0 2px 10px rgba(76,29,149,.05);
+}
+.preview-shell :where(input,select,textarea){
+  min-height:3.25rem;border:1px solid rgba(124,58,237,.14);border-radius:1.25rem;background:#fff;
+}
+.preview-shell :where(input[type="search"],input[placeholder*="Search"]){border-radius:999px}
+.preview-shell :where(button.rounded-xl,button.rounded-2xl):not(.w-9):not(.w-10):not(.w-11):not(.w-12){border-radius:999px}
+.preview-shell :where(button){touch-action:manipulation}
+.preview-shell h2{color:#2e1065}
+html[data-theme="dark"] .preview-shell h2{color:#ede9fe}
+html[data-theme="dark"] .preview-shell :where(input,select,textarea){background:rgba(30,20,64,.96)}
+/* Wide Tailwind grids must not squeeze inside the 520px shell. */
+.preview-shell:not(.admin-shell) :where(.lg\:grid-cols-3,.lg\:grid-cols-4,.md\:grid-cols-3,.md\:grid-cols-4,.sm\:grid-cols-3){
+  grid-template-columns:repeat(2,minmax(0,1fr))!important;
+}
+@media(max-width:399px){
+  .preview-shell:not(.admin-shell) :where(.md\:grid-cols-2){grid-template-columns:minmax(0,1fr)!important}
+}
+/* Floating Preview bottom nav, centered in the shell at every width. */
+.preview-shell nav.bottom-nav{
+  left:50%;right:auto;transform:translateX(-50%);
+  width:min(calc(100vw - 1.3rem),calc(var(--preview-width) - 1.3rem));
+  bottom:calc(.55rem + env(safe-area-inset-bottom));
+  border:1px solid rgba(124,58,237,.14);border-radius:1.6rem;
+  padding:.45rem .35rem;box-shadow:0 18px 45px rgba(76,29,149,.20);
+}
+.preview-shell nav.bottom-nav>button{border-radius:1.15rem;min-height:3.4rem;min-width:0}
+.preview-shell nav.bottom-nav>button[aria-current="page"]{background:linear-gradient(135deg,#ede9fe,#fae8ff)}
+.preview-shell>a.telegram-float{
+  right:max(.75rem,calc(50vw - (var(--preview-width) / 2) + .75rem))!important;
+  bottom:calc(6.4rem + env(safe-area-inset-bottom))!important;
+}
+.demo-auth{max-width:520px}
+@media(prefers-reduced-motion:reduce){.preview-shell nav.bottom-nav>button{transition:none!important}}

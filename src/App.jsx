@@ -1598,7 +1598,7 @@ export default function App() {
   // Amount is recomputed server-side in submit_manual_payment RPC.
   async function submitManualPayment(e) {
     e.preventDefault();
-    if (!supabase) { setMsg(isAdmin ? 'Demo mode: configure Supabase keys to take payments. Cart total ' + inr(total) : `Payments are temporarily unavailable. ${SUPPORT}`); return; }
+    if (!supabase) { setMsg(isAdmin ? 'Payment service is not configured yet. Cart total ' + inr(total) : `Payments are temporarily unavailable. ${SUPPORT}`); return; }
     if (!user) { navigate('login'); setMsg('Please log in first so purchases bind to your account.'); return; }
     if (profile?.suspended && !isAdmin) { setMsg('Your account is suspended. Please contact support on Telegram @StudyHubOwner.'); return; }
     const utr = payForm.utr.trim().toUpperCase();
@@ -2009,7 +2009,7 @@ export default function App() {
 
   // Razorpay checkout kept dormant for later re-enable (no UI button).
   async function razorpayCheckoutDormant() {
-    if (!supabase) { setMsg(isAdmin ? 'Demo mode: configure Supabase + Razorpay keys to take payments. Cart total ' + inr(total) : `Payments are temporarily unavailable. ${SUPPORT}`); return; }
+    if (!supabase) { setMsg(isAdmin ? 'Payment service is not configured yet. Cart total ' + inr(total) : `Payments are temporarily unavailable. ${SUPPORT}`); return; }
     if (!user) { navigate('login'); setMsg('Please log in first so purchases bind to your account.'); return; }
     // Server creates the Razorpay order from database prices — the client
     // total is never trusted. See supabase/functions/create-razorpay-order.
@@ -2033,7 +2033,7 @@ export default function App() {
   }
 
   async function openViewer(item) {
-    if (!supabase) { setViewer({ item, url: null, note: isAdmin ? 'Demo mode preview — configure Supabase storage to stream the real file.' : 'This file will be available inside StudyHub after purchase and approval.' }); return; }
+    if (!supabase) { setViewer({ item, url: null, note: isAdmin ? 'No private file is uploaded for this product yet.' : 'This file will be available inside StudyHub after purchase and approval.' }); return; }
     const { data, error } = await supabase.functions.invoke('get-view-url', { body: { productId: item.id } });
     if (error || !data?.url) { if (error) console.error('[StudyHub]', error); setMsg(isAdmin && error ? friendlyError(error, 'Could not open file.', true) : 'Buy this product first — paid files open view-only inside StudyHub after payment approval.'); return; }
     setViewer({ item, url: data.url });
@@ -2081,7 +2081,7 @@ export default function App() {
       <div className="min-h-screen w-full overflow-x-hidden bg-[linear-gradient(165deg,#ffffff_0%,#f5f3ff_45%,#e9e4ff_100%)] relative">
         <div aria-hidden="true" className="auth-blob absolute -top-24 -right-24 w-72 h-72 rounded-full bg-gradient-to-br from-violet-300/70 to-fuchsia-300/50 blur-2xl" />
         <div aria-hidden="true" className="auth-blob auth-blob-delay absolute -bottom-32 -left-24 w-80 h-80 rounded-full bg-gradient-to-tr from-indigo-200/70 to-violet-300/40 blur-2xl" />
-        <main key={authPage} id="main-content" className="demo-auth page-enter relative w-full max-w-md min-w-0 mx-auto px-4 sm:px-5 pt-6 pb-[calc(2.5rem+env(safe-area-inset-bottom))] min-h-[100dvh] flex flex-col">
+        <main key={authPage} id="main-content" className="demo-auth page-enter relative w-full max-w-[520px] min-w-0 mx-auto px-4 sm:px-5 pt-6 pb-[calc(2.5rem+env(safe-area-inset-bottom))] min-h-[100dvh] flex flex-col">
           <button aria-label="Back" onClick={() => authPage === 'login' ? setMsg('Please log in or create an account to access StudyHub material.') : navigate('login')}
             className="w-11 h-11 rounded-full bg-white shadow-sm font-black text-xl self-start">←</button>
 
@@ -2185,7 +2185,7 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen app-shell w-full max-w-none overflow-x-hidden">
+    <div className={`min-h-screen app-shell preview-shell w-full max-w-none overflow-x-hidden ${page === 'admin' ? 'admin-shell' : ''}`}>
       <header className="sticky top-0 z-40 w-full max-w-none bg-white/90 backdrop-blur-xl border-b border-violet-100 shadow-[0_8px_30px_rgba(76,29,149,.06)]">
         <div className="site-header-inner w-full min-w-0 mx-auto px-2.5 sm:px-4 xl:px-6 py-2.5 sm:py-3 flex items-center gap-1 sm:gap-3">
           <button aria-label="Menu" onClick={() => setMenuOpen(true)} className="w-9 h-9 sm:w-10 sm:h-10 flex-none shrink-0 rounded-full hover:bg-violet-50 text-[22px] sm:text-2xl leading-none font-black text-violet-950">☰</button>
@@ -2240,10 +2240,10 @@ export default function App() {
         </div>
       )}
 
-      {msg && <div className="w-full max-w-none lg:max-w-6xl mx-auto px-4 mt-4"><div role="status" aria-live="polite" className="max-w-full min-w-0 break-words [overflow-wrap:anywhere] bg-violet-50 border border-violet-200 rounded-2xl px-4 py-3 font-semibold">{msg}<button type="button" aria-label="Dismiss message" className="float-right" onClick={() => setMsg('')}>✕</button></div></div>}
-      {isAdmin && !isConfigured && <div className="w-full max-w-none lg:max-w-6xl mx-auto px-4 mt-3 text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-2xl px-4 py-2">Demo mode — seed catalog shown. Add Supabase keys (see README) for live data, login and payments.</div>}
+      {msg && <div className="w-full max-w-[520px] mx-auto px-4 mt-4"><div role="status" aria-live="polite" className="max-w-full min-w-0 break-words [overflow-wrap:anywhere] bg-violet-50 border border-violet-200 rounded-2xl px-4 py-3 font-semibold">{msg}<button type="button" aria-label="Dismiss message" className="float-right" onClick={() => setMsg('')}>✕</button></div></div>}
+      {isAdmin && !isConfigured && <div className="w-full max-w-[520px] mx-auto px-4 mt-3 text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-2xl px-4 py-2">Catalogue connection needs attention. Check the store configuration before sharing this page.</div>}
 
-      <main key={`${page}-${page === 'library' ? section : ''}`} id="main-content" className="demo-main page-enter w-full max-w-none lg:max-w-6xl min-w-0 mx-auto px-4 pb-[calc(10.75rem+env(safe-area-inset-bottom))] md:pb-24 overflow-x-hidden">
+      <main key={`${page}-${page === 'library' ? section : ''}`} id="main-content" className="demo-main page-enter w-full max-w-[520px] min-w-0 mx-auto px-4 pb-[calc(10.75rem+env(safe-area-inset-bottom))] md:pb-24 overflow-x-hidden">
         {page !== 'home' && !['library', 'account', 'downloads', 'settings'].includes(page) && (
           <div className="flex items-center gap-2 sm:gap-3 pt-3 md:pt-4 min-w-0">
             <button onClick={goBack} aria-label="Back" className="w-10 h-10 shrink-0 rounded-full bg-white shadow-sm font-black text-lg">←</button>
@@ -2261,6 +2261,9 @@ export default function App() {
               <button onClick={() => { setNotifOpen(true); loadNotifications(); }} aria-label="Notifications" className="relative ml-auto shrink-0 w-11 h-11 rounded-full bg-white shadow-sm text-xl">🔔{unreadNotifications > 0 && <span className="absolute -top-1 -right-1 min-w-5 h-5 px-1 rounded-full bg-pink-600 text-white text-[11px] font-black flex items-center justify-center">{unreadNotifications}</span>}</button>
             </div>
             {renderSmartSearch({ context: 'home', label: 'Search notes, PYQs and projects', placeholder: 'Search notes, PYQs, projects… try DSA, Java, Sem 3', className: 'mt-4' })}
+            <button onClick={() => navigate('browse')} className="hero-gradient w-full mt-4 text-left rounded-3xl p-5 text-white bg-gradient-to-r from-violet-800 via-violet-600 to-fuchsia-600 shadow-soft flex items-center gap-4">
+              <span className="text-3xl shrink-0">👑</span><span className="flex-1 min-w-0"><b className="text-lg block leading-snug">StudyHub Premium</b><span className="block text-sm leading-relaxed text-violet-100">Ad-free · Early Access · More Resources</span></span><span className="text-2xl shrink-0">›</span>
+            </button>
             <div className="w-full mt-4 bg-white rounded-3xl p-4 shadow-sm border border-violet-100 grid grid-cols-[3.5rem_minmax(0,1fr)] items-center gap-x-3 gap-y-3 min-w-0 sm:flex sm:gap-3">
               <img src="/icons/icon-192.png" alt="" className="w-14 h-14 rounded-3xl flex-none shrink-0 shadow-soft" />
               <div className="min-w-0 flex-1">
@@ -2269,14 +2272,17 @@ export default function App() {
               </div>
               <InstallAppButton className="col-span-2 w-full whitespace-nowrap text-center sm:col-span-1 sm:w-auto sm:shrink-0" />
             </div>
-            <button onClick={() => navigate('browse')} className="hero-gradient w-full mt-4 text-left rounded-3xl p-5 text-white bg-gradient-to-r from-violet-800 via-violet-600 to-fuchsia-600 shadow-soft flex items-center gap-4">
-              <span className="text-3xl shrink-0">👑</span><span className="flex-1 min-w-0"><b className="text-lg block leading-snug">StudyHub Premium</b><span className="block text-sm leading-relaxed text-violet-100">Ad-free · Early Access · More Resources</span></span><span className="text-2xl shrink-0">›</span>
-            </button>
             <div className="stagger grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mt-4">
-              {[['📝','PYQs','Previous Year Question Papers',()=>goLibrary('pyq')],['📚','Notes','Subject-wise Study Notes',()=>goLibrary('notes')],['💻','Micro Projects','Mini & Academic Project Ideas',()=>goLibrary('micro')],['🔖','My Library','Saved & Downloaded Resources',()=>navigate('downloads')],['🎯','Daily Quiz','MCQ Practice · Streak & Leaderboard',()=>navigate('quiz')],['🔮','IMP Predictor','Predicted important questions',()=>navigate('predictor')],['🙋','Student Doubts','Ask & Answer Doubts',()=>navigate('doubts')],['🎁','Rewards','Streak, referral & invite friends',()=>navigate('rewards')]].map(([icon,title,desc,action])=>(
+              {[['📝','PYQs','Previous Year Question Papers',()=>goLibrary('pyq')],['📚','Notes','Subject-wise Study Notes',()=>goLibrary('notes')],['💻','Micro Projects','Mini & Academic Project Ideas',()=>goLibrary('micro')],['🔖','My Library','Saved & Downloaded Resources',()=>navigate('downloads')]].map(([icon,title,desc,action])=>(
                 <button key={title} onClick={action} type="button" className="single-tap min-w-0 h-full text-left bg-white rounded-3xl p-4 sm:p-5 shadow-sm border border-violet-50 transition active:scale-[.98]"><span className="w-11 h-11 rounded-2xl bg-violet-100 flex items-center justify-center text-2xl">{icon}</span><b className="block mt-3">{title}</b><span className="text-xs sm:text-sm text-slate-500">{desc}</span></button>
               ))}
             </div>
+            <div className="grid grid-cols-1 min-[430px]:grid-cols-2 gap-3 mt-4">
+              <button type="button" onClick={() => navigate('quiz')} className="single-tap text-left rounded-3xl p-4 bg-white border border-violet-100 shadow-sm min-w-0"><span className="flex items-center gap-3 min-w-0"><span className="w-11 h-11 shrink-0 rounded-2xl bg-violet-100 flex items-center justify-center text-2xl">🎯</span><span className="flex-1 min-w-0"><b className="block text-violet-950">Daily Quiz</b><span className="block text-sm text-slate-500">20 MCQs · streak & leaderboard</span></span><span className="text-2xl shrink-0 text-slate-300">›</span></span></button>
+              <button type="button" onClick={() => navigate('doubts')} className="single-tap text-left rounded-3xl p-4 bg-white border border-violet-100 shadow-sm min-w-0"><span className="flex items-center gap-3 min-w-0"><span className="w-11 h-11 shrink-0 rounded-2xl bg-fuchsia-100 flex items-center justify-center text-2xl">🙋</span><span className="flex-1 min-w-0"><b className="block text-violet-950">Student Doubts</b><span className="block text-sm text-slate-500">Ask and answer study doubts</span></span><span className="text-2xl shrink-0 text-slate-300">›</span></span></button>
+            </div>
+            {isAdmin && <button type="button" onClick={() => navigate('admin')} className="single-tap w-full text-left rounded-3xl p-4 mt-3 text-white bg-gradient-to-r from-violet-800 to-fuchsia-600 shadow-soft min-w-0"><span className="flex items-center gap-3 min-w-0"><span className="text-3xl shrink-0">{isOwner ? '👑' : '🛡️'}</span><span className="flex-1 min-w-0"><b className="block">{isOwner ? 'Admin Panel' : 'Co-Admin Panel'}</b><span className="block text-sm text-violet-100">Payments, products, students, notifications{isOwner ? ' and co-admins' : ''}</span></span><span className="text-2xl shrink-0">›</span></span></button>}
+            <button type="button" onClick={() => { setNotifOpen(true); loadNotifications(); }} className="single-tap w-full text-left rounded-3xl p-4 mt-3 bg-white border border-violet-100 shadow-sm min-w-0"><span className="flex items-center gap-3 min-w-0"><span className="relative w-11 h-11 shrink-0 rounded-2xl bg-amber-100 flex items-center justify-center text-2xl">🔔{unreadNotifications > 0 && <span className="absolute -top-1 -right-1 min-w-5 h-5 px-1 rounded-full bg-pink-600 text-white text-[11px] font-black flex items-center justify-center">{unreadNotifications}</span>}</span><span className="flex-1 min-w-0"><b className="block text-violet-950">Notifications</b><span className="block text-sm text-slate-500">{unreadNotifications ? `${unreadNotifications} new announcement${unreadNotifications === 1 ? '' : 's'}` : 'New uploads and announcements'}</span></span><span className="text-2xl shrink-0 text-slate-300">›</span></span></button>
             <div className="grid sm:grid-cols-2 gap-3 mt-4">
               <button type="button" onClick={() => navigate('rewards')} className="single-tap text-left rounded-3xl p-4 text-white bg-gradient-to-r from-orange-500 via-pink-500 to-violet-600 shadow-soft min-w-0">
                 <span className="flex items-center gap-3 min-w-0"><span className="text-3xl shrink-0">🔥</span><span className="flex-1 min-w-0"><b className="block">{myStreak.current} day streak · {totalRewardPoints} reward points</b><span className="block text-sm text-orange-50">{myStreak.activeToday ? 'Active today — keep it going!' : 'Open Daily Quiz today to keep your streak.'}{myStreak.next ? ` Next badge at ${myStreak.next.days} days.` : ''}</span></span><span className="text-2xl shrink-0">›</span></span>
@@ -3724,7 +3730,7 @@ export default function App() {
                 </div>
                 <div className="bg-white rounded-[2rem] shadow-soft p-4 sm:p-6 mt-4 overflow-hidden">
                   <h4 className="font-black text-lg">Who Can Do What</h4>
-                  <p className="text-sm text-slate-500 mt-1">Same permissions as the demo preview, enforced by the database in production.</p>
+                  <p className="text-sm text-slate-500 mt-1">Permissions are enforced securely for every account.</p>
                   <div className="overflow-x-auto no-scrollbar mt-4 -mx-1 px-1">
                     <table className="w-full min-w-[34rem] text-sm">
                       <thead><tr className="text-left text-slate-500"><th className="py-2 pr-3">Action</th><th className="py-2 px-2">👑 Owner</th><th className="py-2 px-2">🛡️ Co-Admin</th><th className="py-2 px-2">🎓 Student</th></tr></thead>
@@ -3978,8 +3984,8 @@ export default function App() {
         )}
       </main>
 
-      <footer className="w-full max-w-none border-t bg-white/80">
-        <div className="w-full max-w-none lg:max-w-6xl mx-auto px-4 py-6 flex flex-col sm:flex-row sm:flex-wrap gap-3 sm:items-center text-sm min-w-0">
+      <footer className="w-full max-w-[520px] mx-auto border-t bg-white/80">
+        <div className="w-full max-w-[520px] mx-auto px-4 py-6 flex flex-col sm:flex-row sm:flex-wrap gap-3 sm:items-center text-sm min-w-0">
           <img src="/icon.svg" alt="" className="w-7 h-7 rounded-lg" /><b>StudyHub</b>
           <span className="text-slate-500">Premium notes, IMP questions &amp; projects for MSBTE &amp; DBATU.</span>
           <span className="sm:ml-auto flex flex-col min-[430px]:flex-row flex-wrap gap-2 min-[430px]:gap-4 font-semibold max-w-full min-w-0 break-words [overflow-wrap:anywhere]">
@@ -3991,8 +3997,8 @@ export default function App() {
       </footer>
 
       <a href={TELEGRAM} target="_blank" rel="noreferrer" aria-label="Telegram support" className="telegram-float fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom))] md:bottom-5 right-3 md:right-5 w-11 h-11 md:w-12 md:h-12 rounded-full bg-sky-500/95 text-white text-lg md:text-xl flex items-center justify-center shadow-soft z-40">✈️</a>
-      <nav aria-label="Main" className="bottom-nav md:hidden fixed bottom-0 inset-x-0 z-50 bg-white/95 backdrop-blur-xl border-t border-violet-100 px-1.5 pt-2 pb-[calc(.65rem+env(safe-area-inset-bottom))] grid grid-cols-5 gap-1 shadow-[0_-10px_35px_rgba(76,29,149,.12)]">
-        {[['home','🏠','Home',()=>navigate('home')],['pyq','📝','PYQs',()=>goLibrary('pyq',{clearFilters:true})],['notes','📚','Notes',()=>goLibrary('notes',{clearFilters:true})],['micro','💻','Projects',()=>goLibrary('micro',{clearFilters:true})],['account','👤','Profile',()=>navigate(user?'account':'login')]].map(([key,icon,label,action])=>{const active=(key==='home'&&page==='home')||(page==='library'&&section===key)||(key==='account'&&(page==='account'||page==='login'||page==='settings'||page==='downloads')); return <button type="button" key={key} onClick={action} aria-current={active ? 'page' : undefined} className={`single-tap min-w-0 min-h-[58px] px-1 py-1.5 rounded-2xl flex flex-col items-center justify-center gap-0.5 text-[11px] leading-[14px] font-extrabold whitespace-nowrap [overflow-wrap:normal] ${active?'text-violet-700 bg-violet-100':'text-slate-500'}`}><span aria-hidden="true" className="pointer-events-none h-6 flex items-center justify-center text-xl leading-6">{icon}</span><span className="pointer-events-none block leading-[14px]">{label}</span></button>;})}
+      <nav aria-label="Main" className="bottom-nav fixed bottom-0 inset-x-0 z-50 bg-white/95 backdrop-blur-xl border-t border-violet-100 px-1.5 pt-2 pb-[calc(.65rem+env(safe-area-inset-bottom))] grid grid-cols-5 gap-1 shadow-[0_-10px_35px_rgba(76,29,149,.12)]">
+        {[['home','🏠','Home',()=>navigate('home')],['pyq','📝','PYQs',()=>goLibrary('pyq',{clearFilters:true})],['quiz','🎯','Quiz',()=>navigate('quiz')],['doubts','🙋','Doubts',()=>navigate('doubts')],['account','👤','Profile',()=>navigate(user?'account':'login')]].map(([key,icon,label,action])=>{const active=(key==='home'&&page==='home')||(key==='pyq'&&page==='library')||(key===page)||(key==='account'&&(page==='account'||page==='login'||page==='settings'||page==='downloads')); return <button type="button" key={key} onClick={action} aria-current={active ? 'page' : undefined} className={`single-tap min-w-0 min-h-[58px] px-1 py-1.5 rounded-2xl flex flex-col items-center justify-center gap-0.5 text-[11px] leading-[14px] font-extrabold whitespace-nowrap [overflow-wrap:normal] ${active?'text-violet-700 bg-violet-100':'text-slate-500'}`}><span aria-hidden="true" className="pointer-events-none h-6 flex items-center justify-center text-xl leading-6">{icon}</span><span className="pointer-events-none block leading-[14px]">{label}</span></button>;})}
       </nav>
       {resourceDetail && (
         <div className="overlay-enter fixed inset-0 z-[60] bg-violet-950/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={()=>setResourceDetail(null)}>
