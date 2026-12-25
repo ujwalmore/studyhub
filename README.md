@@ -173,6 +173,18 @@ settings yourself. **Never send secret keys in chat or commit them to GitHub.**
    WebP up to 5 MB, center-crops square and uploads a resized 512×512 WebP
    to `avatars/<user-id>/...`; removing the photo clears `avatar_url` and
    deletes the user's own stored object.
+3s. **Admin security policy + audit log:** run
+   `supabase/migrations/0022_privacy_hardening.sql` first, then
+   `supabase/migrations/0023_admin_audit_log.sql`, before deploying the
+   matching frontend to Vercel only. Admin → Security shows the Admin Panel
+   Security Policy to owner/co-admins. Free material is for signed-in,
+   non-suspended students; paid material unlocks only after admin payment
+   approval and purchase activation. Students cannot open Admin. Co-admins
+   cannot change the owner/team, security settings or audit log. Migration
+   0023 adds an owner-only audit log for manual payment approval/rejection,
+   co-admin assignment/reactivation/removal, and product
+   publishing/unpublishing/deletion, without copying UTRs, payer phone
+   numbers, payment screenshots or paid-file paths into the log.
 3r. **Google + Apple login (optional, configure before announcing it):**
    The login screen shows Google / Apple / student-sign-up tiles. Google and
    Apple use Supabase OAuth (`signInWithOAuth`) and redirect back to the site

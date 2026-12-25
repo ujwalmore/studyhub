@@ -420,14 +420,47 @@ function PrivacyPolicyContent() {
     <p><b>What we collect.</b> Your account email and password (passwords are handled by our authentication provider and are never shown to StudyHub admins), profile name, phone/WhatsApp number, course, university and profile photo if you add one, referral code and who referred you, your orders and purchases, quiz attempts and scores, streak/reward activity, notifications, and any doubts, answers, feedback or support messages you send.</p>
     <p><b>Payments.</b> StudyHub currently uses manual UPI payment. When you submit a payment we store the items, amount, coupon code if any, UTR/transaction ID, payer name and phone number you enter, and the payment screenshot if you upload one. Screenshots are checked and re-encoded in your browser before upload to remove embedded photo metadata such as location, and are stored privately for owner/co-admin payment review. We do not ask for or store card numbers, UPI PINs or bank passwords — never share those with anyone claiming to be StudyHub.</p>
     <p><b>What other students can see.</b> Material, quiz and doubts are for signed-in students. If you post a doubt or answer, your display name and profile photo are visible to other signed-in students. Quiz leaderboards show display names and scores. Your email, phone number, payment details, purchases and private files are not shown to other students.</p>
-    <p><b>Profile photos and paid/free files.</b> Profile photos, product covers, payment screenshots and paid files are stored in private storage and opened through short-lived signed links after login (paid files also need an approved purchase). Free PYQs, notes and micro projects are delivered through StudyHub after login; the underlying file links are not shown in the app. Please do not share paid files, screenshots of paid pages or your account with others.</p>
+    <p><b>Material access.</b> Free PYQs, notes and micro projects are available only to signed-in students whose accounts are not suspended. Paid material is different: it unlocks only for the buying account after the payment has been checked and approved by an admin and the purchase has been added to that account. Paying or uploading a screenshot alone does not unlock paid files.</p>
+    <p><b>Profile photos and paid/free files.</b> Profile photos, product covers, payment screenshots and paid files are stored in private storage and opened through short-lived signed links after login (paid files also need an approved purchase). Free material is delivered through StudyHub after login; the underlying file links are not shown in the app. Do not share your account, paid files, downloaded copies, or screenshots/photos of paid pages with anyone. Sharing may lead to suspension and loss of access.</p>
     <p><b>Live visitors.</b> While you are signed in, StudyHub uses a random ID kept only for that browser session to count live visitors. It is not a stable device ID and is cleared when you log out.</p>
     <p><b>On your device.</b> Your browser stores your login session, app preferences, and things like cart, saved resources, recent searches, notification read state and local quiz/doubt copies so the app works smoothly. Sensitive StudyHub data stored by the app on the device is cleared when you log out or switch accounts. The installed app caches only the public app shell for offline opening — not your account data, payments or private files.</p>
     <p><b>Service providers.</b> We use Supabase for authentication, database, private file storage and live updates, Vercel for website hosting, and Google services where you choose Google sign-in or where free study files are stored. If you tap Telegram or WhatsApp buttons, you leave StudyHub and anything you send there (for example a reward request or support message) is handled under that service's own privacy policy. We do not sell your personal data and we do not use it for third-party advertising.</p>
-    <p><b>Admin access.</b> The owner admin can see student account, order, payment and support information needed to run StudyHub. Co-admins help with catalogue, payments, students, quiz, doubts and notifications; student email/phone are masked for co-admins in the student list, and support messages and payment CSV export are owner-only.</p>
+    <p><b>Admin access and audit log.</b> Students cannot open the Admin Panel. The owner is the full admin. Co-admins have limited help access for catalogue, payments, students, quiz, doubts and notifications, but they cannot change the owner, assign/remove co-admins, or change security/audit settings; student email/phone are masked for co-admins in the student list, and support messages, payment CSV export and the audit log are owner-only. Key admin actions are logged for the owner: manual payment approval/rejection, co-admin assignment/reactivation/removal, and product publishing/unpublishing/deletion. The audit log records who acted, the action and time, without storing UTRs, payer phone numbers, payment screenshots or paid-file paths.</p>
     <p><b>Your choices.</b> You can update your name, phone, course, university and profile photo in your profile, remove your photo, and log out at any time. For access, correction or deletion requests, or any privacy question, contact <a className="font-bold text-violet-700" href="mailto:studyhubowner@gmail.com">studyhubowner@gmail.com</a> or Telegram @StudyHubOwner. Some payment/order records may need to be kept for accounting, fraud prevention and resolving disputes.</p>
     <p><b>Security and changes.</b> We use login-gated access, private storage, short-lived file links and security headers to protect your data, but no online service can guarantee absolute security. If this policy changes materially, the updated version will be posted here.</p>
   </>);
+}
+
+
+function AdminSecurityPolicyContent({ isOwner }) {
+  const rules = [
+    ['📚 Material access', 'Free PYQs, notes and micro projects are for signed-in, non-suspended students. Paid material unlocks only for the buying account after an admin checks and approves the payment and the purchase is activated. A payment screenshot or UTR alone never unlocks a paid file.'],
+    ['👑 Owner admin', 'The owner has full Admin Panel control, including Team/co-admin assignment and removal, support messages, payment CSV export, security policy and the audit log. Only the owner can change who is a co-admin. The owner account must use a strong, unique password and two-step verification wherever available.'],
+    ['🛡️ Co-admin limits', 'Co-admins may help with payments, catalogue, students, resources, quiz, doubts and notifications. Co-admins cannot change the owner, assign/remove co-admins, open Team or support Messages, export payment CSV, change security/audit settings, or read the audit log. Student email/phone are masked for co-admins in the student list.'],
+    ['🎓 Students', 'Students cannot open the Admin Panel or use admin actions. Students must not share accounts, paid files, downloaded copies, or screenshots/photos of paid pages. Misuse, fake payment proof, spam or abuse may lead to rejection, suspension and loss of access.'],
+    ['🧾 Audit log', 'Key admin actions are recorded for the owner: manual payment approval/rejection, co-admin assignment/reactivation/removal, and product publishing/unpublishing/deletion. Entries show the acting admin, action, affected record and time. UTRs, payer phone numbers, payment screenshots and paid-file paths are not copied into the audit log.'],
+    ['🔐 Admin safety rules', 'Never share an admin password, OTP or login session. Do not approve a payment from a screenshot alone—check the UTR, amount and account. Do not download or forward student payment screenshots or personal data unless needed for support. Log out on shared devices and tell the owner immediately about a lost device, suspicious login or accidental approval.'],
+  ];
+  return (
+    <div className="space-y-4 mt-4">
+      <div className="bg-gradient-to-br from-violet-800 to-fuchsia-600 text-white rounded-[2rem] shadow-soft p-5 sm:p-6">
+        <h3 className="text-2xl font-black">🔐 Admin Panel Security Policy</h3>
+        <p className="text-sm text-violet-50 mt-2 leading-relaxed">
+          {isOwner
+            ? 'You are the owner admin. This policy and the owner-only audit log below protect student material, payments and admin access.'
+            : 'You are a co-admin. Follow this policy for every admin action. Team, security settings and the audit log remain owner-only.'}
+        </p>
+      </div>
+      <div className="grid md:grid-cols-2 gap-4">
+        {rules.map(([title, body]) => (
+          <article key={title} className="bg-white rounded-[2rem] shadow-soft border border-violet-50 p-5 min-w-0">
+            <h4 className="font-black text-lg text-violet-950">{title}</h4>
+            <p className="text-sm text-slate-600 leading-relaxed mt-2">{body}</p>
+          </article>
+        ))}
+      </div>
+    </div>
+  );
 }
 
 export default function App() {
@@ -483,6 +516,9 @@ export default function App() {
   const [adminBundleProducts, setAdminBundleProducts] = useState([]);
   const [adminCoupons, setAdminCoupons] = useState([]);
   const [adminMessages, setAdminMessages] = useState([]);
+  const [adminAuditLog, setAdminAuditLog] = useState([]);
+  const [adminAuditLoading, setAdminAuditLoading] = useState(false);
+  const [adminAuditError, setAdminAuditError] = useState('');
   const [adminSyncRuns, setAdminSyncRuns] = useState([]);
   const [adminResourceCounts, setAdminResourceCounts] = useState({});
   const [adminResources, setAdminResources] = useState([]);
@@ -1433,6 +1469,23 @@ export default function App() {
   useEffect(() => { if (user) { setProfileCheckedId(null); loadProfile(); } else { setProfile(null); setProfileCheckedId(null); setMyOrders([]); setMyPurchases([]); } }, [user?.id, profileReloadKey]);
   useEffect(() => { if (page === 'admin' && isAdmin && canAccess) loadAdminDashboard(); }, [page, canAccess, user?.id, profile?.role, profile?.suspended]);
   useEffect(() => { if (page === 'admin' && adminTab === 'notifications' && isAdmin && canAccess) loadAdminNotifications(); }, [page, adminTab, canAccess, user?.id, profile?.role, profile?.suspended]);
+
+  async function loadAdminAuditLog() {
+    if (!supabase || !isOwner) return;
+    setAdminAuditLoading(true);
+    setAdminAuditError('');
+    const { data, error } = await supabase.rpc('admin_audit_log_recent', { p_limit: 100 });
+    if (error) {
+      setAdminAuditLog([]);
+      setAdminAuditError(/admin_audit_log_recent|function|schema cache/i.test(error.message || '')
+        ? 'Audit log is not active yet. Owner: run supabase/migrations/0023_admin_audit_log.sql in Supabase, then refresh this tab.'
+        : 'Audit log could not load. Please refresh and try again.');
+    } else {
+      setAdminAuditLog(Array.isArray(data) ? data : []);
+    }
+    setAdminAuditLoading(false);
+  }
+  useEffect(() => { if (page === 'admin' && adminTab === 'security' && isOwner && canAccess) loadAdminAuditLog(); }, [page, adminTab, isOwner, canAccess, user?.id]);
   useEffect(() => { if (!isOwner && (adminTab === 'team' || adminTab === 'messages')) setAdminTab('overview'); }, [isOwner, adminTab]);
   useEffect(() => { if (user && ['login', 'signup', 'forgot'].includes(page)) setPage('home'); }, [user?.id, page]);
 
@@ -2293,7 +2346,7 @@ export default function App() {
       return;
     }
     if (email === ADMIN_EMAIL) { setMsg('You are already the main admin.'); return; }
-    if (!window.confirm(`Make ${email} a co-admin? They will get full Admin Dashboard access, but cannot assign/remove co-admins or change the owner.`)) return;
+    if (!window.confirm(`Make ${email} a co-admin? They will get limited Admin Dashboard access, but cannot assign/remove co-admins, change the owner, change security settings or read the audit log.`)) return;
     setAdminBusy('co-admin-assign');
     const { data, error } = await supabase.rpc('assign_co_admin', { p_email: email });
     setAdminBusy('');
@@ -2498,11 +2551,11 @@ export default function App() {
         <main key={authPage} id="main-content" className="demo-auth exact-auth-main page-enter relative w-full max-w-[520px] min-w-0 mx-auto min-h-[100dvh] flex flex-col">
           {(authPage === 'privacy' || authPage === 'terms') ? (
             <section className="bg-white/90 rounded-[2rem] shadow-soft p-6 mt-8">
-              <h1 className="text-2xl font-black text-violet-950">{authPage === 'privacy' ? 'Privacy Policy' : 'Terms of Service'}</h1>
+              <h1 className="text-2xl font-black text-violet-950">{authPage === 'privacy' ? 'Privacy & Security Policy' : 'Terms of Service'}</h1>
               <div className="text-sm text-slate-600 space-y-3 mt-4 leading-relaxed">
                 {authPage === 'privacy' ? <PrivacyPolicyContent /> : <>
-                  <p>StudyHub material is for your personal study use. Please do not share paid notes, screenshots or account access with others.</p>
-                  <p>Free PYQs, notes and micro projects are provided for student learning. Paid access unlocks after payment verification and admin approval.</p>
+                  <p>StudyHub material is for your personal study use. Do not share your account, paid notes/files, downloaded copies, or screenshots/photos of paid pages with others.</p>
+                  <p>Free PYQs, notes and micro projects are for signed-in, non-suspended students. Paid access unlocks only after payment verification, admin approval and purchase activation on your account.</p>
                   <p>Abusive doubts, spam or misuse may lead to account suspension. Support: Telegram @StudyHubOwner.</p>
                 </>}
               </div>
@@ -2604,7 +2657,7 @@ export default function App() {
               <InstallAppButton className="col-span-2 w-full whitespace-nowrap text-center min-[430px]:col-span-1 min-[430px]:w-auto min-[430px]:shrink-0 !px-4 !py-2.5 text-sm" />
             </div>
             <p className="text-center text-xs text-slate-400 font-semibold mt-auto pt-8">
-              <button onClick={() => navigate('privacy')} className="hover:text-violet-700">Privacy Policy</button>
+              <button onClick={() => navigate('privacy')} className="hover:text-violet-700">Privacy &amp; Security Policy</button>
               {' · '}
               <button onClick={() => navigate('terms')} className="hover:text-violet-700">Terms of Service</button>
               {' · '}
@@ -2737,7 +2790,7 @@ export default function App() {
         {page !== 'home' && !['library', 'account', 'downloads', 'settings'].includes(page) && (
           <div className="flex items-center gap-2 sm:gap-3 pt-3 md:pt-4 min-w-0">
             <button onClick={goBack} aria-label="Back" className="w-10 h-10 shrink-0 rounded-full bg-white shadow-sm font-black text-lg">←</button>
-            {!['quiz', 'doubts', 'admin', 'cart', 'predictor', 'rewards'].includes(page) && <span className="hidden md:block flex-1 min-w-0 font-black text-violet-950 capitalize leading-tight line-clamp-2">{({ browse: 'Premium Paid Notes', library: section === 'pyq' ? 'PYQ Explorer' : section === 'notes' ? 'Notes Library' : 'Micro Projects', cart: 'Your Cart', login: 'Welcome Back', account: 'My Profile', downloads: 'My Downloads', settings: 'Settings & Support', admin: 'Admin Dashboard', quiz: 'Daily Quiz', doubts: 'Student Doubts', predictor: 'Important Questions Predictor', rewards: 'Rewards & Invite Friends', privacy: 'Privacy Policy', terms: 'Terms of Service' })[page] || page}</span>}
+            {!['quiz', 'doubts', 'admin', 'cart', 'predictor', 'rewards'].includes(page) && <span className="hidden md:block flex-1 min-w-0 font-black text-violet-950 capitalize leading-tight line-clamp-2">{({ browse: 'Premium Paid Notes', library: section === 'pyq' ? 'PYQ Explorer' : section === 'notes' ? 'Notes Library' : 'Micro Projects', cart: 'Your Cart', login: 'Welcome Back', account: 'My Profile', downloads: 'My Downloads', settings: 'Settings & Support', admin: 'Admin Dashboard', quiz: 'Daily Quiz', doubts: 'Student Doubts', predictor: 'Important Questions Predictor', rewards: 'Rewards & Invite Friends', privacy: 'Privacy & Security Policy', terms: 'Terms of Service' })[page] || page}</span>}
             <span className="hidden md:inline-flex ml-auto shrink-0 whitespace-nowrap px-2.5 py-1.5 rounded-full bg-emerald-50 text-emerald-700 text-xs font-black">🟢 {liveVisitors.toLocaleString('en-IN')} live</span>
           </div>
         )}
@@ -3036,11 +3089,11 @@ export default function App() {
         {(page === 'privacy' || page === 'terms') && (
           <section className="py-6 w-full max-w-none sm:max-w-2xl mx-auto">
             <div className="bg-white rounded-[2rem] shadow-soft p-6 sm:p-8">
-              <h2 className="text-2xl sm:text-3xl font-black text-violet-950">{page === 'privacy' ? 'Privacy Policy' : 'Terms of Service'}</h2>
+              <h2 className="text-2xl sm:text-3xl font-black text-violet-950">{page === 'privacy' ? 'Privacy & Security Policy' : 'Terms of Service'}</h2>
               <div className="text-sm sm:text-base text-slate-600 space-y-3 mt-4 leading-relaxed">
                 {page === 'privacy' ? <PrivacyPolicyContent /> : <>
-                  <p>StudyHub material is for your personal study use. Please do not share paid notes, screenshots or account access with others.</p>
-                  <p>Free PYQs, notes and micro projects are provided for student learning. Paid access unlocks after payment verification and admin approval.</p>
+                  <p>StudyHub material is for your personal study use. Do not share your account, paid notes/files, downloaded copies, or screenshots/photos of paid pages with others.</p>
+                  <p>Free PYQs, notes and micro projects are for signed-in, non-suspended students. Paid access unlocks only after payment verification, admin approval and purchase activation on your account.</p>
                   <p>Abusive doubts, spam or misuse may lead to account suspension. Support: Telegram @StudyHubOwner.</p>
                 </>}
               </div>
@@ -3768,7 +3821,7 @@ export default function App() {
                 {[
                   ['overview', '📊 Overview'], ['payments', `💸 Payments${adminOverview.pending ? ` (${adminOverview.pending})` : ''}`],
                   ['products', '📦 Products'], ['bundles', '🎒 Bundles'], ['coupons', '🏷️ Coupons'],
-                  ['students', '🎓 Students'], ['resources', '📚 Resources'], ['quiz', '🎯 Quiz'], ['doubts', '🙋 Doubts'], ['notifications', '🔔 Notifications'], ...(isOwner ? [['messages', `✉️ Messages${adminOverview.unread ? ` (${adminOverview.unread})` : ''}`], ['team', `🛡️ Team${coAdmins.length ? ` (${coAdmins.length})` : ''}`]] : []),
+                  ['students', '🎓 Students'], ['resources', '📚 Resources'], ['quiz', '🎯 Quiz'], ['doubts', '🙋 Doubts'], ['notifications', '🔔 Notifications'], ['security', '🔐 Security'], ...(isOwner ? [['messages', `✉️ Messages${adminOverview.unread ? ` (${adminOverview.unread})` : ''}`], ['team', `🛡️ Team${coAdmins.length ? ` (${coAdmins.length})` : ''}`]] : []),
                 ].map(([key, label]) => (
                   <button key={key} role="tab" aria-selected={adminTab === key} onClick={() => setAdminTab(key)}
                     className={`shrink-0 whitespace-nowrap px-4 sm:px-5 py-2.5 rounded-full font-extrabold text-sm shadow-sm ${adminTab === key ? 'bg-gradient-to-r from-violet-800 to-fuchsia-600 text-white' : 'bg-white text-violet-900 border border-violet-100'}`}>
@@ -4073,7 +4126,7 @@ export default function App() {
                   <h3 className="text-2xl font-black">🛡️ Team / Co-Admins</h3>
                   <span className="px-3 py-1 rounded-full bg-violet-100 font-bold text-sm">{coAdmins.length} co-admin(s)</span>
                 </div>
-                <p className="text-sm text-slate-600 mt-1">Only you, the owner, can assign or remove co-admins. A co-admin gets full Admin Dashboard access — payments, products, students, notifications and more — but cannot assign/remove co-admins or change the owner.</p>
+                <p className="text-sm text-slate-600 mt-1">Only you, the owner, can assign or remove co-admins. A co-admin gets limited Admin Dashboard access — payments, products, students, notifications and more — but cannot assign/remove co-admins, change the owner, change security settings or read the audit log.</p>
                 {coAdminNeedsMigration && (
                   <div className="mt-4 bg-amber-50 border border-amber-200 text-amber-900 rounded-3xl p-4 text-sm font-semibold">
                     ⚠️ Owner: run <code>supabase/migrations/0014_co_admin.sql</code> in the Supabase SQL Editor first. Assign/remove stays blocked by the database until then.
@@ -4123,7 +4176,7 @@ export default function App() {
                     <table className="w-full text-xs sm:text-sm">
                       <thead><tr className="text-left text-slate-500"><th className="py-2 pr-3">Action</th><th className="py-2 px-2">👑 Owner</th><th className="py-2 px-2">🛡️ Co-Admin</th><th className="py-2 px-2">🎓 Student</th></tr></thead>
                       <tbody className="[&_td]:py-2.5 [&_td]:px-2 [&_tr]:border-t [&_tr]:border-violet-50 font-semibold">
-                        {[['Open Admin Dashboard','✅','✅','❌'],['Approve / reject manual UPI payments','✅','✅','❌'],['Add / edit products, bundles & coupons','✅','✅','❌'],['Manage students, quiz, doubts & notifications','✅','✅','❌'],['Support messages & payment CSV export','✅','❌','❌'],['Assign / remove co-admins','✅','❌','❌'],['Change owner admin','✅','❌','❌'],['Buy notes & view purchased files','✅','✅','✅']].map(row=>(
+                        {[['Open Admin Dashboard','✅','✅','❌'],['Approve / reject manual UPI payments','✅','✅','❌'],['Add / edit products, bundles & coupons','✅','✅','❌'],['Manage students, quiz, doubts & notifications','✅','✅','❌'],['Support messages & payment CSV export','✅','❌','❌'],['Assign / remove co-admins','✅','❌','❌'],['Change owner admin','✅','❌','❌'],['Security settings & audit log','✅','❌','❌'],['Read Admin Security Policy','✅','✅','❌'],['Buy notes & view purchased files','✅','✅','✅']].map(row=>(
                           <tr key={row[0]}><td className="pr-3">{row[0]}</td><td>{row[1]}</td><td>{row[2]}</td><td>{row[3]}</td></tr>
                         ))}
                       </tbody>
@@ -4259,6 +4312,47 @@ export default function App() {
                 </div>
               </>)}
 
+
+              {adminTab === 'security' && (<>
+                <AdminSecurityPolicyContent isOwner={isOwner} />
+                {isOwner ? (
+                  <div className="bg-white rounded-[2rem] shadow-soft border border-violet-50 p-4 sm:p-6 mt-4">
+                    <div className="flex flex-wrap items-center gap-3">
+                      <div className="flex-1 min-w-0">
+                        <h4 className="font-black text-lg">🧾 Owner Audit Log</h4>
+                        <p className="text-sm text-slate-500 mt-1">Latest 100 logged payment reviews, co-admin changes and product publish/unpublish/delete actions. Only the owner can view this log.</p>
+                      </div>
+                      <button disabled={adminAuditLoading} onClick={loadAdminAuditLog} className="shrink-0 px-5 py-2.5 rounded-full bg-violet-100 text-violet-800 font-extrabold text-sm disabled:opacity-40">
+                        {adminAuditLoading ? 'Loading…' : '↻ Refresh Log'}
+                      </button>
+                    </div>
+                    {adminAuditError && <p className="mt-4 bg-amber-50 border border-amber-200 text-amber-900 rounded-2xl px-4 py-3 text-sm font-semibold">{adminAuditError}</p>}
+                    {!adminAuditError && adminAuditLoading && <p role="status" aria-live="polite" className="loading-state mt-4">Loading audit log…</p>}
+                    {!adminAuditError && !adminAuditLoading && !adminAuditLog.length && (
+                      <p className="mt-4 bg-violet-50 border border-violet-100 rounded-2xl px-4 py-3 text-sm font-semibold text-violet-900">No logged admin actions yet. New payment reviews, co-admin changes and product publish/unpublish/delete actions will appear here.</p>
+                    )}
+                    {!!adminAuditLog.length && (
+                      <div className="space-y-3 mt-4">
+                        {adminAuditLog.map(entry => (
+                          <article key={entry.id} className="border border-violet-50 rounded-3xl p-4 min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <b className="break-words [overflow-wrap:anywhere]">{entry.summary}</b>
+                              <span className="px-2.5 py-1 rounded-full bg-violet-100 text-violet-800 text-[11px] font-black">{entry.action.replaceAll('_', ' ').toUpperCase()}</span>
+                              <span className="ml-auto text-xs text-slate-500">{fmtDateTime(entry.created_at)}</span>
+                            </div>
+                            <p className="text-sm text-slate-600 mt-2 break-all">
+                              By {entry.actor_email || 'Unknown admin'} · {entry.actor_role === 'admin' ? 'Owner Admin' : 'Co-Admin'} · {entry.entity_type.replaceAll('_', ' ')} {entry.entity_id}
+                            </p>
+                          </article>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <p className="mt-4 bg-amber-50 border border-amber-200 text-amber-900 rounded-3xl p-4 text-sm font-semibold">🧾 The audit log and security settings are owner-only. Your key admin actions are recorded for the owner.</p>
+                )}
+              </>)}
+
               {adminTab === 'messages' && isOwner && (<>
                 <div className="flex flex-wrap items-center gap-3 mt-4"><h3 className="text-2xl font-black">✉️ Messages</h3><span className="px-3 py-1 rounded-full bg-amber-100 font-bold text-sm">{adminOverview.unread} unread</span></div>
                 <input value={messageSearch} onChange={e => setMessageSearch(e.target.value)} placeholder="🔍 Search name, email or message…" className="w-full border border-violet-100 rounded-full px-5 py-3 bg-white shadow-sm mt-4" />
@@ -4300,7 +4394,7 @@ export default function App() {
             <a href={TELEGRAM} target="_blank" rel="noreferrer">✈️ Telegram @StudyHubOwner</a>
           </span>
         </div>
-        <div className="text-center text-xs text-slate-400 pb-5">© {new Date().getFullYear()} StudyHub · <button onClick={() => navigate('privacy')} className="hover:text-violet-700">Privacy</button> · <button onClick={() => navigate('terms')} className="hover:text-violet-700">Terms</button> · Refund</div>
+        <div className="text-center text-xs text-slate-400 pb-5">© {new Date().getFullYear()} StudyHub · <button onClick={() => navigate('privacy')} className="hover:text-violet-700">Privacy &amp; Security</button> · <button onClick={() => navigate('terms')} className="hover:text-violet-700">Terms</button> · Refund</div>
       </footer>
 
       <a href={TELEGRAM} target="_blank" rel="noreferrer" aria-label="Telegram support" className="telegram-float fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom))] md:bottom-5 right-3 md:right-5 w-11 h-11 md:w-12 md:h-12 rounded-full bg-sky-500/95 text-white text-lg md:text-xl flex items-center justify-center shadow-soft z-40">✈️</a>
