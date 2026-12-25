@@ -1,8 +1,8 @@
 // Admin-triggered / scheduled Drive sync. Same logic as scripts/drive-sync.mjs.
-// Only the owner admin (studyhubowner@gmail.com) may trigger it manually;
+// Only the owner admin or an owner-assigned co-admin may trigger it manually;
 // schedule it daily with Supabase pg_cron + pg_net (see README), which calls
 // it with the service-role key — that path is accepted via x-sync-secret.
-import { cors, json, serviceClient, requireUser } from '../_shared/util.ts';
+import { cors, json, serviceClient, requireUser, isAdminUser } from '../_shared/util.ts';
 
 const FOLDERS = [
   { key: 'dbatu-1', id: '1CPd_YlMDRUDD1EKDbwWwHBk0axFU49lk', section: 'pyq', board: 'DBATU' },
@@ -56,7 +56,7 @@ Deno.serve(async (req) => {
   const scheduled = secret && req.headers.get('x-sync-secret') === secret;
   if (!scheduled) {
     const user = await requireUser(req);
-    if (!user || (user.email || '').toLowerCase() !== 'studyhubowner@gmail.com') {
+    if (!user || !(await isAdminUser(serviceClient(), user))) {
       return json({ error: 'Admin only' }, 403);
     }
   }

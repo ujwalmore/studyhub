@@ -411,3 +411,52 @@ button, a, [role="button"] { touch-action:manipulation; }
   .smart-search-pop { animation:none !important; }
   .reward-progress { transition:none !important; }
 }
+
+/* ---------- Preview-demo alignment layer ----------
+   Production now follows the StudyHub Preview demo layout system in
+   every section: app-style violet cards, pill controls, floating mobile
+   bottom navigation, consistent section headings and spacing. Real
+   Supabase data/features are unchanged; this is presentation only. */
+:root{
+  --demo-radius:1.75rem;
+  --demo-card-border:1px solid rgba(124,58,237,.12);
+  --demo-card-shadow:0 12px 36px rgba(76,29,149,.09),0 2px 10px rgba(76,29,149,.05);
+}
+.demo-main{padding-top:.25rem}
+.demo-main h2{color:#2e1065}
+html[data-theme="dark"] .demo-main h2{color:#ede9fe}
+.demo-main :where(.bg-white.rounded-3xl,.bg-white\/90.rounded-3xl,.bg-white\/95.rounded-3xl){
+  border:var(--demo-card-border);box-shadow:var(--demo-card-shadow);border-radius:var(--demo-radius);
+}
+.demo-main :where(input,select,textarea){border-radius:1rem}
+.demo-main :where(input[type="search"],input[placeholder*="Search"]){border-radius:999px}
+.demo-main :where(button){min-height:2.75rem}
+.demo-main :where(button.rounded-full){font-weight:800}
+.demo-auth :where(input){border-radius:1rem;min-height:3.5rem}
+.demo-auth :where(button){min-height:3rem}
+.app-shell>header{backdrop-filter:blur(18px);background:rgba(255,255,255,.92)}
+html[data-theme="dark"] .app-shell>header{background:rgba(30,20,64,.92)}
+/* Floating app-style bottom navigation like the demo (mobile only). */
+@media (max-width:767px){
+  .app-shell nav.bottom-nav{
+    left:.65rem;right:.65rem;bottom:calc(.55rem + env(safe-area-inset-bottom));
+    border:var(--demo-card-border);border-radius:1.6rem;
+    padding:.45rem .35rem calc(.45rem + env(safe-area-inset-bottom)*0);
+    box-shadow:0 18px 45px rgba(76,29,149,.20);
+  }
+  .app-shell nav.bottom-nav>button{border-radius:1.15rem;min-height:3.4rem}
+  .app-shell nav.bottom-nav>button[aria-current="page"]{background:linear-gradient(135deg,#ede9fe,#fae8ff)}
+  .app-shell>a.telegram-float{bottom:calc(6.4rem + env(safe-area-inset-bottom))!important}
+  .demo-main{padding-bottom:calc(12rem + env(safe-area-inset-bottom))!important}
+}
+@media (min-width:768px){
+  .demo-main{padding-left:1.5rem;padding-right:1.5rem}
+  .demo-main :where(.grid){gap:1.1rem}
+}
+/* Admin tabs + tables match demo pill/table treatment. */
+.demo-main [role="tablist"]{scrollbar-width:none}
+.demo-main table{border-collapse:collapse}
+.demo-main table th{font-size:.72rem;letter-spacing:.06em;text-transform:uppercase}
+@media (prefers-reduced-motion:reduce){
+  .app-shell nav.bottom-nav>button{transition:none!important}
+}

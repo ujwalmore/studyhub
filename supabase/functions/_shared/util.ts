@@ -52,3 +52,15 @@ export async function grantAccess(db: ReturnType<typeof serviceClient>, orderId:
   await db.from('orders').update({ status: 'paid', razorpay_payment_id: paymentId, paid_at: new Date().toISOString() }).eq('id', orderId);
   return order;
 }
+
+// Owner (role=admin + owner email) or owner-assigned co-admin
+// (role=co_admin), unless suspended. Mirrors public.is_admin() in
+// migration 0014_co_admin.sql. Students can never self-assign either role.
+export async function isAdminUser(db: ReturnType<typeof serviceClient>, user: { id: string; email?: string | null }) {
+  if ((user.email || '').toLowerCase() === 'studyhubowner@gmail.com') {
+    const { data } = await db.from('profiles').select('role,suspended').eq('id', user.id).maybeSingle();
+    return !data || (data.role === 'admin' && !data.suspended);
+  }
+  const { data } = await db.from('profiles').select('role,suspended').eq('id', user.id).maybeSingle();
+  return data?.role === 'co_admin' && !data.suspended;
+}

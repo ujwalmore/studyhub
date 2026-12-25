@@ -1,7 +1,8 @@
 # StudyHub — Production Deployment (Step 3)
 
 Premium study-materials store for MSBTE Diploma & DBATU BTech students:
-8 products, 3 bundles, STUDY20 coupon, student accounts, owner-only admin,
+8 products, 3 bundles, STUDY20 coupon, student accounts, owner admin +
+owner-assigned co-admins,
 view-only paid files with buyer-email watermark, manual UPI QR payments with
 admin approval (Razorpay code dormant for later), and a
 free library (PYQ Papers · Study Notes · Micro Projects, with live counts
@@ -104,12 +105,26 @@ settings yourself. **Never send secret keys in chat or commit them to GitHub.**
    streak/referral UI falls back to on-device data until 0013 runs.
    Coupon rewards at 3/5/10 referred friends are requested by the student
    and verified/sent by admin — no discount coupon is auto-created.
+3l. **SQL Editor** → paste and run
+   `supabase/migrations/0014_co_admin.sql`
+   (owner-assigned co-admins: adds the `co_admin` role, `is_owner()` /
+   `is_co_admin()` / updated `is_admin()`, and owner-only
+   `assign_co_admin(email)` / `remove_co_admin(email)` / `list_co_admins()`
+   RPCs. Run this before deploying the Team-tab frontend; until it runs,
+   assign/remove is blocked and the owner sees a migration reminder.)
+3m. **SQL Editor** → paste and run
+   `supabase/migrations/0015_admin_table_grants.sql`
+   (repairs “permission denied for table products” when admin saves a
+   product: re-asserts table GRANTs + admin RLS policies for
+   products/bundles/bundle_products/coupons/resources and related admin
+   tables. Authenticated CRUD is still RLS-limited to admin writes; anon
+   gets no catalogue/admin writes. Safe to re-run.)
 4. **Authentication → Providers → Email**: enable. Keep “Confirm email” ON.
 5. **Project Settings → API**: copy **Project URL** and **anon public key**
    (frontend) and **service_role key** (server secret — never expose).
 6. Create your admin account: sign up on the deployed site (step 4) with
    **studyhubowner@gmail.com** — the database trigger makes only this email
-   admin; students can never self-assign admin.
+   the owner admin; students can never self-assign admin or co-admin.
 
 ## 2. Supabase — Edge Functions + secrets
 Install the CLI (`npm i -g supabase`), then from this folder:
@@ -147,7 +162,7 @@ Razorpay is paused. Checkout is manual:
    `pending_approval`.
 3. Student sees “Payment submitted — waiting admin approval” and the order
    status under **My Profile → My Orders & Payments**. My Profile also shows the student's details, stats and purchased notes/projects.
-4. Admin (only `studyhubowner@gmail.com`) opens **Admin → Payments**,
+4. Admin (owner, or a co-admin assigned by the owner) opens **Admin → Payments**,
    verifies UTR + amount in the PhonePe/UPI app, views the screenshot
    (signed URL), then **Approve & Unlock** or **Reject**.
    `review_manual_payment` is atomic and double-approve-proof; approval
@@ -155,9 +170,12 @@ Razorpay is paused. Checkout is manual:
    nothing. Payments can be searched/filtered by status and exported to CSV.
 
 ### Admin dashboard
-Only `studyhubowner@gmail.com` sees the Admin UI, and every write is still
-enforced server-side by RLS / admin RPCs — students cannot access admin data
-or suspend anyone. Tabs:
+The owner (`studyhubowner@gmail.com`) and co-admins assigned by the owner
+see the Admin UI, and every write is still enforced server-side by RLS /
+admin RPCs — students cannot access admin data or suspend anyone. A co-admin
+gets the full dashboard/actions below, but only the owner sees **Team** and
+can assign/remove co-admins; co-admins cannot change roles, suspend the
+owner/co-admins, or change the owner. Tabs:
 - **Overview:** approved revenue, pending payments, orders, students,
   products, free-resource counts by section, bundles/coupons/messages,
   recent payments/orders, and warnings for published products with no
@@ -174,6 +192,9 @@ or suspend anyone. Tabs:
   paid spend, email/WhatsApp links, suspend/unsuspend via admin RPC.
 - **Resources:** PYQ/Notes/Micro counts, **Run Drive Sync** button (invokes
   the `drive-sync` Edge Function as admin) and last sync runs/errors.
+- **Team (owner only):** assign a co-admin by an existing student account
+  email, list current co-admins, and remove co-admin access (the account
+  becomes a normal student again). The student must sign up first.
 - **Notifications:** send an announcement to **all students** or to one
   searched/selected student, with optional link; history and delete.
   Students see unread badge + bell panel, mark read / mark all read
@@ -312,8 +333,10 @@ you can preview the design before connecting accounts.
   access is granted; granting is idempotent (no double sales).
 - Orders/purchases can only be written by Edge Functions (service role);
   RLS lets students read only their own rows.
-- Only `studyhubowner@gmail.com` can be admin — enforced by a database
-  trigger, RLS policies, and the Drive-sync function.
+- Only `studyhubowner@gmail.com` can be the owner admin, and only the owner
+  can assign/remove co-admins — enforced by database triggers, owner-only
+  RPCs, RLS policies, and the Drive-sync/viewer Edge Functions. Students and
+  co-admins have no direct role-update grant, so nobody can self-assign.
 - Paid files: private bucket, 60-second signed URLs after a purchase check,
   buyer-email watermark, save/print blocking. See `docs/VIEWER.md`.
 

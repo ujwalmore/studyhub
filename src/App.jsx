@@ -207,6 +207,9 @@ export default function App() {
   const [adminStats, setAdminStats] = useState(null);
   const [adminOrders, setAdminOrders] = useState([]);
   const [adminStudents, setAdminStudents] = useState([]);
+  const [coAdmins, setCoAdmins] = useState([]);
+  const [coAdminEmail, setCoAdminEmail] = useState('');
+  const [coAdminNeedsMigration, setCoAdminNeedsMigration] = useState(false);
   const [adminProducts, setAdminProducts] = useState([]);
   const [adminBundles, setAdminBundles] = useState([]);
   const [adminBundleProducts, setAdminBundleProducts] = useState([]);
@@ -352,7 +355,9 @@ export default function App() {
     return () => window.removeEventListener('popstate', onPop);
   }, []);
 
-  const isAdmin = user?.email?.toLowerCase() === ADMIN_EMAIL;
+  const isOwner = user?.email?.toLowerCase() === ADMIN_EMAIL;
+  const isCoAdmin = !!user && profile?.id === user.id && profile?.role === 'co_admin' && !profile?.suspended;
+  const isAdmin = isOwner || isCoAdmin;
 
   useEffect(() => { localStorage.setItem('sh_cart', JSON.stringify(cart)); }, [cart]);
   useEffect(() => { localStorage.setItem('sh_dark', darkMode ? '1' : '0'); document.documentElement.dataset.theme = darkMode ? 'dark' : 'light'; }, [darkMode]);
@@ -840,7 +845,7 @@ export default function App() {
           .eq('id', user.id).maybeSingle());
       } else setProfileNeedsMigration(false);
     } else { setProfileExtraNeedsMigration(false); setProfileNeedsMigration(false); }
-    const prof = { ...(data || { email: user.email, role: isAdmin ? 'admin' : 'student', created_at: user.created_at }),
+    const prof = { ...(data || { email: user.email, role: isOwner ? 'admin' : 'student', created_at: user.created_at }),
       full_name: data?.full_name || user.user_metadata?.full_name || '',
       course: data?.course || localExtra.course || '', university: data?.university || localExtra.university || '',
       avatar_url: data?.avatar_url || localExtra.avatarUrl || '',
@@ -988,6 +993,22 @@ export default function App() {
           .order('created_at', { ascending: false }).limit(1000);
       }
       take('Students', studentsRes, setAdminStudents);
+      if (isOwner) {
+        const coAdminsRes = await supabase.rpc('list_co_admins');
+        if (coAdminsRes.error) {
+          setCoAdminNeedsMigration(/list_co_admins|function|schema cache/i.test(coAdminsRes.error.message || ''));
+          setCoAdmins((studentsRes.data || []).filter(x => x.role === 'co_admin'));
+          if (!/list_co_admins|function|schema cache/i.test(coAdminsRes.error.message || '')) {
+            errors.push(`Co-admins: ${coAdminsRes.error.message}`);
+          }
+        } else {
+          setCoAdminNeedsMigration(false);
+          setCoAdmins(coAdminsRes.data || []);
+        }
+      } else {
+        setCoAdmins([]);
+        setCoAdminNeedsMigration(false);
+      }
 
       // Exact resource counts by section (also works before 0007).
       const countPairs = await Promise.all(resourceSections.map(async sec => {
@@ -1005,8 +1026,9 @@ export default function App() {
   const loadAdminPayments = loadAdminDashboard;
   useEffect(() => { if (page === 'account' || page === 'downloads') loadAccountData(); }, [page, user]);
   useEffect(() => { if (user) loadProfile(); else { setProfile(null); setMyOrders([]); setMyPurchases([]); } }, [user?.id]);
-  useEffect(() => { if (page === 'admin' && isAdmin) loadAdminDashboard(); }, [page, user?.id]);
-  useEffect(() => { if (page === 'admin' && adminTab === 'notifications' && isAdmin) loadAdminNotifications(); }, [page, adminTab, user?.id]);
+  useEffect(() => { if (page === 'admin' && isAdmin) loadAdminDashboard(); }, [page, user?.id, profile?.role, profile?.suspended]);
+  useEffect(() => { if (page === 'admin' && adminTab === 'notifications' && isAdmin) loadAdminNotifications(); }, [page, adminTab, user?.id, profile?.role, profile?.suspended]);
+  useEffect(() => { if (!isOwner && adminTab === 'team') setAdminTab('overview'); }, [isOwner, adminTab]);
   useEffect(() => { if (user && ['login', 'signup', 'forgot'].includes(page)) setPage('home'); }, [user?.id, page]);
 
   const paidProducts = products.filter(p => p.published !== false && Number(p.price) > 0);
@@ -1672,7 +1694,7 @@ export default function App() {
     revenue: Number(adminStats?.revenueApproved ?? fallbackRevenue),
     pending: Number(adminStats?.pendingPayments ?? adminPayments.filter(p => p.status === 'pending').length),
     orders: Number(adminStats?.orders ?? adminOrders.length),
-    students: Number(adminStats?.students ?? adminStudents.filter(x => x.role !== 'admin').length),
+    students: Number(adminStats?.students ?? adminStudents.filter(x => x.role === 'student').length),
     products: Number(adminStats?.products ?? adminProducts.length),
     publishedProducts: Number(adminStats?.publishedProducts ?? adminProducts.filter(x => x.published).length),
     noFile: Number(adminStats?.productsWithoutFile ?? adminProducts.filter(x => x.published && !String(x.file_path || '').trim()).length),
@@ -1907,6 +1929,44 @@ export default function App() {
     loadAdminDashboard();
   }
 
+  async function assignCoAdmin(e) {
+    e.preventDefault();
+    if (!supabase || !isOwner || adminBusy) return;
+    const email = coAdminEmail.trim().toLowerCase();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+      setMsg('Enter the existing student account email to make co-admin.');
+      return;
+    }
+    if (email === ADMIN_EMAIL) { setMsg('You are already the main admin.'); return; }
+    if (!window.confirm(`Make ${email} a co-admin? They will get full Admin Dashboard access, but cannot assign/remove co-admins or change the owner.`)) return;
+    setAdminBusy('co-admin-assign');
+    const { data, error } = await supabase.rpc('assign_co_admin', { p_email: email });
+    setAdminBusy('');
+    if (error) {
+      if (/assign_co_admin|function|schema cache/i.test(error.message || '')) setCoAdminNeedsMigration(true);
+      setMsg(friendlyError(error, 'Could not assign co-admin.', true));
+      return;
+    }
+    setCoAdminEmail('');
+    setMsg(data?.alreadyCoAdmin ? `🛡️ ${email} is already a co-admin.` : `🛡️ ${email} is now a co-admin. They should refresh / log in again to see Admin Dashboard.`);
+    loadAdminDashboard();
+  }
+
+  async function removeCoAdmin(coAdmin) {
+    if (!supabase || !isOwner || adminBusy) return;
+    if (!window.confirm(`Remove co-admin access from ${coAdmin.email}? Their account will become a normal student account.`)) return;
+    setAdminBusy(`co-admin-remove-${coAdmin.id}`);
+    const { error } = await supabase.rpc('remove_co_admin', { p_email: coAdmin.email });
+    setAdminBusy('');
+    if (error) {
+      if (/remove_co_admin|function|schema cache/i.test(error.message || '')) setCoAdminNeedsMigration(true);
+      setMsg(friendlyError(error, 'Could not remove co-admin.', true));
+      return;
+    }
+    setMsg(`✅ Co-admin access removed from ${coAdmin.email}.`);
+    loadAdminDashboard();
+  }
+
   async function runDriveSync() {
     if (!supabase || !isAdmin || adminBusy) return;
     if (!window.confirm('Run Drive sync now? It imports/updates PYQ, Notes and Micro Project metadata without duplicates.')) return;
@@ -2021,7 +2081,7 @@ export default function App() {
       <div className="min-h-screen w-full overflow-x-hidden bg-[linear-gradient(165deg,#ffffff_0%,#f5f3ff_45%,#e9e4ff_100%)] relative">
         <div aria-hidden="true" className="auth-blob absolute -top-24 -right-24 w-72 h-72 rounded-full bg-gradient-to-br from-violet-300/70 to-fuchsia-300/50 blur-2xl" />
         <div aria-hidden="true" className="auth-blob auth-blob-delay absolute -bottom-32 -left-24 w-80 h-80 rounded-full bg-gradient-to-tr from-indigo-200/70 to-violet-300/40 blur-2xl" />
-        <main key={authPage} id="main-content" className="page-enter relative w-full max-w-md min-w-0 mx-auto px-4 sm:px-5 pt-6 pb-[calc(2.5rem+env(safe-area-inset-bottom))] min-h-[100dvh] flex flex-col">
+        <main key={authPage} id="main-content" className="demo-auth page-enter relative w-full max-w-md min-w-0 mx-auto px-4 sm:px-5 pt-6 pb-[calc(2.5rem+env(safe-area-inset-bottom))] min-h-[100dvh] flex flex-col">
           <button aria-label="Back" onClick={() => authPage === 'login' ? setMsg('Please log in or create an account to access StudyHub material.') : navigate('login')}
             className="w-11 h-11 rounded-full bg-white shadow-sm font-black text-xl self-start">←</button>
 
@@ -2183,7 +2243,7 @@ export default function App() {
       {msg && <div className="w-full max-w-none lg:max-w-6xl mx-auto px-4 mt-4"><div role="status" aria-live="polite" className="max-w-full min-w-0 break-words [overflow-wrap:anywhere] bg-violet-50 border border-violet-200 rounded-2xl px-4 py-3 font-semibold">{msg}<button type="button" aria-label="Dismiss message" className="float-right" onClick={() => setMsg('')}>✕</button></div></div>}
       {isAdmin && !isConfigured && <div className="w-full max-w-none lg:max-w-6xl mx-auto px-4 mt-3 text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-2xl px-4 py-2">Demo mode — seed catalog shown. Add Supabase keys (see README) for live data, login and payments.</div>}
 
-      <main key={`${page}-${page === 'library' ? section : ''}`} id="main-content" className="page-enter w-full max-w-none lg:max-w-6xl min-w-0 mx-auto px-4 pb-[calc(10.75rem+env(safe-area-inset-bottom))] md:pb-24 overflow-x-hidden">
+      <main key={`${page}-${page === 'library' ? section : ''}`} id="main-content" className="demo-main page-enter w-full max-w-none lg:max-w-6xl min-w-0 mx-auto px-4 pb-[calc(10.75rem+env(safe-area-inset-bottom))] md:pb-24 overflow-x-hidden">
         {page !== 'home' && !['library', 'account', 'downloads', 'settings'].includes(page) && (
           <div className="flex items-center gap-2 sm:gap-3 pt-3 md:pt-4 min-w-0">
             <button onClick={goBack} aria-label="Back" className="w-10 h-10 shrink-0 rounded-full bg-white shadow-sm font-black text-lg">←</button>
@@ -3043,7 +3103,7 @@ export default function App() {
               <div className="text-slate-500 break-words [overflow-wrap:anywhere]">{profile?.university || 'Add your university / board below'}</div>
               <div className="text-sm text-slate-500 mt-1 flex flex-wrap justify-center gap-x-2 gap-y-1"><span className="min-w-0 break-all">📧 {user.email}</span><span aria-hidden="true">·</span><span className="whitespace-nowrap">📱 {profile?.phone || 'Phone not added'}</span><span aria-hidden="true">·</span><span className="whitespace-nowrap">🗓️ Member since {fmtDate(profile?.created_at || user.created_at)}</span></div>
               <div className="mt-3 flex flex-wrap justify-center gap-2">
-                <span className="px-6 py-2 rounded-full bg-gradient-to-r from-violet-800 to-violet-600 text-white font-extrabold">{(profile?.role || (isAdmin ? 'admin' : 'student')) === 'admin' ? '👑 Admin' : '🎓 Student'}</span>
+                <span className="px-6 py-2 rounded-full bg-gradient-to-r from-violet-800 to-violet-600 text-white font-extrabold">{isOwner || profile?.role === 'admin' ? '👑 Owner Admin' : profile?.role === 'co_admin' ? '🛡️ Co-Admin' : '🎓 Student'}</span>
                 <span className={`px-4 py-2 rounded-full text-sm font-extrabold ${profile?.suspended ? 'bg-pink-100 text-pink-700' : 'bg-emerald-100 text-emerald-700'}`}>{profile?.suspended ? '⛔ Suspended' : '✅ Active'}</span>
               </div>
               {profile?.suspended && <p className="mt-3 text-sm font-semibold bg-pink-50 rounded-2xl px-4 py-2">Your account is suspended. Please contact support on Telegram @StudyHubOwner.</p>}
@@ -3304,7 +3364,7 @@ export default function App() {
             <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-3 min-w-0">
               <div className="flex-1 min-w-0">
                 <h2 className="text-3xl sm:text-4xl font-black text-violet-950 leading-tight">👑 Admin Dashboard</h2>
-                <p className="text-sm text-slate-600 mt-1">Owner only · {ADMIN_EMAIL} · Manual UPI approval, catalogue, students, resources and support in one place.</p>
+                <p className="text-sm text-slate-600 mt-1">{isOwner ? '👑 Owner Admin' : '🛡️ Co-Admin'} · Manual UPI approval, catalogue, students, resources and support in one place.{isCoAdmin ? ' Team/co-admin management is owner-only.' : ''}</p>
               </div>
               {isAdmin && <button disabled={adminLoading} onClick={loadAdminDashboard} className="self-start sm:self-auto sm:ml-auto shrink-0 whitespace-nowrap px-5 py-2.5 rounded-full bg-violet-700 text-white font-extrabold shadow-soft disabled:opacity-40">{adminLoading ? 'Refreshing…' : '↻ Refresh All'}</button>}
             </div>
@@ -3322,7 +3382,7 @@ export default function App() {
                 {[
                   ['overview', '📊 Overview'], ['payments', `💸 Payments${adminOverview.pending ? ` (${adminOverview.pending})` : ''}`],
                   ['products', '📦 Products'], ['bundles', '🎒 Bundles'], ['coupons', '🏷️ Coupons'],
-                  ['students', '🎓 Students'], ['resources', '📚 Resources'], ['quiz', '🎯 Quiz'], ['doubts', '🙋 Doubts'], ['notifications', '🔔 Notifications'], ['messages', `✉️ Messages${adminOverview.unread ? ` (${adminOverview.unread})` : ''}`],
+                  ['students', '🎓 Students'], ['resources', '📚 Resources'], ['quiz', '🎯 Quiz'], ['doubts', '🙋 Doubts'], ['notifications', '🔔 Notifications'], ['messages', `✉️ Messages${adminOverview.unread ? ` (${adminOverview.unread})` : ''}`], ...(isOwner ? [['team', `🛡️ Team${coAdmins.length ? ` (${coAdmins.length})` : ''}`]] : []),
                 ].map(([key, label]) => (
                   <button key={key} role="tab" aria-selected={adminTab === key} onClick={() => setAdminTab(key)}
                     className={`shrink-0 whitespace-nowrap px-4 sm:px-5 py-2.5 rounded-full font-extrabold text-sm shadow-sm ${adminTab === key ? 'bg-gradient-to-r from-violet-800 to-fuchsia-600 text-white' : 'bg-white text-violet-900 border border-violet-100'}`}>
@@ -3576,19 +3636,20 @@ export default function App() {
               </>)}
 
               {adminTab === 'students' && (<>
-                <div className="flex flex-wrap items-center gap-3 mt-4"><h3 className="text-2xl font-black">🎓 Students</h3><span className="px-3 py-1 rounded-full bg-violet-100 font-bold text-sm">{adminStudents.filter(x => x.role !== 'admin').length} student(s)</span></div>
+                <div className="flex flex-wrap items-center gap-3 mt-4"><h3 className="text-2xl font-black">🎓 Students</h3><span className="px-3 py-1 rounded-full bg-violet-100 font-bold text-sm">{adminStudents.filter(x => x.role === 'student').length} student(s)</span></div>
                 <input value={studentSearch} onChange={e => setStudentSearch(e.target.value)} placeholder="🔍 Search name, email, phone, course or university…" className="w-full border border-violet-100 rounded-full px-5 py-3 bg-white shadow-sm mt-4" />
                 <p className="text-sm font-semibold text-slate-500 mt-3">Showing {filteredAdminStudents.length} of {adminStudents.length} account(s). Suspension blocks new manual-payment submissions after migration 0007.</p>
                 <div className="space-y-3 mt-3">
                   {filteredAdminStudents.map(student => {
                     const stats = studentOrderStats[student.id] || { orders: 0, spent: 0 };
-                    const isOwner = student.role === 'admin' || student.email?.toLowerCase() === ADMIN_EMAIL;
+                    const studentIsOwner = student.role === 'admin' || student.email?.toLowerCase() === ADMIN_EMAIL;
+                    const studentIsCoAdmin = student.role === 'co_admin';
                     return (
                       <div key={student.id} className="bg-white rounded-3xl p-5 shadow-soft min-w-0 overflow-hidden">
                         <div className="flex flex-wrap items-start gap-3">
                           <div className="w-12 h-12 rounded-full bg-gradient-to-br from-violet-500 to-indigo-700 text-white flex items-center justify-center font-black shrink-0">{initialsOf(student.full_name, student.email)}</div>
                           <div className="flex-1 min-w-0">
-                            <div className="flex flex-wrap items-center gap-2"><b className="text-lg break-words [overflow-wrap:anywhere]">{student.full_name || student.email}</b><span className={`px-2.5 py-1 rounded-full text-[11px] font-black ${isOwner ? 'bg-amber-100' : student.suspended ? 'bg-pink-100 text-pink-700' : 'bg-emerald-100'}`}>{isOwner ? '👑 ADMIN' : student.suspended ? '⛔ SUSPENDED' : '✅ ACTIVE'}</span></div>
+                            <div className="flex flex-wrap items-center gap-2"><b className="text-lg break-words [overflow-wrap:anywhere]">{student.full_name || student.email}</b><span className={`px-2.5 py-1 rounded-full text-[11px] font-black ${studentIsOwner ? 'bg-amber-100' : studentIsCoAdmin ? 'bg-violet-100 text-violet-800' : student.suspended ? 'bg-pink-100 text-pink-700' : 'bg-emerald-100'}`}>{studentIsOwner ? '👑 OWNER ADMIN' : studentIsCoAdmin ? '🛡️ CO-ADMIN' : student.suspended ? '⛔ SUSPENDED' : '✅ ACTIVE'}</span></div>
                             <div className="text-sm text-slate-600 mt-1 break-words [overflow-wrap:anywhere]">
                               {student.email}{student.phone ? ` · ${student.phone}` : ''}<br />
                               {[student.course, student.university].filter(Boolean).join(' · ') || 'Course/university not added'} · Joined {fmtDate(student.created_at)}<br />
@@ -3599,7 +3660,7 @@ export default function App() {
                         <div className="flex flex-wrap gap-2 mt-3">
                           <a className="px-4 py-2 rounded-full bg-violet-100 font-bold text-sm" href={`mailto:${student.email}`}>✉️ Email</a>
                           {student.phone && <a className="px-4 py-2 rounded-full bg-emerald-100 text-emerald-800 font-bold text-sm" href={`https://wa.me/${String(student.phone).replace(/\D/g, '')}`} target="_blank" rel="noreferrer">💬 WhatsApp</a>}
-                          {!isOwner && (
+                          {!studentIsOwner && !studentIsCoAdmin && (
                             <button disabled={adminBusy === `student-${student.id}`} onClick={() => setStudentSuspended(student, !student.suspended)}
                               className={`px-4 py-2 rounded-full font-extrabold text-sm disabled:opacity-40 ${student.suspended ? 'bg-emerald-600 text-white' : 'bg-pink-600 text-white'}`}>
                               {student.suspended ? '✅ Unsuspend' : '⛔ Suspend'}
@@ -3610,6 +3671,70 @@ export default function App() {
                     );
                   })}
                   {!filteredAdminStudents.length && <p className="bg-white rounded-3xl p-6 shadow-soft text-slate-500">No students match your search.</p>}
+                </div>
+              </>)}
+
+              {adminTab === 'team' && isOwner && (<>
+                <div className="flex flex-wrap items-center gap-3 mt-4">
+                  <h3 className="text-2xl font-black">🛡️ Team / Co-Admins</h3>
+                  <span className="px-3 py-1 rounded-full bg-violet-100 font-bold text-sm">{coAdmins.length} co-admin(s)</span>
+                </div>
+                <p className="text-sm text-slate-600 mt-1">Only you, the owner, can assign or remove co-admins. A co-admin gets full Admin Dashboard access — payments, products, students, notifications and more — but cannot assign/remove co-admins or change the owner.</p>
+                {coAdminNeedsMigration && (
+                  <div className="mt-4 bg-amber-50 border border-amber-200 text-amber-900 rounded-3xl p-4 text-sm font-semibold">
+                    ⚠️ Owner: run <code>supabase/migrations/0014_co_admin.sql</code> in the Supabase SQL Editor first. Assign/remove stays blocked by the database until then.
+                  </div>
+                )}
+                <form onSubmit={assignCoAdmin} className="bg-white rounded-[2rem] shadow-soft p-4 sm:p-6 mt-4">
+                  <h4 className="font-black text-lg">Assign Co-Admin</h4>
+                  <p className="text-sm text-slate-500 mt-1">The person must first create a normal StudyHub account. Enter that existing account email:</p>
+                  <div className="flex flex-col sm:flex-row gap-3 mt-3">
+                    <input type="email" required value={coAdminEmail} onChange={e => setCoAdminEmail(e.target.value)} placeholder="student@example.com" autoComplete="email" className="flex-1 min-w-0 border border-violet-100 rounded-full px-5 py-3 bg-white shadow-sm" />
+                    <button disabled={adminBusy === 'co-admin-assign'} className="shrink-0 px-6 py-3 rounded-full bg-gradient-to-r from-violet-800 to-fuchsia-600 text-white font-black disabled:opacity-40">
+                      {adminBusy === 'co-admin-assign' ? 'Assigning…' : '🛡️ Make Co-Admin'}
+                    </button>
+                  </div>
+                </form>
+                <div className="bg-white rounded-[2rem] shadow-soft p-4 sm:p-6 mt-4">
+                  <h4 className="font-black text-lg">Current Team</h4>
+                  <div className="space-y-3 mt-3">
+                    <div className="border border-amber-100 bg-amber-50 rounded-3xl p-4 flex flex-wrap items-center gap-3 min-w-0">
+                      <div className="w-12 h-12 rounded-full bg-gradient-to-br from-amber-400 to-orange-600 text-white flex items-center justify-center font-black shrink-0">👑</div>
+                      <div className="flex-1 min-w-0">
+                        <b className="break-words [overflow-wrap:anywhere]">{profile?.full_name || 'StudyHub Owner'}</b>
+                        <span className="ml-2 px-2.5 py-1 rounded-full bg-amber-100 text-[11px] font-black">👑 OWNER ADMIN</span>
+                        <div className="text-sm text-slate-600 break-all">{ADMIN_EMAIL}</div>
+                      </div>
+                    </div>
+                    {coAdmins.map(coAdmin => (
+                      <div key={coAdmin.id} className="border border-violet-50 rounded-3xl p-4 flex flex-wrap items-center gap-3 min-w-0">
+                        <div className="w-12 h-12 rounded-full bg-gradient-to-br from-violet-500 to-indigo-700 text-white flex items-center justify-center font-black shrink-0">{initialsOf(coAdmin.full_name, coAdmin.email)}</div>
+                        <div className="flex-1 min-w-0">
+                          <b className="break-words [overflow-wrap:anywhere]">{coAdmin.full_name || coAdmin.email}</b>
+                          <span className="ml-2 px-2.5 py-1 rounded-full bg-violet-100 text-violet-800 text-[11px] font-black">🛡️ CO-ADMIN</span>
+                          <div className="text-sm text-slate-600 break-all">{coAdmin.email}{coAdmin.phone ? ` · ${coAdmin.phone}` : ''} · Joined {fmtDate(coAdmin.created_at)}</div>
+                        </div>
+                        <button disabled={adminBusy === `co-admin-remove-${coAdmin.id}`} onClick={() => removeCoAdmin(coAdmin)} className="shrink-0 px-4 py-2.5 rounded-full bg-pink-100 text-pink-700 font-extrabold text-sm disabled:opacity-40">
+                          {adminBusy === `co-admin-remove-${coAdmin.id}` ? 'Removing…' : 'Remove Co-Admin'}
+                        </button>
+                      </div>
+                    ))}
+                    {!coAdmins.length && <p className="text-slate-500">No co-admins yet. Assign one using an existing student account email above.</p>}
+                  </div>
+                </div>
+                <div className="bg-white rounded-[2rem] shadow-soft p-4 sm:p-6 mt-4 overflow-hidden">
+                  <h4 className="font-black text-lg">Who Can Do What</h4>
+                  <p className="text-sm text-slate-500 mt-1">Same permissions as the demo preview, enforced by the database in production.</p>
+                  <div className="overflow-x-auto no-scrollbar mt-4 -mx-1 px-1">
+                    <table className="w-full min-w-[34rem] text-sm">
+                      <thead><tr className="text-left text-slate-500"><th className="py-2 pr-3">Action</th><th className="py-2 px-2">👑 Owner</th><th className="py-2 px-2">🛡️ Co-Admin</th><th className="py-2 px-2">🎓 Student</th></tr></thead>
+                      <tbody className="[&_td]:py-2.5 [&_td]:px-2 [&_tr]:border-t [&_tr]:border-violet-50 font-semibold">
+                        {[['Open Admin Dashboard','✅','✅','❌'],['Approve / reject manual UPI payments','✅','✅','❌'],['Add / edit products, bundles & coupons','✅','✅','❌'],['Manage students, quiz, doubts & notifications','✅','✅','❌'],['Assign / remove co-admins','✅','❌','❌'],['Change owner admin','✅','❌','❌'],['Buy notes & view purchased files','✅','✅','✅']].map(row=>(
+                          <tr key={row[0]}><td className="pr-3">{row[0]}</td><td>{row[1]}</td><td>{row[2]}</td><td>{row[3]}</td></tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
               </>)}
 
@@ -3658,7 +3783,7 @@ export default function App() {
                       📣 All students
                     </label>
                     <label className={`rounded-2xl border p-4 font-extrabold cursor-pointer ${notifForm.recipient !== 'all' ? 'border-violet-600 bg-violet-50' : 'border-violet-100'}`}>
-                      <input type="radio" name="notif-recipient" className="mr-2" checked={notifForm.recipient !== 'all'} onChange={() => setNotifForm({ ...notifForm, recipient: adminStudents.find(x => x.role !== 'admin')?.id || '' })} />
+                      <input type="radio" name="notif-recipient" className="mr-2" checked={notifForm.recipient !== 'all'} onChange={() => setNotifForm({ ...notifForm, recipient: adminStudents.find(x => x.role === 'student')?.id || '' })} />
                       👤 Individual student
                     </label>
                   </div>
@@ -3666,7 +3791,7 @@ export default function App() {
                     <input value={notifForm.studentSearch} onChange={e => setNotifForm({ ...notifForm, studentSearch: e.target.value })} placeholder="Search student by name, email, phone or course…" className="w-full border rounded-full px-4 py-3" />
                     <select required value={notifForm.recipient} onChange={e => setNotifForm({ ...notifForm, recipient: e.target.value })} className="w-full border rounded-full px-4 py-3 bg-white font-semibold">
                       <option value="">Select student…</option>
-                      {adminStudents.filter(x => x.role !== 'admin' && `${x.full_name || ''} ${x.email} ${x.phone || ''} ${x.course || ''}`.toLowerCase().includes(notifForm.studentSearch.toLowerCase()))
+                      {adminStudents.filter(x => x.role === 'student' && `${x.full_name || ''} ${x.email} ${x.phone || ''} ${x.course || ''}`.toLowerCase().includes(notifForm.studentSearch.toLowerCase()))
                         .map(x => <option key={x.id} value={x.id}>{x.full_name || x.email} — {x.email}{x.course ? ` · ${x.course}` : ''}</option>)}
                     </select>
                   </>)}
