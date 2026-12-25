@@ -2388,7 +2388,6 @@ export default function App() {
                 ? <img src={profile.avatar_url} alt={displayName} className="w-14 h-14 shrink-0 rounded-full object-cover bg-violet-100" />
                 : <div className="w-14 h-14 shrink-0 rounded-full bg-gradient-to-br from-violet-500 to-indigo-700 text-white flex items-center justify-center font-black text-lg">{initialsOf(profile?.full_name, user?.email || 'Student')}</div>}
               <div className="flex-1 min-w-0"><h2 className="text-xl sm:text-2xl font-black leading-tight break-words [overflow-wrap:anywhere] line-clamp-2">Hi, {displayName}! 👋</h2><p className="text-sm text-slate-500">Keep Learning, Keep Growing!</p></div>
-              <button onClick={() => { setNotifOpen(true); loadNotifications(); }} aria-label="Notifications" className="relative ml-auto shrink-0 w-11 h-11 rounded-full bg-white shadow-sm text-xl">🔔{unreadNotifications > 0 && <span className="absolute -top-1 -right-1 min-w-5 h-5 px-1 rounded-full bg-pink-600 text-white text-[11px] font-black flex items-center justify-center">{unreadNotifications}</span>}</button>
             </div>
             {renderSmartSearch({ context: 'home', label: 'Search notes, PYQs and projects', placeholder: 'Search notes, PYQs, projects… try DSA, Java, Sem 3', className: 'mt-4' })}
             <button onClick={() => navigate('browse')} className="hero-gradient w-full mt-4 text-left rounded-3xl p-5 text-white bg-gradient-to-r from-violet-800 via-violet-600 to-fuchsia-600 shadow-soft flex items-center gap-4">
