@@ -3021,7 +3021,6 @@ export default function App() {
                     <input required aria-label="Phone number" type="tel" inputMode="tel" placeholder="Phone Number *" autoComplete="tel" maxLength={15} value={auth.phone}
                       onChange={e => setAuth({ ...auth, phone: e.target.value })} className={inputCls} />
                   </div>
-                  <p className="text-xs text-slate-500 font-semibold mt-1.5 ml-2">Enter your 10-digit Indian mobile number. Example: 9876543210</p>
                 </div>
               )}
               <div className="relative">
@@ -3166,7 +3165,6 @@ export default function App() {
             <div>
               <div className="relative"><span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2">📱</span>
                 <input required autoFocus aria-label="Phone number" type="tel" inputMode="tel" placeholder="Phone Number *" autoComplete="tel" maxLength={15} value={phoneCompletion.phone} onChange={e => setPhoneCompletion({ ...phoneCompletion, phone: e.target.value })} className={inputCls} /></div>
-              <p className="text-xs text-slate-500 font-semibold mt-1.5 ml-2">Enter your 10-digit Indian mobile number. Example: 9876543210</p>
             </div>
             <button disabled={phoneCompletionBusy} className="w-full bg-gradient-to-r from-violet-800 via-violet-600 to-indigo-600 text-white py-4 rounded-full font-black text-lg shadow-soft disabled:opacity-50">{phoneCompletionBusy ? 'Please wait…' : 'Save & Continue →'}</button>
           </form>
