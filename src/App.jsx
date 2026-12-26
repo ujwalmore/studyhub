@@ -25,6 +25,39 @@ const normalizePhone = (v) => {
 };
 const safeJson = (key, fallback) => { try { const v = JSON.parse(localStorage.getItem(key) || 'null'); return v ?? fallback; } catch { return fallback; } };
 const safeIdArray = (key) => { const v = safeJson(key, []); return Array.isArray(v) ? [...new Set(v.filter(x => typeof x === 'string' && x))] : []; };
+const cartStorageKey = (userId) => userId ? `sh_cart:${userId}` : '';
+const readScopedCart = (userId) => safeIdArray(cartStorageKey(userId));
+const writeScopedCart = (userId, ids) => {
+  if (!userId) return;
+  try { localStorage.setItem(cartStorageKey(userId), JSON.stringify([...new Set(ids)])); } catch { /* storage unavailable */ }
+};
+// Live RPC variants have returned both canonical columns
+// (actor_email/actor_role/entity_type/entity_id/summary/metadata) and the
+// wrapper shape (target/details/owner). Normalize before rendering so a
+// missing optional column can never crash Admin Security.
+const normalizeAuditEntry = (entry) => {
+  const details = entry?.details && typeof entry.details === 'object' ? entry.details
+    : entry?.metadata && typeof entry.metadata === 'object' ? entry.metadata : {};
+  const rawTarget = entry?.target ?? entry?.entity ?? details.target ?? '';
+  const target = rawTarget && typeof rawTarget === 'object' ? rawTarget : {};
+  const targetText = typeof rawTarget === 'string' ? rawTarget : '';
+  const action = String(entry?.action || details.action || 'admin_action');
+  const entityType = String(entry?.entity_type || entry?.target_type || target.type || details.entity_type || (targetText.includes(':') ? targetText.split(':')[0] : '') || 'record');
+  const entityId = String(entry?.entity_id || entry?.target_id || target.id || details.entity_id || (targetText.includes(':') ? targetText.slice(targetText.indexOf(':') + 1) : targetText) || '');
+  const owner = entry?.owner === true || details.owner === true;
+  return {
+    id: entry?.id || `${action}-${entry?.created_at || ''}-${entityId}`,
+    actor_id: entry?.actor_id || details.actor_id || null,
+    actor_email: entry?.actor_email || details.actor_email || (owner ? ADMIN_EMAIL : ''),
+    actor_role: entry?.actor_role || details.actor_role || (owner ? 'admin' : ''),
+    action,
+    entity_type: entityType,
+    entity_id: entityId,
+    summary: String(entry?.summary || details.summary || details.message || (typeof entry?.details === 'string' ? entry.details : '') || action.replaceAll('_', ' ')),
+    metadata: details,
+    created_at: entry?.created_at || entry?.inserted_at || null,
+  };
+};
 
 // Technical details (database/function/schema errors) are for the admin and
 // the browser console only. Students/guests always see a friendly message.
@@ -294,7 +327,7 @@ function clearSensitiveStorage() {
     const keys = [];
     for (let i = 0; i < localStorage.length; i += 1) {
       const key = localStorage.key(i);
-      if (key && key.startsWith('sh_') && !['sh_dark', 'sh_app_installed'].includes(key)) keys.push(key);
+      if (key && key.startsWith('sh_') && !key.startsWith('sh_cart:') && !['sh_dark', 'sh_app_installed'].includes(key)) keys.push(key);
     }
     keys.forEach(key => localStorage.removeItem(key));
   } catch { /* storage unavailable */ }
@@ -430,7 +463,7 @@ function PrivacyPolicyContent() {
     <p><b>Material access.</b> Free PYQs, notes and micro projects are available only to signed-in students whose accounts are not suspended. Paid material is different: it unlocks only for the buying account after the payment has been checked and approved by an admin and the purchase has been added to that account. Paying or uploading a screenshot alone does not unlock paid files.</p>
     <p><b>Profile photos and paid/free files.</b> Profile photos, product covers, payment screenshots and paid files are stored in private storage and opened through short-lived signed links after login (paid files also need an approved purchase). Free material is delivered through StudyHub after login; the underlying file links are not shown in the app. Do not share your account, paid files, downloaded copies, or screenshots/photos of paid pages with anyone. Sharing may lead to suspension and loss of access.</p>
     <p><b>Live visitors.</b> While you are signed in, StudyHub uses a random ID kept only for that browser session to count live visitors. It is not a stable device ID and is cleared when you log out.</p>
-    <p><b>On your device.</b> Your browser stores your login session, app preferences, and things like cart, saved resources, recent searches, notification read state and local quiz/doubt copies so the app works smoothly. Sensitive StudyHub data stored by the app on the device is cleared when you log out or switch accounts. The installed app caches only the public app shell for offline opening — not your account data, payments or private files.</p>
+    <p><b>On your device.</b> Your browser stores your login session, app preferences, and things like cart, saved resources, recent searches, notification read state and local quiz/doubt copies so the app works smoothly. Your cart is stored separately for your account on this device so it survives reload; other sensitive StudyHub data stored by the app is cleared when you log out or switch accounts. The installed app caches only the public app shell for offline opening — not your account data, payments or private files.</p>
     <p><b>Service providers.</b> We use Supabase for authentication, database, private file storage and live updates, Vercel for website hosting, and Google services where you choose Google sign-in or where free study files are stored. If you tap Telegram or WhatsApp buttons, you leave StudyHub and anything you send there (for example a reward request or support message) is handled under that service's own privacy policy. We do not sell your personal data and we do not use it for third-party advertising.</p>
     <p><b>Admin access and audit log.</b> Students cannot open the Admin Panel. The owner is the full admin. Co-admins have limited help access for catalogue, payments, students, quiz, doubts and notifications, but they cannot change the owner, assign/remove co-admins, or change security/audit settings; student email/phone are masked for co-admins in the student list, and support messages, payment CSV export and the audit log are owner-only. Key admin actions are logged for the owner: manual payment approval/rejection, co-admin assignment/reactivation/removal, and product publishing/unpublishing/deletion. The audit log records who acted, the action and time, without storing UTRs, payer phone numbers, payment screenshots or paid-file paths.</p>
     <p><b>Your choices.</b> You can update your name, phone, course, university and profile photo in your profile, remove your photo, and log out at any time. For access, correction or deletion requests, or any privacy question, contact <a className="font-bold text-violet-700" href="mailto:studyhubowner@gmail.com">studyhubowner@gmail.com</a> or Telegram @StudyHubOwner. Some payment/order records may need to be kept for accounting, fraud prevention and resolving disputes.</p>
@@ -491,7 +524,8 @@ export default function App() {
   const [type, setType] = useState('All');
   const [sem, setSem] = useState('All');
   const [sort, setSort] = useState('popular');
-  const [cart, setCart] = useState(() => safeIdArray('sh_cart'));
+  const [cart, setCart] = useState([]); // hydrated per signed-in user below; never a shared/global cart
+  const cartOwnerRef = useRef('');
   const [coupon, setCoupon] = useState('');
   const [appliedCouponCode, setAppliedCouponCode] = useState('');
   const [cartQuote, setCartQuote] = useState(null);
@@ -731,7 +765,7 @@ export default function App() {
   function clearSensitiveClientState() {
     clearSensitiveStorage();
     clearAdminState();
-    setCart([]); setCoupon(''); setSavedResources([]); setDownloadQuery('');
+    cartOwnerRef.current = ''; setCart([]); setCoupon(''); setSavedResources([]); setDownloadQuery('');
     setNotifItems([]); setNotifReadIds(new Set()); setNotifOpen(false);
     setQuizAttempts([]); setQuizLeaderboard([]); setDoubts([]); setAdminDoubts([]);
     setAnswerDrafts({}); setOpenDoubtId(null); setRecentSearches([]);
@@ -769,7 +803,29 @@ export default function App() {
   // drop any admin data already in memory immediately.
   useEffect(() => { if (!isAdmin) clearAdminState(); }, [isAdmin]);
 
-  useEffect(() => { localStorage.setItem('sh_cart', JSON.stringify([...new Set(cart)])); }, [cart]);
+  // Cart persistence is scoped to the signed-in user. Hydrate only after auth
+  // resolves, migrate the old global cart once to that user, and never write
+  // an empty pre-auth/logout cart over the stored one. This makes the cart
+  // survive reload for the same student without leaking to another account.
+  useEffect(() => {
+    if (!authReady) return;
+    const uid = user?.id || '';
+    if (!uid) { cartOwnerRef.current = ''; setCart([]); return; }
+    if (cartOwnerRef.current === uid) return;
+    let ids = readScopedCart(uid);
+    try {
+      if (!localStorage.getItem(cartStorageKey(uid)) && localStorage.getItem('sh_cart')) {
+        ids = safeIdArray('sh_cart');
+        writeScopedCart(uid, ids);
+      }
+      localStorage.removeItem('sh_cart');
+    } catch { /* storage unavailable */ }
+    cartOwnerRef.current = uid;
+    setCart(ids);
+  }, [authReady, user?.id]);
+  useEffect(() => {
+    if (authReady && user?.id && cartOwnerRef.current === user.id) writeScopedCart(user.id, cart);
+  }, [authReady, user?.id, cart]);
   useEffect(() => { if (!msg) return undefined; const t = setTimeout(() => setMsg(''), 6000); return () => clearTimeout(t); }, [msg]);
   useEffect(() => { localStorage.setItem('sh_dark', darkMode ? '1' : '0'); document.documentElement.dataset.theme = darkMode ? 'dark' : 'light'; }, [darkMode]);
   useEffect(() => { localStorage.removeItem('sh_language'); }, []);
@@ -1601,16 +1657,20 @@ export default function App() {
     if (!supabase || !isOwner) return;
     setAdminAuditLoading(true);
     setAdminAuditError('');
-    const { data, error } = await supabase.rpc('admin_audit_log_recent', { p_limit: 100 });
-    if (error) {
+    try {
+      const { data, error } = await supabase.rpc('admin_audit_log_recent', { p_limit: 100 });
+      if (error) throw error;
+      const rows = normalizeRpcRows(data, ['audit_log', 'entries', 'items']);
+      if (!rows) throw new Error('Unexpected audit log response.');
+      setAdminAuditLog(rows.map(normalizeAuditEntry));
+    } catch (error) {
       setAdminAuditLog([]);
-      setAdminAuditError(/admin_audit_log_recent|function|schema cache/i.test(error.message || '')
-        ? 'Audit log is not active yet. Owner: run supabase/migrations/0023_admin_audit_log.sql in Supabase, then refresh this tab.'
-        : 'Audit log could not load. Please refresh and try again.');
-    } else {
-      setAdminAuditLog(Array.isArray(data) ? data : []);
+      setAdminAuditError(/admin_audit_log_recent|function|schema cache|unexpected audit/i.test(error?.message || '')
+        ? 'Audit log is not active yet. Owner: run supabase/migrations/0027_audit_log_cart_alignment.sql in Supabase, then refresh this tab.'
+        : `Audit log could not load. Please refresh and try again. (Admin detail: ${error?.message || 'unknown error'})`);
+    } finally {
+      setAdminAuditLoading(false);
     }
-    setAdminAuditLoading(false);
   }
   useEffect(() => { if (page === 'admin' && adminTab === 'security' && isOwner && canAccess) loadAdminAuditLog(); }, [page, adminTab, isOwner, canAccess, user?.id]);
   useEffect(() => { if (!isOwner && (adminTab === 'team' || adminTab === 'messages')) setAdminTab('overview'); }, [isOwner, adminTab]);
@@ -1668,7 +1728,12 @@ export default function App() {
     } finally { setQuoteBusy(false); }
   }
   useEffect(() => { if (page === 'cart' && canAccess && cart.length) refreshCartQuote(appliedCouponCode); }, [page, canAccess, cart.join('|'), appliedCouponCode]);
-  useEffect(() => { if (staleCartIds.length) setCart(prev => prev.filter(id => !staleCartIds.includes(id))); }, [staleCartIds.join('|')]);
+  useEffect(() => { if (staleCartIds.length) updateCart(cart.filter(id => !staleCartIds.includes(id))); }, [staleCartIds.join('|')]);
+  const updateCart = (next) => {
+    const ids = [...new Set(typeof next === 'function' ? next(cart) : next)];
+    if (user?.id && cartOwnerRef.current === user.id) writeScopedCart(user.id, ids);
+    setCart(ids);
+  };
   const addToCart = (id) => {
     const item = [...products, ...bundles].find(p => p.id === id);
     if (!catalogueLoaded || catalogueError) { setMsg('Catalogue is still loading. Please wait and try again.'); return; }
@@ -1680,7 +1745,7 @@ export default function App() {
     if (bundleIds.some(pid => cart.includes(pid) || purchasedProductIds.has(pid) || pendingItemIds.has(pid))) { setMsg('This bundle overlaps an item already owned, pending, or in your cart.'); return; }
     if (cart.some(cid => bundleProducts.some(x => x.bundle_id === cid && x.product_id === id))) { setMsg('This note is already included in a bundle in your cart.'); return; }
     if (cart.includes(id)) { setMsg('Already in your cart'); return; }
-    setCart([...new Set([...cart, id])]); setCartQuote(null); setMsg('Added to cart');
+    updateCart([...cart, id]); setCartQuote(null); setMsg('Added to cart');
   };
 
 
@@ -2173,7 +2238,7 @@ export default function App() {
         setMsg(friendlyError(error, 'Could not submit your payment.', isAdmin));
         return;
       }
-      setCart([]); setCoupon(''); setAppliedCouponCode(''); setCartQuote(null); setProofFile(null); loadAccountData();
+      updateCart([]); setCoupon(''); setAppliedCouponCode(''); setCartQuote(null); setProofFile(null); loadAccountData();
       setPayForm({ utr: '', payerName, payerPhone });
       // Payer name/phone belong to this payment only: never overwrite the
       // student's profile with them (the payer may be someone else).
@@ -3351,7 +3416,7 @@ export default function App() {
             {cartItems.map(p => (
               <div key={p.id} className="bg-white rounded-2xl p-4 mb-2 flex items-center gap-3 shadow-sm max-w-full min-w-0 overflow-hidden">
                 <span className="text-2xl shrink-0">{p.emoji}</span><span className="flex-1 min-w-0 max-w-full font-bold break-words [overflow-wrap:anywhere] line-clamp-3">{cleanDisplayTitle(p.title)}</span><b className="shrink-0">{inr(p.price)}</b>
-                <button onClick={() => setCart(cart.filter(id => id !== p.id))} className="shrink-0 whitespace-nowrap text-pink-600 font-bold">Remove</button>
+                <button onClick={() => updateCart(cart.filter(id => id !== p.id))} className="shrink-0 whitespace-nowrap text-pink-600 font-bold">Remove</button>
               </div>
             ))}
             {!cartItems.length && <p className="text-slate-500">Cart is empty.</p>}
@@ -3361,7 +3426,7 @@ export default function App() {
               {!!appliedCouponCode && <button type="button" onClick={() => { setCoupon(''); setAppliedCouponCode(''); }} className="shrink-0 px-4 rounded-full bg-pink-100 font-extrabold">Clear</button>}
             </div>
             {!!cartItems.length && <p className={`text-xs font-semibold mt-2 ${quoteReady ? 'text-emerald-700' : 'text-amber-700'}`}>{quoteBusy ? 'Verifying price with server…' : quoteReady ? '✅ Price verified by server before payment.' : (quoteForCart?.errors?.[0] || 'Price verification is required before paying.')}</p>}
-            <button type="button" disabled={!cart.length} onClick={() => { setCart([]); setCoupon(''); setAppliedCouponCode(''); setCartQuote(null); }} className="mt-3 text-sm font-extrabold text-pink-700 disabled:opacity-40">Clear Cart</button>
+            <button type="button" disabled={!cart.length} onClick={() => { updateCart([]); setCoupon(''); setAppliedCouponCode(''); setCartQuote(null); }} className="mt-3 text-sm font-extrabold text-pink-700 disabled:opacity-40">Clear Cart</button>
             <div className="bg-white rounded-3xl p-5 mt-4 shadow-soft space-y-1 font-semibold">
               <div className="flex justify-between gap-3"><span>Subtotal</span><span className="shrink-0">{inr(subtotal)}</span></div>
               {discount > 0 && appliedCouponCode && <div className="flex justify-between gap-3 text-emerald-600"><span className="min-w-0 break-words">{appliedCouponCode} discount</span><span className="shrink-0">−{inr(discount)}</span></div>}
@@ -4658,11 +4723,11 @@ export default function App() {
                           <article key={entry.id} className="border border-violet-50 rounded-3xl p-4 min-w-0">
                             <div className="flex flex-wrap items-center gap-2">
                               <b className="break-words [overflow-wrap:anywhere]">{entry.summary}</b>
-                              <span className="px-2.5 py-1 rounded-full bg-violet-100 text-violet-800 text-[11px] font-black">{entry.action.replaceAll('_', ' ').toUpperCase()}</span>
+                              <span className="px-2.5 py-1 rounded-full bg-violet-100 text-violet-800 text-[11px] font-black">{String(entry.action || 'admin_action').replaceAll('_', ' ').toUpperCase()}</span>
                               <span className="ml-auto text-xs text-slate-500">{fmtDateTime(entry.created_at)}</span>
                             </div>
                             <p className="text-sm text-slate-600 mt-2 break-all">
-                              By {entry.actor_email || 'Unknown admin'} · {entry.actor_role === 'admin' ? 'Owner Admin' : 'Co-Admin'} · {entry.entity_type.replaceAll('_', ' ')} {entry.entity_id}
+                              By {entry.actor_email || 'Unknown admin'} · {entry.actor_role === 'admin' ? 'Owner Admin' : 'Co-Admin'} · {String(entry.entity_type || 'record').replaceAll('_', ' ')} {entry.entity_id || ''}
                             </p>
                           </article>
                         ))}
