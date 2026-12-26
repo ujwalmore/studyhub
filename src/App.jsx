@@ -458,7 +458,7 @@ const PAGE_SIZE = 50;
 function PrivacyPolicyContent() {
   return (<>
     <p><b>What we collect.</b> Your account email and password (passwords are handled by our authentication provider and are never shown to StudyHub admins), profile name, phone/WhatsApp number, course, university and profile photo if you add one, referral code and who referred you, your orders and purchases, quiz attempts and scores, streak/reward activity, notifications, and any doubts, answers, feedback or support messages you send.</p>
-    <p><b>Payments.</b> StudyHub currently uses manual UPI payment. When you submit a payment we store the items, amount, coupon code if any, UTR/transaction ID, payer name and phone number you enter, and the payment screenshot if you upload one. Screenshots are checked and re-encoded in your browser before upload to remove embedded photo metadata such as location, and are stored privately for owner/co-admin payment review. We do not ask for or store card numbers, UPI PINs or bank passwords — never share those with anyone claiming to be StudyHub.</p>
+    <p><b>Payments.</b> StudyHub currently uses manual UPI payment. When you submit a payment we store the items, amount, coupon code if any, UTR/transaction ID, payer name and phone number you enter, and the required payment screenshot you upload. Screenshots are checked and re-encoded in your browser before upload to remove embedded photo metadata such as location, and are stored privately for owner/co-admin payment review. We do not ask for or store card numbers, UPI PINs or bank passwords — never share those with anyone claiming to be StudyHub.</p>
     <p><b>What other students can see.</b> Material, quiz and doubts are for signed-in students. If you post a doubt or answer, your display name and profile photo are visible to other signed-in students. Quiz leaderboards show display names and scores. Your email, phone number, payment details, purchases and private files are not shown to other students.</p>
     <p><b>Material access.</b> Free PYQs, notes and micro projects are available only to signed-in students whose accounts are not suspended. Paid material is different: it unlocks only for the buying account after the payment has been checked and approved by an admin and the purchase has been added to that account. Paying or uploading a screenshot alone does not unlock paid files.</p>
     <p><b>Profile photos and paid/free files.</b> Profile photos, product covers, payment screenshots and paid files are stored in private storage and opened through short-lived signed links after login (paid files also need an approved purchase). Free material is delivered through StudyHub after login; the underlying file links are not shown in the app. Do not share your account, paid files, downloaded copies, or screenshots/photos of paid pages with anyone. Sharing may lead to suspension and loss of access.</p>
@@ -2264,7 +2264,7 @@ export default function App() {
   }
 
   // Manual UPI checkout (current): student pays the PhonePe QR, submits
-  // UTR + compulsory payer name/phone (+ optional screenshot),
+  // UTR + compulsory payer name/phone (+ required screenshot),
   // admin approves -> library unlocks.
   // Amount is recomputed server-side in submit_manual_payment RPC.
   async function submitManualPayment(e) {
@@ -2281,6 +2281,7 @@ export default function App() {
     if (payerName.length < 2) { setPayError('Please enter your full name (at least 2 characters). Name is compulsory.'); return; }
     const payerPhone = normalizePhone(payForm.payerPhone);
     if (!payerPhone) { setPayError('Please enter a valid 10-digit Indian mobile / WhatsApp number. Phone is compulsory.'); return; }
+    if (!proofFile) { setPayError('Payment screenshot is required. Please upload your payment screenshot.'); return; }
     if (proofFile && (!['image/jpeg', 'image/png', 'image/webp'].includes(proofFile.type) || proofFile.size > 5 * 1024 * 1024)) { setPayError('Payment screenshot must be a JPG, PNG or WebP image under 5 MB.'); return; }
     setSubmitting(true);
     try {
@@ -3532,8 +3533,8 @@ export default function App() {
                 </ol>
                 <label className="block mt-4 font-bold text-sm">UTR / Transaction ID *</label>
                 <input required aria-label="UTR or transaction ID" value={payForm.utr} onChange={e => setPayForm({ ...payForm, utr: e.target.value })} placeholder="12-digit UTR, e.g. 412345678901" inputMode="numeric" pattern="[0-9]{12}" maxLength={12} className="w-full border rounded-full px-4 py-3 mt-1" autoComplete="off" />
-                <label className="block mt-3 font-bold text-sm">Payment screenshot (optional, max 5 MB)</label>
-                <input aria-label="Upload payment screenshot" type="file" accept="image/jpeg,image/png,image/webp" onChange={e => setProofFile(e.target.files?.[0] || null)} className="w-full border rounded-full px-4 py-2.5 mt-1 bg-white" />
+                <label className="block mt-3 font-bold text-sm">Payment screenshot * (required, max 5 MB)</label>
+                <input aria-label="Upload payment screenshot" required type="file" accept="image/jpeg,image/png,image/webp" onChange={e => setProofFile(e.target.files?.[0] || null)} className="w-full border rounded-full px-4 py-2.5 mt-1 bg-white" />
                 <div className="grid md:grid-cols-2 gap-3 mt-3">
                   <div>
                     <label className="block font-bold text-sm mb-1">Your name *</label>
