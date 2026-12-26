@@ -5020,8 +5020,7 @@ function ProductCard({ p, unlocked = false, owned = false, pending = false, file
       <div className="text-xs text-slate-500 max-w-full break-words [overflow-wrap:anywhere] line-clamp-2">{p.board} · {p.department} · Sem {p.semester} · {p.type}</div>
       <div className="text-xs font-bold mt-1 text-slate-500">{owned ? '✅ Owned · View-only' : pending ? '⏳ Pending admin approval' : fileReady ? '🔒 Locked · Unlock after admin approval' : '⏳ File coming soon · Not ready to buy'}</div>
       <div className="mt-2 flex flex-wrap items-baseline gap-x-2 gap-y-1"><span className="text-xl font-extrabold">{inr(p.price)}</span>{p.original_price && <s className="text-slate-400 text-sm">{inr(p.original_price)}</s>}</div>
-      <div className="mt-auto pt-3 grid grid-cols-1 min-[400px]:grid-cols-2 gap-2">
-        <button onClick={() => onView(p)} aria-label={unlocked ? `View ${p.title}` : `Locked: ${p.title}. Buy and wait for admin approval to view.`} className="min-w-0 max-w-full whitespace-nowrap py-2 px-2 rounded-full bg-violet-100 font-bold text-sm text-center">{unlocked ? '👀 View' : '🔒 Locked'}</button>
+      <div className="mt-auto pt-3 grid grid-cols-1 gap-2">
         <button disabled={owned || pending || !fileReady || inCart} onClick={() => onAdd(p.id)} className="min-w-0 max-w-full whitespace-nowrap py-2 px-2 rounded-full bg-violet-600 text-white font-bold text-sm text-center disabled:opacity-50">{owned ? 'Owned' : pending ? 'Pending' : !fileReady ? 'Coming Soon' : inCart ? 'In Cart' : 'Add to Cart'}</button>
       </div>
     </div>
