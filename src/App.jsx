@@ -566,6 +566,7 @@ export default function App() {
   const [bundleProducts, setBundleProducts] = useState([]);
   const [adminPayments, setAdminPayments] = useState([]);
   const [reviewing, setReviewing] = useState(null);
+  const [reviewConfirm, setReviewConfirm] = useState(null);
   const [proofViewer, setProofViewer] = useState(null);
   const [adminTab, setAdminTab] = useState('overview');
   const [adminLoading, setAdminLoading] = useState(false);
@@ -2320,7 +2321,11 @@ export default function App() {
     if (!supabase || reviewing) return;
     const duplicateUtr = adminPayments.filter(x => x.id !== payment.id && String(x.utr) === String(payment.utr));
     if (!/^\d{12}$/.test(String(payment.utr || ''))) { setMsg('⚠️ This UTR is not exactly 12 digits. Verify carefully before approval.'); }
-    if (!window.confirm(`${approve ? 'Approve' : 'Reject'} payment of ${inr(payment.amount)} (UTR ${payment.utr})?${duplicateUtr.length ? `\n\nWARNING: Same UTR appears in ${duplicateUtr.length} other payment record(s).` : ''}`)) return;
+    if (!reviewConfirm || reviewConfirm.payment.id !== payment.id || reviewConfirm.approve !== approve) {
+      setReviewConfirm({ payment, approve, duplicateCount: duplicateUtr.length });
+      return;
+    }
+    setReviewConfirm(null);
     setReviewing(payment.id);
     const { error } = await supabase.rpc('review_manual_payment', { p_payment_id: payment.id, p_approve: approve });
     setReviewing(null);
@@ -4970,6 +4975,19 @@ export default function App() {
         </div>
       )}
 
+      {reviewConfirm && (
+        <div className="overlay-enter fixed inset-0 z-[80] bg-black/60 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="Confirm payment review">
+          <div className="bg-white rounded-[2rem] p-6 w-full max-w-sm shadow-soft text-center">
+            <h3 className="text-xl font-black">{reviewConfirm.approve ? 'Approve payment?' : 'Reject payment?'}</h3>
+            <p className="text-slate-600 font-semibold mt-2">{inr(reviewConfirm.payment.amount)} · UTR {reviewConfirm.payment.utr}</p>
+            {reviewConfirm.duplicateCount > 0 && <p className="text-pink-700 font-bold mt-2">Warning: Same UTR appears in {reviewConfirm.duplicateCount} other payment record(s).</p>}
+            <div className="grid grid-cols-2 gap-3 mt-6">
+              <button type="button" onClick={() => setReviewConfirm(null)} className="py-3 rounded-full bg-slate-100 font-extrabold">Cancel</button>
+              <button type="button" onClick={() => reviewPayment(reviewConfirm.payment, reviewConfirm.approve)} className={`py-3 rounded-full text-white font-extrabold ${reviewConfirm.approve ? 'bg-emerald-600' : 'bg-pink-600'}`}>{reviewConfirm.approve ? 'Approve & Unlock' : 'Reject'}</button>
+            </div>
+          </div>
+        </div>
+      )}
       {proofViewer && (
         <div className="overlay-enter fixed inset-0 z-[70] bg-black/70 flex items-center justify-center p-2 sm:p-4" role="dialog" aria-modal="true" aria-label="Payment screenshot" onClick={() => setProofViewer(null)}>
           <div className="pop-enter bg-white rounded-3xl max-w-3xl w-full min-w-0 max-h-[calc(100dvh-1rem)] overflow-auto" onClick={e => e.stopPropagation()}>
