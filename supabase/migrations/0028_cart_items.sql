@@ -49,6 +49,7 @@ create policy cart_items_own_delete on public.cart_items
 -- Grants: authenticated only, nothing for anon/public.
 revoke all on public.cart_items from public;
 revoke all on public.cart_items from anon;
+revoke all on public.cart_items from authenticated;
 grant select, insert, update, delete on public.cart_items to authenticated;
 
 notify pgrst, 'reload schema';
