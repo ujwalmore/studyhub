@@ -557,6 +557,7 @@ export default function App() {
     return urlParams.get('section') ? 'library' : urlParams.get('ref') ? 'signup' : 'home';
   });
   const [payForm, setPayForm] = useState({ utr: '', payerName: '', payerPhone: '' });
+  const [payError, setPayError] = useState('');
   const [proofFile, setProofFile] = useState(null);
   const [submitting, setSubmitting] = useState(false);
   const [myOrders, setMyOrders] = useState([]);
@@ -2266,32 +2267,32 @@ export default function App() {
   // admin approves -> library unlocks.
   // Amount is recomputed server-side in submit_manual_payment RPC.
   async function submitManualPayment(e) {
-    e.preventDefault();
-    if (!supabase) { setMsg(isAdmin ? 'Payment service is not configured yet. Cart total ' + inr(total) : `Payments are temporarily unavailable. ${SUPPORT}`); return; }
-    if (!user) { navigate('login'); setMsg('Please log in first so purchases bind to your account.'); return; }
-    if (profile?.suspended && !isAdmin) { setMsg('Your account is suspended. Please contact support on Telegram @StudyHubOwner.'); return; }
+    e.preventDefault(); setPayError('');
+    if (!supabase) { setPayError(isAdmin ? 'Payment service is not configured yet. Cart total ' + inr(total) : `Payments are temporarily unavailable. ${SUPPORT}`); return; }
+    if (!user) { navigate('login'); setPayError('Please log in first so purchases bind to your account.'); return; }
+    if (profile?.suspended && !isAdmin) { setPayError('Your account is suspended. Please contact support on Telegram @StudyHubOwner.'); return; }
     const utr = payForm.utr.replace(/\D/g, '');
-    if (!/^\d{12}$/.test(utr)) { setMsg('Enter the exact 12-digit UTR / transaction ID from your UPI app.'); return; }
+    if (!/^\d{12}$/.test(utr)) { setPayError('Enter the exact 12-digit UTR / transaction ID from your UPI app.'); return; }
     const freshQuote = await refreshCartQuote(appliedCouponCode);
-    if (!freshQuote || freshQuote.valid === false || (freshQuote.errors || []).length) { setMsg(freshQuote?.errors?.[0] || 'Price could not be verified. Do not pay yet; refresh and try again.'); return; }
-    if (Number(freshQuote.total) !== Number(total)) { setMsg(`Price changed to ${inr(freshQuote.total)}. Please check the new total before paying.`); return; }
+    if (!freshQuote || freshQuote.valid === false || (freshQuote.errors || []).length) { setPayError(freshQuote?.errors?.[0] || 'Price could not be verified. Do not pay yet; refresh and try again.'); return; }
+    if (Number(freshQuote.total) !== Number(total)) { setPayError(`Price changed to ${inr(freshQuote.total)}. Please check the new total before paying.`); return; }
     const payerName = cleanName(payForm.payerName);
-    if (payerName.length < 2) { setMsg('Please enter your full name (at least 2 characters). Name is compulsory.'); return; }
+    if (payerName.length < 2) { setPayError('Please enter your full name (at least 2 characters). Name is compulsory.'); return; }
     const payerPhone = normalizePhone(payForm.payerPhone);
-    if (!payerPhone) { setMsg('Please enter a valid 10-digit Indian mobile / WhatsApp number. Phone is compulsory.'); return; }
-    if (proofFile && (!['image/jpeg', 'image/png', 'image/webp'].includes(proofFile.type) || proofFile.size > 5 * 1024 * 1024)) { setMsg('Payment screenshot must be a JPG, PNG or WebP image under 5 MB.'); return; }
+    if (!payerPhone) { setPayError('Please enter a valid 10-digit Indian mobile / WhatsApp number. Phone is compulsory.'); return; }
+    if (proofFile && (!['image/jpeg', 'image/png', 'image/webp'].includes(proofFile.type) || proofFile.size > 5 * 1024 * 1024)) { setPayError('Payment screenshot must be a JPG, PNG or WebP image under 5 MB.'); return; }
     setSubmitting(true);
     try {
       let screenshotPath = null;
       if (proofFile) {
         let proofBlob;
         try { proofBlob = await preparePaymentProofFile(proofFile); }
-        catch (proofError) { setMsg(proofError.message || 'Payment screenshot could not be prepared.'); return; }
+        catch (proofError) { setPayError(proofError.message || 'Payment screenshot could not be prepared.'); return; }
         // Random private path: never embeds the UTR or original filename.
         screenshotPath = `${user.id}/${randomStorageName('webp')}`;
         const { error: upErr } = await supabase.storage.from('payment-proofs')
           .upload(screenshotPath, proofBlob, { contentType: 'image/webp', cacheControl: '3600', upsert: false });
-        if (upErr) { setMsg(friendlyError(upErr, 'Screenshot upload failed.', isAdmin)); return; }
+        if (upErr) { setPayError(friendlyError(upErr, 'Screenshot upload failed.', isAdmin)); return; }
       }
       const { data, error } = await supabase.rpc('submit_manual_payment', {
         p_item_ids: cart,
@@ -2303,7 +2304,7 @@ export default function App() {
       });
       if (error) {
         if (screenshotPath) supabase.storage.from('payment-proofs').remove([screenshotPath]);
-        setMsg(friendlyError(error, 'Could not submit your payment.', isAdmin));
+        setPayError(friendlyError(error, 'Could not submit your payment.', isAdmin));
         return;
       }
       updateCart([]); setCoupon(''); setAppliedCouponCode(''); setCartQuote(null); setProofFile(null); loadAccountData();
@@ -3530,6 +3531,7 @@ export default function App() {
                     <input required aria-label="Payer phone or WhatsApp number" type="tel" inputMode="tel" value={payForm.payerPhone} onChange={e => setPayForm({ ...payForm, payerPhone: e.target.value })} placeholder="10-digit mobile number" autoComplete="tel" className="w-full border rounded-full px-4 py-3" />
                   </div>
                 </div>
+                {payError && <p role="alert" className="mt-4 rounded-2xl bg-pink-50 border border-pink-200 text-pink-900 font-bold text-sm p-3 text-center">{payError}</p>}
                 <button disabled={submitting} className="w-full mt-4 bg-gradient-to-r from-pink-500 to-violet-600 text-white py-3 rounded-full font-extrabold disabled:opacity-40">
                   {submitting ? 'Submitting…' : `I Paid ${inr(total)} — Submit for Approval`}
                 </button>
