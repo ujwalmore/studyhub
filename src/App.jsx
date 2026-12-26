@@ -2992,16 +2992,20 @@ export default function App() {
               <button onClick={() => navigate('login')} className="w-full mt-6 bg-gradient-to-r from-violet-800 to-violet-600 text-white py-3.5 rounded-full font-black shadow-soft">Back to Login →</button>
             </section>
           ) : (<>
+            <div className="auth-topbar">
+              <button type="button" aria-label="Back" onClick={() => navigate(authPage === 'login' ? 'signup' : 'login')}>←</button>
+              <span>{authPage === 'signup' ? 'Sign up' : authPage === 'forgot' ? 'Forgot password' : 'Log in'}</span>
+              <a aria-label="Help" href={TELEGRAM} target="_blank" rel="noreferrer">?</a>
+            </div>
             <div className="text-center mt-4">
-              <img src="/icons/icon-192.png?v=3" alt="StudyHub" className="mx-auto w-24 h-24 rounded-[1.75rem] shadow-soft" />
-              <h1 className="text-[clamp(2.35rem,11vw,2.625rem)] leading-tight font-black tracking-tight text-violet-950 whitespace-nowrap">Study<span className="text-violet-600">Hub</span></h1>
+              {authPage !== 'signup' && <img src="/icons/icon-192.png?v=3" alt="StudyHub" className="auth-mascot mx-auto w-24 h-24 rounded-[1.75rem] shadow-soft" />}
               <h2 className="text-[clamp(1.45rem,7vw,1.625rem)] leading-tight font-black text-violet-950 mt-3">
-                {authPage === 'signup' ? 'Create Account ✨' : authPage === 'forgot' ? 'Forgot Password?' : 'Welcome Back 👋'}
+                {authPage === 'signup' ? 'Create account' : authPage === 'forgot' ? 'Forgot password?' : 'Welcome back!'}
               </h2>
               <p className="text-slate-500 font-semibold mt-1">
-                {authPage === 'signup' ? 'Sign up to access notes, PYQs, projects, quiz & doubts'
-                  : authPage === 'forgot' ? 'Enter your email and we will send a reset link'
-                  : 'Login to continue your learning'}
+                {authPage === 'signup' ? 'Start learning with notes, PYQs and projects.'
+                  : authPage === 'forgot' ? 'Enter your email and we will send a reset link.'
+                  : 'Log in and pick up where your learning left off.'}
               </p>
             </div>
 
@@ -3054,8 +3058,12 @@ export default function App() {
               {authPage === 'login' && (
                 <button type="button" onClick={() => navigate('forgot')} className="block ml-auto text-sm font-black text-violet-700">Forgot Password?</button>
               )}
+              {authPage === 'signup' && <>
+                <div className="auth-strength" aria-hidden="true"><span className={auth.password.length > 0 ? 'on' : ''} /><span className={auth.password.length >= 6 ? 'on' : ''} /><span className={auth.password.length >= 10 ? 'on' : ''} /><span className={auth.password.length >= 14 ? 'on' : ''} /><b>{auth.password.length >= 10 ? 'Strong' : auth.password.length >= 6 ? 'Good' : ''}</b></div>
+                <label className="auth-terms"><input required type="checkbox" /> <span>I agree to the <button type="button" onClick={() => navigate('terms')}>Terms</button> &amp; <button type="button" onClick={() => navigate('privacy')}>Privacy Policy</button></span></label>
+              </>}
               <button disabled={authBusy} className="w-full bg-gradient-to-r from-violet-800 via-violet-600 to-indigo-600 text-white py-4 rounded-full font-black text-lg shadow-soft disabled:opacity-50">
-                {authBusy ? 'Please wait…' : authPage === 'signup' ? 'Create Account →' : authPage === 'forgot' ? 'Send Reset Link →' : 'Login →'}
+                {authBusy ? 'Please wait…' : authPage === 'signup' ? 'Create account →' : authPage === 'forgot' ? 'Send reset link →' : 'Log in →'}
               </button>
             </form>
 
@@ -3064,21 +3072,21 @@ export default function App() {
               <div className="exact-social" aria-label="Continue with Google, Apple or student sign up">
                 <button type="button" aria-label="Continue with Google" disabled={!!oauthBusy || authBusy} onClick={() => signInWithProvider('google')} className="exact-social-tile">
                   <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.1H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.9 1.2 8 3l5.7-5.7C34.3 6.1 29.3 4 24 4 13 4 4 13 4 24s9 20 20 20 20-9 20-20c0-1.3-.1-2.6-.4-3.9z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.9 1.2 8 3l5.7-5.7C34.3 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.1H42V20H24v8h11.3c-.8 2.3-2.3 4.3-4.1 5.6l6.2 5.2C36.9 39.2 44 34 44 24c0-1.3-.1-2.6-.4-3.9z"/></svg>
-                  {oauthBusy === 'google' && <span className="exact-social-busy">…</span>}
+                  <span>Google</span>{oauthBusy === 'google' && <span className="exact-social-busy">…</span>}
                 </button>
                 <button type="button" aria-label="Continue with Apple" disabled={!!oauthBusy || authBusy} onClick={() => signInWithProvider('apple')} className="exact-social-tile">
                   <svg viewBox="0 0 384 512" aria-hidden="true"><path fill="#111" d="M318.7 268.7c-.2-36.7 16.4-64.4 50-84.8-18.8-26.9-47.2-41.7-84.7-44.6-35.5-2.8-74.3 20.7-88.5 20.7-15 0-49.4-19.7-76.4-19.7C63.3 141.2 4 184.8 4 273.5q0 39.3 14.4 81.2c12.8 36.7 59 126.7 107.2 125.2 25.2-.6 43-17.9 75.8-17.9 31.8 0 48.3 17.9 76.4 17.9 48.6-.7 90.4-82.5 102.6-119.3-65.2-30.7-61.7-90-61.7-91.9zm-56.6-164.2c27.3-32.4 24.8-61.9 24-72.5-24.1 1.4-52 16.4-67.9 34.9-17.5 19.8-27.8 44.3-25.6 71.9 26.1 2 49.9-11.4 69.5-34.3z"/></svg>
-                  {oauthBusy === 'apple' && <span className="exact-social-busy">…</span>}
+                  <span>Apple</span>{oauthBusy === 'apple' && <span className="exact-social-busy">…</span>}
                 </button>
                 <button type="button" aria-label="Student sign up" disabled={!!oauthBusy || authBusy} onClick={() => navigate('signup')} className="exact-social-tile">
-                  <svg viewBox="0 0 120 82" aria-hidden="true"><path d="M60 4 118 34 60 64 2 34Z" fill="#6d28d9"/><path d="M28 47v22c0 9 64 9 64 0V47L60 64Z" fill="#6d28d9"/><path d="M112 38v28" stroke="#6d28d9" strokeWidth="7" strokeLinecap="round"/></svg>
+                  <svg viewBox="0 0 120 82" aria-hidden="true"><path d="M60 4 118 34 60 64 2 34Z" fill="#6d28d9"/><path d="M28 47v22c0 9 64 9 64 0V47L60 64Z" fill="#6d28d9"/><path d="M112 38v28" stroke="#6d28d9" strokeWidth="7" strokeLinecap="round"/></svg><span>Student</span>
                 </button>
               </div>
             </>}
             <p className="exact-auth-switch text-center">
               {authPage === 'signup'
-                ? <>Already have an account? <button onClick={() => navigate('login')} className="font-black text-violet-700">Login</button></>
-                : <>New to StudyHub? <button onClick={() => navigate('signup')} className="font-black text-violet-700">Sign Up</button></>}
+                ? <>Already have an account? <button onClick={() => navigate('login')} className="font-black text-violet-700">Log in</button></>
+                : <>Don't have an account? <button onClick={() => navigate('signup')} className="font-black text-violet-700">Sign up</button></>}
             </p>
             <div className="mt-5 bg-white/80 border border-violet-100 rounded-3xl p-4 grid grid-cols-[3rem_minmax(0,1fr)] items-center gap-x-3 gap-y-3 shadow-sm min-[430px]:flex">
               <img src="/icons/icon-192.png?v=3" alt="" className="w-12 h-12 rounded-2xl flex-none shrink-0" />
