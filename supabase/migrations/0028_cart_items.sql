@@ -17,6 +17,9 @@ create table if not exists public.cart_items (
 alter table public.cart_items add column if not exists created_at timestamptz not null default now();
 
 create index if not exists cart_items_user_idx on public.cart_items (user_id);
+-- Existing live table may have a surrogate id primary key; frontend upsert
+-- needs a unique (user_id, item_id) target either way.
+create unique index if not exists cart_items_user_item_uidx on public.cart_items (user_id, item_id);
 
 alter table public.cart_items enable row level security;
 
