@@ -2761,10 +2761,8 @@ export default function App() {
   }
 
   async function fetchResourceBlob(resource, mode) {
-    const { data: sessionData } = await supabase.auth.getSession();
-    const accessToken = sessionData?.session?.access_token;
-    if (!accessToken || !SUPABASE_URL) throw new Error('Please log in again to open this file.');
-    const response = await fetch(`${SUPABASE_URL.replace(/\/$/, '')}/functions/v1/get-resource-file`, {
+    if (!SUPABASE_URL) throw new Error('Please log in again to open this file.');
+    const request = (accessToken) => fetch(`${SUPABASE_URL.replace(/\/$/, '')}/functions/v1/get-resource-file`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -2773,6 +2771,23 @@ export default function App() {
       },
       body: JSON.stringify({ resource_id: resource.id, mode }),
     });
+    let { data: sessionData } = await supabase.auth.getSession();
+    let accessToken = sessionData?.session?.access_token;
+    // Refresh first when the stored access token is expired/near expiry,
+    // otherwise the Edge Function correctly returns "Login required"
+    // even though the app still shows the signed-in shell.
+    const expiresAt = sessionData?.session?.expires_at;
+    if (!accessToken || (expiresAt && expiresAt * 1000 < Date.now() + 60000)) {
+      const refreshed = await supabase.auth.refreshSession();
+      accessToken = refreshed.data?.session?.access_token || accessToken;
+    }
+    if (!accessToken) throw new Error('Please log in again to open this file.');
+    let response = await request(accessToken);
+    if (response.status === 401) {
+      const refreshed = await supabase.auth.refreshSession();
+      const freshToken = refreshed.data?.session?.access_token;
+      if (freshToken && freshToken !== accessToken) response = await request(freshToken);
+    }
     if (!response.ok) {
       let detail = '';
       try {
