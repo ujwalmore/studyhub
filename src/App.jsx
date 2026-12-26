@@ -463,7 +463,7 @@ function PrivacyPolicyContent() {
     <p><b>Material access.</b> Free PYQs, notes and micro projects are available only to signed-in students whose accounts are not suspended. Paid material is different: it unlocks only for the buying account after the payment has been checked and approved by an admin and the purchase has been added to that account. Paying or uploading a screenshot alone does not unlock paid files.</p>
     <p><b>Profile photos and paid/free files.</b> Profile photos, product covers, payment screenshots and paid files are stored in private storage and opened through short-lived signed links after login (paid files also need an approved purchase). Free material is delivered through StudyHub after login; the underlying file links are not shown in the app. Do not share your account, paid files, downloaded copies, or screenshots/photos of paid pages with anyone. Sharing may lead to suspension and loss of access.</p>
     <p><b>Live visitors.</b> While you are signed in, StudyHub uses a random ID kept only for that browser session to count live visitors. It is not a stable device ID and is cleared when you log out.</p>
-    <p><b>On your device.</b> Your browser stores your login session, app preferences, and things like cart, saved resources, recent searches, notification read state and local quiz/doubt copies so the app works smoothly. Your cart is stored separately for your account on this device so it survives reload; other sensitive StudyHub data stored by the app is cleared when you log out or switch accounts. The installed app caches only the public app shell for offline opening — not your account data, payments or private files.</p>
+    <p><b>On your device.</b> Your browser stores your login session, app preferences, and things like cart, saved resources, recent searches, notification read state and local quiz/doubt copies so the app works smoothly. Your cart is stored separately for your account on this device and in your StudyHub account (only you can read it) so it survives reload and sign-out/sign-in; other sensitive StudyHub data stored by the app is cleared when you log out or switch accounts. The installed app caches only the public app shell for offline opening — not your account data, payments or private files.</p>
     <p><b>Service providers.</b> We use Supabase for authentication, database, private file storage and live updates, Vercel for website hosting, and Google services where you choose Google sign-in or where free study files are stored. If you tap Telegram or WhatsApp buttons, you leave StudyHub and anything you send there (for example a reward request or support message) is handled under that service's own privacy policy. We do not sell your personal data and we do not use it for third-party advertising.</p>
     <p><b>Admin access and audit log.</b> Students cannot open the Admin Panel. The owner is the full admin. Co-admins have limited help access for catalogue, payments, students, quiz, doubts and notifications, but they cannot change the owner, assign/remove co-admins, or change security/audit settings; student email/phone are masked for co-admins in the student list, and support messages, payment CSV export and the audit log are owner-only. Key admin actions are logged for the owner: manual payment approval/rejection, co-admin assignment/reactivation/removal, and product publishing/unpublishing/deletion. The audit log records who acted, the action and time, without storing UTRs, payer phone numbers, payment screenshots or paid-file paths.</p>
     <p><b>Your choices.</b> You can update your name, phone, course, university and profile photo in your profile, remove your photo, and log out at any time. For access, correction or deletion requests, or any privacy question, contact <a className="font-bold text-violet-700" href="mailto:studyhubowner@gmail.com">studyhubowner@gmail.com</a> or Telegram @StudyHubOwner. Some payment/order records may need to be kept for accounting, fraud prevention and resolving disputes.</p>
@@ -526,11 +526,19 @@ export default function App() {
   const [sort, setSort] = useState('popular');
   const [cart, setCart] = useState([]); // hydrated per signed-in user below; never a shared/global cart
   const cartOwnerRef = useRef('');
+  const cartRef = useRef([]);
+  const cartDbReadyRef = useRef('');
+  const cartSyncChainRef = useRef(Promise.resolve());
+  const authUserIdRef = useRef('');
   const [coupon, setCoupon] = useState('');
   const [appliedCouponCode, setAppliedCouponCode] = useState('');
   const [cartQuote, setCartQuote] = useState(null);
   const [quoteBusy, setQuoteBusy] = useState(false);
-  const [catalogueLoaded, setCatalogueLoaded] = useState(false);
+  // Catalogue readiness is scoped to the account it loaded for. A bare
+  // boolean stayed true across sign-out (products cleared), so the
+  // stale-cart cleanup deleted a restored cart before reload finished.
+  const [catalogueLoadedFor, setCatalogueLoadedFor] = useState('');
+  const [cartDbReadyFor, setCartDbReadyFor] = useState('');
   const [catalogueError, setCatalogueError] = useState('');
   const [passwordRecovery, setPasswordRecovery] = useState(() => /type=recovery/.test(window.location.hash));
   const [profileLoadError, setProfileLoadError] = useState('');
@@ -765,7 +773,7 @@ export default function App() {
   function clearSensitiveClientState() {
     clearSensitiveStorage();
     clearAdminState();
-    cartOwnerRef.current = ''; setCart([]); setCoupon(''); setSavedResources([]); setDownloadQuery('');
+    cartOwnerRef.current = ''; cartRef.current = []; cartDbReadyRef.current = ''; setCartDbReadyFor(''); setCart([]); setCoupon(''); setAppliedCouponCode(''); setCartQuote(null); setSavedResources([]); setDownloadQuery('');
     setNotifItems([]); setNotifReadIds(new Set()); setNotifOpen(false);
     setQuizAttempts([]); setQuizLeaderboard([]); setDoubts([]); setAdminDoubts([]);
     setAnswerDrafts({}); setOpenDoubtId(null); setRecentSearches([]);
@@ -780,7 +788,7 @@ export default function App() {
     resourceBlobCacheRef.current.clear(); resourceBlobPromiseRef.current.clear();
     if (resourcePrefetchTimerRef.current) clearTimeout(resourcePrefetchTimerRef.current);
     resourcePreviewUrlRef.current = ''; setResourcePreview(null); setResourceFileBusy('');
-    setProducts([]); setBundles([]); setCatalogueError('');
+    setProducts([]); setBundles([]); setBundleProducts([]); setCatalogueLoadedFor(''); setCatalogueError('');
     setCoupons([]);
     setResources([]); setResourcesSection(null); setResTotal(0);
     setResCounts(Object.fromEntries(resourceSections.map(x => [x.key, null])));
@@ -795,7 +803,7 @@ export default function App() {
     clearSensitiveClientState();
     try { await supabase?.auth.signOut(); } catch { /* local state already cleared */ }
     clearSensitiveClientState();
-    setUser(null); setPage('login'); pageRef.current = 'login';
+    authUserIdRef.current = ''; setUser(null); setPage('login'); pageRef.current = 'login';
     if (message) setMsg(message);
     window.scrollTo({ top: 0 });
   }
@@ -803,14 +811,37 @@ export default function App() {
   // drop any admin data already in memory immediately.
   useEffect(() => { if (!isAdmin) clearAdminState(); }, [isAdmin]);
 
-  // Cart persistence is scoped to the signed-in user. Hydrate only after auth
-  // resolves, migrate the old global cart once to that user, and never write
-  // an empty pre-auth/logout cart over the stored one. This makes the cart
-  // survive reload for the same student without leaking to another account.
+  // Cart persistence is per-account, in two layers:
+  //  1. localStorage sh_cart:<user_id> — instant, survives reload/sign-out
+  //     on this device, never shared with another account.
+  //  2. public.cart_items (RLS: own rows only) — survives sign-out/sign-in
+  //     and follows the student across devices.
+  // On login the two are merged (union) so neither layer can lose items;
+  // add/remove/clear then write through to both. If cart_items is not
+  // migrated yet the DB calls fail quietly and the local cart still works.
+  const syncCartToDb = (uid, ids) => {
+    if (!supabase || !uid) return Promise.resolve();
+    const run = async () => {
+      try {
+        // Only ever touch this user's rows (RLS enforces the same).
+        const del = supabase.from('cart_items').delete().eq('user_id', uid);
+        const { error: delError } = ids.length ? await del.not('item_id', 'in', `(${ids.map(id => `"${String(id).replaceAll('"', '')}"`).join(',')})`) : await del;
+        if (delError) throw delError;
+        if (ids.length) {
+          const { error } = await supabase.from('cart_items')
+            .upsert(ids.map(item_id => ({ user_id: uid, item_id })), { onConflict: 'user_id,item_id' });
+          if (error) throw error;
+        }
+      } catch { /* pre-0028 database or offline: local cart remains the fallback */ }
+    };
+    // Serialize syncs so rapid add/remove cannot interleave out of order.
+    cartSyncChainRef.current = cartSyncChainRef.current.then(run, run);
+    return cartSyncChainRef.current;
+  };
   useEffect(() => {
     if (!authReady) return;
     const uid = user?.id || '';
-    if (!uid) { cartOwnerRef.current = ''; setCart([]); return; }
+    if (!uid) { cartOwnerRef.current = ''; cartRef.current = []; cartDbReadyRef.current = ''; setCartDbReadyFor(''); setCart([]); return; }
     if (cartOwnerRef.current === uid) return;
     let ids = readScopedCart(uid);
     try {
@@ -821,7 +852,30 @@ export default function App() {
       localStorage.removeItem('sh_cart');
     } catch { /* storage unavailable */ }
     cartOwnerRef.current = uid;
+    cartDbReadyRef.current = ''; setCartDbReadyFor('');
+    cartRef.current = ids;
     setCart(ids);
+    let cancelled = false;
+    (async () => {
+      let dbIds = null;
+      if (supabase) {
+        try {
+          const { data, error } = await supabase.from('cart_items').select('item_id').eq('user_id', uid);
+          if (!error && Array.isArray(data)) dbIds = [...new Set(data.map(r => r.item_id).filter(x => typeof x === 'string' && x))];
+        } catch { dbIds = null; }
+      }
+      if (cancelled || cartOwnerRef.current !== uid) return;
+      // If the student already changed the cart during hydration, their
+      // latest action wins; otherwise merge local + DB (union).
+      const changedDuringHydration = cartRef.current.join('|') !== ids.join('|');
+      const merged = changedDuringHydration ? cartRef.current : [...new Set([...ids, ...(dbIds || [])])];
+      cartRef.current = merged;
+      writeScopedCart(uid, merged);
+      setCart(merged);
+      cartDbReadyRef.current = uid; setCartDbReadyFor(uid);
+      if (dbIds && merged.join('|') !== dbIds.join('|')) syncCartToDb(uid, merged);
+    })();
+    return () => { cancelled = true; };
   }, [authReady, user?.id]);
   useEffect(() => {
     if (authReady && user?.id && cartOwnerRef.current === user.id) writeScopedCart(user.id, cart);
@@ -1158,13 +1212,15 @@ export default function App() {
       try { window.history.replaceState({}, '', window.location.pathname); } catch {}
     }
     if (!supabase) { setAuthReady(true); return; }
-    supabase.auth.getSession().then(({ data }) => { setUser(data.session?.user || null); setAuthReady(true); })
+    supabase.auth.getSession().then(({ data }) => { authUserIdRef.current = data.session?.user?.id || ''; setUser(data.session?.user || null); setAuthReady(true); })
       .catch(() => setAuthReady(true));
     const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
       // A fresh sign-in may be a different account on a shared device:
       // wipe the previous account's local/admin state before switching.
       if (event === 'PASSWORD_RECOVERY') setPasswordRecovery(true);
-      if (event === 'SIGNED_OUT') clearSensitiveClientState();
+      const nextId = session?.user?.id || '';
+      if (event === 'SIGNED_OUT' || (nextId && authUserIdRef.current && nextId !== authUserIdRef.current)) clearSensitiveClientState();
+      authUserIdRef.current = nextId;
       setUser(session?.user || null); setAuthReady(true);
     });
     return () => sub.subscription.unsubscribe();
@@ -1175,10 +1231,11 @@ export default function App() {
   // server-side at payment submission (STUDY20 is the public launch offer
   // shown in the cart placeholder; admins load the full list via RPC).
   useEffect(() => {
-    if (!supabase || !canAccess) return;
+    if (!supabase || !canAccess || !user?.id) return;
+    const uid = user.id;
     let cancelled = false;
     (async () => {
-      setCatalogueLoaded(false); setCatalogueError('');
+      setCatalogueLoadedFor(''); setCatalogueError('');
       let productRes = await supabase.from('products').select(PRODUCT_SAFE_COLUMNS).eq('published', true);
       if (productRes.error && /file_ready|column|schema cache/i.test(productRes.error.message || '')) {
         productRes = await supabase.from('products').select(PRODUCT_SAFE_COLUMNS.replace('file_ready,', '')).eq('published', true);
@@ -1196,8 +1253,8 @@ export default function App() {
         setBundles((bundleRes.data || []).map(b => ({ ...b, emoji: b.emoji || '🎒', gradient: b.gradient || 'from-pink-400 via-violet-500 to-blue-500', published: true })));
       }
       if (!membershipRes.error) setBundleProducts(membershipRes.data || []);
-      setCatalogueLoaded(true);
-    })().catch(() => { if (!cancelled) { setProducts([]); setBundles([]); setCatalogueError('Premium catalogue could not be loaded. Please refresh before buying.'); setCatalogueLoaded(true); } });
+      if (!cancelled) setCatalogueLoadedFor(uid);
+    })().catch(() => { if (!cancelled) { setProducts([]); setBundles([]); setCatalogueError('Premium catalogue could not be loaded. Please refresh before buying.'); setCatalogueLoadedFor(uid); } });
     return () => { cancelled = true; };
   }, [canAccess, user?.id]);
 
@@ -1695,8 +1752,13 @@ export default function App() {
     return list;
   }, [products, board, type, sem, query, sort]);
 
+  const catalogueLoaded = !!user?.id && catalogueLoadedFor === user.id;
   const cartItems = [...new Set(cart)].map(id => [...products, ...bundles].find(p => p.id === id)).filter(Boolean);
-  const staleCartIds = catalogueLoaded ? [...new Set(cart)].filter(id => ![...products, ...bundles].some(p => p.id === id)) : [];
+  // Stale cleanup only after THIS account's catalogue has loaded without
+  // error AND the local+DB cart merge finished — never against an empty
+  // or previous account's catalogue.
+  const staleCartIds = (catalogueLoaded && !catalogueError && cartOwnerRef.current === user?.id && cartDbReadyFor === user?.id)
+    ? [...new Set(cart)].filter(id => ![...products, ...bundles].some(p => p.id === id)) : [];
   const localSubtotal = cartItems.reduce((sum, p) => sum + Number(p.price || 0), 0);
   const quoteForCart = cartQuote && cartQuote.cartKey === [...new Set(cart)].sort().join('|') && cartQuote.couponCode === appliedCouponCode ? cartQuote : null;
   const subtotal = Number(quoteForCart?.subtotal ?? localSubtotal);
@@ -1730,8 +1792,14 @@ export default function App() {
   useEffect(() => { if (page === 'cart' && canAccess && cart.length) refreshCartQuote(appliedCouponCode); }, [page, canAccess, cart.join('|'), appliedCouponCode]);
   useEffect(() => { if (staleCartIds.length) updateCart(cart.filter(id => !staleCartIds.includes(id))); }, [staleCartIds.join('|')]);
   const updateCart = (next) => {
-    const ids = [...new Set(typeof next === 'function' ? next(cart) : next)];
-    if (user?.id && cartOwnerRef.current === user.id) writeScopedCart(user.id, ids);
+    const ids = [...new Set(typeof next === 'function' ? next(cartRef.current) : next)];
+    cartRef.current = ids;
+    if (user?.id && cartOwnerRef.current === user.id) {
+      writeScopedCart(user.id, ids);
+      // Write through to cart_items once hydration/merge finished; before
+      // that the merge step syncs the final merged cart itself.
+      if (cartDbReadyRef.current === user.id) syncCartToDb(user.id, ids);
+    }
     setCart(ids);
   };
   const addToCart = (id) => {
@@ -3133,7 +3201,7 @@ export default function App() {
           <aside className="drawer-enter h-full w-[min(82vw,20rem)] bg-white p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] shadow-2xl overflow-y-auto" onClick={e => e.stopPropagation()}>
             <div className="flex items-center gap-3 min-w-0"><img src="/icons/icon-192.png?v=3" alt="" className="w-11 h-11 shrink-0 rounded-2xl" /><div className="min-w-0"><b className="block text-xl leading-tight whitespace-nowrap">StudyHub</b><div className="text-xs font-bold text-emerald-600">🟢 {liveVisitors.toLocaleString('en-IN')} live visitors</div></div><button aria-label="Close menu" onClick={() => setMenuOpen(false)} className="ml-auto w-9 h-9 rounded-full bg-violet-50 font-black">✕</button></div>
             <nav className="mt-6 space-y-1 font-extrabold">
-              {[['🏠 Home', () => navigate('home')], ['📝 PYQs', () => goLibrary('pyq')], ['📚 Notes', () => goLibrary('notes')], ['💻 Micro Projects', () => goLibrary('micro')], ['👑 Premium Paid Notes', () => navigate('browse')], ['🎯 Daily Quiz / MCQ', () => navigate('quiz')], ['🔮 Important Questions Predictor', () => navigate('predictor')], ['🙋 Student Doubts', () => navigate('doubts')], ['🎁 Rewards & Invite Friends', () => navigate('rewards')], ['🔖 My Library', () => navigate(user ? 'downloads' : 'login')], ['🛒 Cart', () => navigate('cart')], ['👤 Profile', () => navigate(user ? 'account' : 'login')], ['⚙️ Settings & Support', () => navigate('settings')], ['🔐 Privacy & Security Policy', () => navigate('privacy')], ['📄 Terms of Service', () => navigate('terms')], ...(isAdmin ? [['👑 Admin Dashboard', () => navigate('admin')]] : [])].map(([label, action]) => (
+              {[['🏠 Home', () => navigate('home')], ['📝 PYQs', () => goLibrary('pyq')], ['📚 Notes', () => goLibrary('notes')], ['💻 Micro Projects', () => goLibrary('micro')], ['👑 Premium Paid Notes', () => navigate('browse')], ['🎯 Daily Quiz / MCQ', () => navigate('quiz')], ['🔮 Important Questions Predictor', () => navigate('predictor')], ['🙋 Student Doubts', () => navigate('doubts')], ['🎁 Rewards & Invite Friends', () => navigate('rewards')], ['🔖 My Library', () => navigate(user ? 'downloads' : 'login')], [cart.length ? `🛒 Cart (${cart.length})` : '🛒 Cart', () => navigate('cart')], ['👤 Profile', () => navigate(user ? 'account' : 'login')], ['⚙️ Settings & Support', () => navigate('settings')], ['🔐 Privacy & Security Policy', () => navigate('privacy')], ['📄 Terms of Service', () => navigate('terms')], ...(isAdmin ? [['👑 Admin Dashboard', () => navigate('admin')]] : [])].map(([label, action]) => (
                 <button key={label} onClick={action} className="w-full text-left px-4 py-3 rounded-2xl hover:bg-violet-50">{label}</button>
               ))}
             </nav>
@@ -3221,7 +3289,7 @@ export default function App() {
           </section>
 
           <div className="flex items-center mt-9 mb-3"><h2 className="min-w-0 text-xl sm:text-2xl font-black">👑 Premium Paid Notes</h2><button onClick={() => navigate('browse')} className="ml-auto shrink-0 whitespace-nowrap text-violet-700 font-extrabold text-sm">View All →</button></div>
-          <p className="text-sm text-slate-500 -mt-1 mb-3">Paid notes, IMP questions and projects — pay by UPI, admin approves, files open view-only inside StudyHub.</p>{catalogueError && <p role="alert" className="bg-pink-50 border border-pink-200 text-pink-900 rounded-2xl p-3 text-sm font-bold mb-3">{catalogueError}</p>}{!catalogueLoaded && <p className="text-sm font-semibold text-slate-500 mb-3">Loading premium catalogue…</p>}
+          <p className="text-sm text-slate-500 -mt-1 mb-3">Paid notes, IMP questions and projects — pay by UPI, admin approves, files open view-only inside StudyHub.</p>{catalogueError && <p role="alert" className="bg-pink-50 border border-pink-200 text-pink-900 rounded-2xl p-3 text-sm font-bold mb-3">{catalogueError}</p>}{!catalogueLoaded && !catalogueError && <p className="text-sm font-semibold text-slate-500 mb-3">Loading premium catalogue…</p>}
           <div className="stagger grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
             {paidProducts.map(p => <ProductCard key={p.id} p={p} unlocked={canViewPaidProduct(p)} owned={purchasedProductIds.has(p.id)} pending={pendingItemIds.has(p.id)} fileReady={productFileReady(p)} inCart={cart.includes(p.id)} onAdd={addToCart} onView={openViewer} />)}
           </div>
@@ -4789,6 +4857,12 @@ export default function App() {
         </div>
       </footer>
 
+{user && page !== 'home' && page !== 'cart' && !['login','signup','forgot'].includes(page) && (
+        <button type="button" onClick={() => navigate('cart')} aria-label={`Cart, ${cart.length} item${cart.length === 1 ? '' : 's'}`} className="fixed bottom-[calc(9.25rem+env(safe-area-inset-bottom))] md:bottom-24 right-3 md:right-5 z-40 w-12 h-12 rounded-full bg-violet-600 text-white text-lg shadow-soft flex items-center justify-center">
+          <span aria-hidden="true" className="leading-none">🛒</span>
+          <span aria-hidden="true" className="absolute -top-1.5 -right-1.5 min-w-5 h-5 px-1 rounded-full bg-pink-600 ring-2 ring-white text-white text-[11px] leading-none font-black flex items-center justify-center">{cart.length > 99 ? '99+' : cart.length}</span>
+        </button>
+      )}
       <a href={TELEGRAM} target="_blank" rel="noreferrer" aria-label="Telegram support" className="telegram-float fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom))] md:bottom-5 right-3 md:right-5 w-11 h-11 md:w-12 md:h-12 rounded-full bg-sky-500/95 text-white text-lg md:text-xl flex items-center justify-center shadow-soft z-40">✈️</a>
       <nav aria-label="Main" className="bottom-nav fixed bottom-0 inset-x-0 z-50 bg-white/95 backdrop-blur-xl border-t border-violet-100 px-1.5 pt-2 pb-[calc(.65rem+env(safe-area-inset-bottom))] grid grid-cols-5 gap-1 shadow-[0_-10px_35px_rgba(76,29,149,.12)]">
         {[['home','Home',()=>navigate('home')],['pyq','PYQs',()=>goLibrary('pyq',{clearFilters:true})],['quiz','Quiz',()=>navigate('quiz')],['doubts','Doubts',()=>navigate('doubts')],['account','Profile',()=>navigate(user?'account':'login')]].map(([key,label,action])=>{const active=(key==='home'&&page==='home')||(key==='pyq'&&page==='library')||(key==='quiz'&&page==='quiz')||(key==='doubts'&&page==='doubts')||(key==='account'&&['account','login','signup','forgot','settings','downloads'].includes(page)); return <button type="button" key={key} onClick={action} aria-current={active ? 'page' : undefined} className={`single-tap min-w-0 min-h-[58px] px-1 py-1.5 rounded-2xl flex flex-col items-center justify-center gap-0.5 text-[11px] leading-[14px] font-extrabold whitespace-nowrap [overflow-wrap:normal] ${active?'text-violet-700 bg-violet-100':'text-slate-500'}`}><svg aria-hidden="true" className="exact-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={({home:'M4 11 12 4l8 7v9h-6v-6H10v6H4z',pyq:'M7 3h7l4 4v14H7zM14 3v5h5M10 12h5M10 16h5',quiz:'M12 20a8 8 0 1 1 8-8 8 8 0 0 1-8 8ZM9.5 9a2.5 2.5 0 1 1 3.4 2.3c-.8.3-.9.8-.9 1.7M12 17h.01',doubts:'M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5Z',account:'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM4 21c1-4 4-6 8-6s7 2 8 6'})[key]}/></svg><span className="pointer-events-none block leading-[14px]">{label}</span></button>;})}
