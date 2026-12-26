@@ -1713,6 +1713,25 @@ export default function App() {
     const t = setTimeout(() => { import('./components/PdfCanvasViewer.jsx').catch(() => {}); }, 1500);
     return () => clearTimeout(t);
   }, [user?.id]);
+  useEffect(() => {
+    if (!user || !supabase) return undefined;
+    const keepSessionFresh = async () => {
+      if (document.visibilityState !== 'visible') return;
+      const { data } = await supabase.auth.getSession();
+      const exp = data.session?.expires_at;
+      if (!exp || exp * 1000 < Date.now() + 5 * 60000) {
+        await supabase.auth.refreshSession().catch(() => {});
+      }
+    };
+    document.addEventListener('visibilitychange', keepSessionFresh);
+    window.addEventListener('focus', keepSessionFresh);
+    window.addEventListener('online', keepSessionFresh);
+    return () => {
+      document.removeEventListener('visibilitychange', keepSessionFresh);
+      window.removeEventListener('focus', keepSessionFresh);
+      window.removeEventListener('online', keepSessionFresh);
+    };
+  }, [user?.id]);
   useEffect(() => { if (user) { setProfileCheckedId(null); loadProfile(); } else { setProfile(null); setProfileCheckedId(null); setMyOrders([]); setMyPurchases([]); } }, [user?.id, profileReloadKey]);
   useEffect(() => { if (page === 'admin' && isAdmin && canAccess) loadAdminDashboard(); }, [page, canAccess, user?.id, profile?.role, profile?.suspended]);
   useEffect(() => { if (page === 'admin' && adminTab === 'notifications' && isAdmin && canAccess) loadAdminNotifications(); }, [page, adminTab, canAccess, user?.id, profile?.role, profile?.suspended]);
@@ -2782,7 +2801,7 @@ export default function App() {
     // otherwise the Edge Function correctly returns "Login required"
     // even though the app still shows the signed-in shell.
     const expiresAt = sessionData?.session?.expires_at;
-    if (!accessToken || (expiresAt && expiresAt * 1000 < Date.now() + 60000)) {
+    if (!accessToken || (expiresAt && expiresAt * 1000 < Date.now() + 5 * 60000)) {
       const refreshed = await supabase.auth.refreshSession();
       accessToken = refreshed.data?.session?.access_token || accessToken;
     }
@@ -2792,6 +2811,15 @@ export default function App() {
       const refreshed = await supabase.auth.refreshSession();
       const freshToken = refreshed.data?.session?.access_token;
       if (freshToken && freshToken !== accessToken) response = await request(freshToken);
+      if (response.status === 401) {
+        // Refresh token is no longer valid (common after iOS suspends
+        // the installed app): clear the stale session and send the
+        // student to login instead of looping "Login required".
+        await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+        setUser(null);
+        navigate('login');
+        throw new Error('Your session expired. Please log in again to open this file.');
+      }
     }
     if (!response.ok) {
       let detail = '';

@@ -1,4 +1,4 @@
-/* StudyHub service worker (v4)
+/* StudyHub service worker (v5)
  * Offline support is intentionally limited to the public app shell.
  * It never caches Supabase/API responses, auth data, payment data,
  * private product files, payment proofs, or user-specific pages.
@@ -16,9 +16,9 @@
  *   immutable, so a page still running the previous build can finish
  *   loading its lazy chunks after this worker activates.
  */
-const CACHE_VERSION = 'studyhub-shell-v4';
+const CACHE_VERSION = 'studyhub-shell-v5';
 const SHELL_CACHE = CACHE_VERSION;
-const STATIC_CACHE = 'studyhub-static-v4';
+const STATIC_CACHE = 'studyhub-static-v5';
 const ICON_VERSION = 'v=4';
 
 const STATIC_URLS = [
