@@ -1708,6 +1708,11 @@ export default function App() {
   const itemFileReady = (item) => bundles.some(b => b.id === item?.id) ? bundleFileReady(item) : productFileReady(item);
   const bundleContents = (bundle) => bundleProducts.filter(x => x.bundle_id === bundle.id).map(x => products.find(p => p.id === x.product_id)).filter(Boolean);
   const bundleValue = (bundle) => bundleContents(bundle).reduce((sum, p) => sum + Number(p.price || 0), 0);
+  useEffect(() => {
+    if (!user) return undefined;
+    const t = setTimeout(() => { import('./components/PdfCanvasViewer.jsx').catch(() => {}); }, 1500);
+    return () => clearTimeout(t);
+  }, [user?.id]);
   useEffect(() => { if (user) { setProfileCheckedId(null); loadProfile(); } else { setProfile(null); setProfileCheckedId(null); setMyOrders([]); setMyPurchases([]); } }, [user?.id, profileReloadKey]);
   useEffect(() => { if (page === 'admin' && isAdmin && canAccess) loadAdminDashboard(); }, [page, canAccess, user?.id, profile?.role, profile?.suspended]);
   useEffect(() => { if (page === 'admin' && adminTab === 'notifications' && isAdmin && canAccess) loadAdminNotifications(); }, [page, adminTab, canAccess, user?.id, profile?.role, profile?.suspended]);
@@ -2857,20 +2862,22 @@ export default function App() {
   // Prefetch only on intent (hover/focus/touch), never for the whole list.
   function prefetchResource(resource) {
     if (!resource?.id || !supabase || !user) return;
-    if (Number(resource.size_bytes || 0) > 5 * 1024 * 1024) return;
+    if (Number(resource.size_bytes || 0) > 15 * 1024 * 1024) return;
     if (navigator.connection?.saveData || /2g/.test(navigator.connection?.effectiveType || '')) return;
     if (resourceBlobCacheRef.current.has(resource.id) || resourceBlobPromiseRef.current.has(resource.id)) return;
     getCachedResource(resource).catch(() => { /* preview click will retry and show the error */ });
   }
   function schedulePrefetchResource(resource) {
     if (resourcePrefetchTimerRef.current) clearTimeout(resourcePrefetchTimerRef.current);
-    resourcePrefetchTimerRef.current = setTimeout(() => prefetchResource(resource), 600);
+    resourcePrefetchTimerRef.current = setTimeout(() => prefetchResource(resource), 120);
   }
   function cancelPrefetchResource() {
     if (resourcePrefetchTimerRef.current) clearTimeout(resourcePrefetchTimerRef.current);
   }
   const resourcePrefetchProps = (resource) => ({
     onPointerEnter: () => schedulePrefetchResource(resource),
+    onPointerDown: () => { cancelPrefetchResource(); import('./components/PdfCanvasViewer.jsx').catch(() => {}); prefetchResource(resource); },
+    onTouchStart: () => { import('./components/PdfCanvasViewer.jsx').catch(() => {}); prefetchResource(resource); },
     onPointerLeave: cancelPrefetchResource,
     onFocus: () => schedulePrefetchResource(resource),
   });
