@@ -3,8 +3,8 @@ import { supabase, isConfigured, ADMIN_EMAIL, SUPABASE_URL, SUPABASE_ANON_KEY } 
 import { resourceSections } from './lib/seed.js';
 import { PAYMENT_QR_DATA_URI, PAYMENT_PAYEE } from './lib/paymentQr.js';
 import { QUIZ_DEPARTMENTS, QUIZ_CATALOG, DOUBT_SUBJECTS, quizStreak, makeReferralCode, quizSubjectsFor } from './lib/quizDoubts.js';
-import DbatuQuiz from './components/DbatuQuiz.jsx';
-import AdminDbatuQuiz from './components/AdminDbatuQuiz.jsx';
+const DbatuQuiz = lazy(() => import('./components/DbatuQuiz.jsx'));
+const AdminDbatuQuiz = lazy(() => import('./components/AdminDbatuQuiz.jsx'));
 // Lazy: PDF.js (and its worker) only download when a PDF is opened, so the
 // login/home bundle does not grow for students who never preview a file.
 const PdfCanvasViewer = lazy(() => import('./components/PdfCanvasViewer.jsx'));
@@ -465,7 +465,7 @@ function PrivacyPolicyContent() {
     <p><b>Live visitors.</b> While you are signed in, StudyHub uses a random ID kept only for that browser session to count live visitors. It is not a stable device ID and is cleared when you log out.</p>
     <p><b>On your device.</b> Your browser stores your login session, app preferences, and things like cart, saved resources, recent searches, notification read state and local quiz/doubt copies so the app works smoothly. Your cart is stored separately for your account on this device and in your StudyHub account (only you can read it) so it survives reload and sign-out/sign-in; other sensitive StudyHub data stored by the app is cleared when you log out or switch accounts. The installed app caches only the public app shell for offline opening — not your account data, payments or private files.</p>
     <p><b>Service providers.</b> We use Supabase for authentication, database, private file storage and live updates, Vercel for website hosting, and Google services where you choose Google sign-in or where free study files are stored. If you tap Telegram or WhatsApp buttons, you leave StudyHub and anything you send there (for example a reward request or support message) is handled under that service's own privacy policy. We do not sell your personal data and we do not use it for third-party advertising.</p>
-    <p><b>Admin access and audit log.</b> Students cannot open the Admin Panel. The owner is the full admin. Co-admins have limited help access for catalogue, payments, students, quiz, doubts and notifications, but they cannot change the owner, assign/remove co-admins, or change security/audit settings; student email/phone are masked for co-admins in the student list, and support messages, payment CSV export and the audit log are owner-only. Key admin actions are logged for the owner: manual payment approval/rejection, co-admin assignment/reactivation/removal, and product publishing/unpublishing/deletion. The audit log records who acted, the action and time, without storing UTRs, payer phone numbers, payment screenshots or paid-file paths.</p>
+    <p><b>Admin access and audit log.</b> Students cannot open the Admin Panel. The owner is the full admin. Co-admins have limited help access for catalogue, payments, students, quiz, doubts and notifications, but they cannot change the owner, assign/remove co-admins, or change security/audit settings; co-admins can see student email/phone in the student list and full payment details (buyer email, payer name/phone, UTR and payment screenshot) in Payments like the admin, and support messages, payment CSV export and the audit log are owner-only. Key admin actions are logged for the owner: manual payment approval/rejection, co-admin assignment/reactivation/removal, and product publishing/unpublishing/deletion. The audit log records who acted, the action and time, without storing UTRs, payer phone numbers, payment screenshots or paid-file paths.</p>
     <p><b>Your choices.</b> You can update your name, phone, course, university and profile photo in your profile, remove your photo, and log out at any time. For access, correction or deletion requests, or any privacy question, contact <a className="font-bold text-violet-700" href="mailto:studyhubowner@gmail.com">studyhubowner@gmail.com</a> or Telegram @StudyHubOwner. Some payment/order records may need to be kept for accounting, fraud prevention and resolving disputes.</p>
     <p><b>Security and changes.</b> We use login-gated access, private storage, short-lived file links and security headers to protect your data, but no online service can guarantee absolute security. If this policy changes materially, the updated version will be posted here.</p>
   </>);
@@ -476,7 +476,7 @@ function AdminSecurityPolicyContent({ isOwner }) {
   const rules = [
     ['📚 Material access', 'Free PYQs, notes and micro projects are for signed-in, non-suspended students. Paid material unlocks only for the buying account after an admin checks and approves the payment and the purchase is activated. A payment screenshot or UTR alone never unlocks a paid file.'],
     ['👑 Owner admin', 'The owner has full Admin Panel control, including Team/co-admin assignment and removal, support messages, payment CSV export, security policy and the audit log. Only the owner can change who is a co-admin. The owner account must use a strong, unique password and two-step verification wherever available.'],
-    ['🛡️ Co-admin limits', 'Co-admins may help with payments, catalogue, students, resources, quiz, doubts and notifications. Co-admins cannot change the owner, assign/remove co-admins, open Team or support Messages, export payment CSV, change security/audit settings, or read the audit log. Student email/phone are masked for co-admins in the student list.'],
+    ['🛡️ Co-admin limits', 'Co-admins may help with payments, catalogue, students, resources, quiz, doubts and notifications. Co-admins cannot change the owner, assign/remove co-admins, open Team or support Messages, export payment CSV, change security/audit settings, or read the audit log. Co-admins can see student email/phone in the student list and full payment details (buyer email, payer name/phone, UTR and payment screenshot) in Payments, like the admin.'],
     ['🎓 Students', 'Students cannot open the Admin Panel or use admin actions. Students must not share accounts, paid files, downloaded copies, or screenshots/photos of paid pages. Misuse, fake payment proof, spam or abuse may lead to rejection, suspension and loss of access.'],
     ['🧾 Audit log', 'Key admin actions are recorded for the owner: manual payment approval/rejection, co-admin assignment/reactivation/removal, and product publishing/unpublishing/deletion. Entries show the acting admin, action, affected record and time. UTRs, payer phone numbers, payment screenshots and paid-file paths are not copied into the audit log.'],
     ['🔐 Admin safety rules', 'Never share an admin password, OTP or login session. Do not approve a payment from a screenshot alone—check the UTR, amount and account. Do not download or forward student payment screenshots or personal data unless needed for support. Log out on shared devices and tell the owner immediately about a lost device, suspicious login or accidental approval.'],
@@ -518,7 +518,10 @@ export default function App() {
   const [resSort, setResSort] = useState('newest');
   const [resTotal, setResTotal] = useState(0);
   const [resLoading, setResLoading] = useState(true);
-  const [resCounts, setResCounts] = useState(() => Object.fromEntries(resourceSections.map(x => [x.key, null])));
+  const [resCounts, setResCounts] = useState(() => {
+    const cached = safeJson('sh_res_counts', {});
+    return Object.fromEntries(resourceSections.map(x => [x.key, Number.isFinite(cached?.[x.key]) ? cached[x.key] : null]));
+  });
   const [resOptions, setResOptions] = useState({ board: [], sem: [], session: [], year: [] });
   const [board, setBoard] = useState('All');
   const [type, setType] = useState('All');
@@ -793,7 +796,6 @@ export default function App() {
     setProducts([]); setBundles([]); setBundleProducts([]); setCatalogueLoadedFor(''); setCatalogueError('');
     setCoupons([]);
     setResources([]); setResourcesSection(null); setResTotal(0);
-    setResCounts(Object.fromEntries(resourceSections.map(x => [x.key, null])));
     setQuery(''); setResBoard('All'); setResSem('All'); setResSession('All'); setResYear('All');
     setFeedbackText(''); setContribution({ title: '', type: 'Notes', link: '', note: '' });
     setPasswordForm({ next: '', confirm: '' });
@@ -1238,15 +1240,15 @@ export default function App() {
     let cancelled = false;
     (async () => {
       setCatalogueLoadedFor(''); setCatalogueError('');
-      let productRes = await supabase.from('products').select(PRODUCT_SAFE_COLUMNS).eq('published', true);
+      let [productRes, bundleRes, membershipRes] = await Promise.all([
+        supabase.from('products').select(PRODUCT_SAFE_COLUMNS).eq('published', true),
+        supabase.from('bundles').select(BUNDLE_SAFE_COLUMNS).eq('published', true),
+        supabase.from('bundle_products').select('bundle_id,product_id'),
+      ]);
       if (productRes.error && /file_ready|column|schema cache/i.test(productRes.error.message || '')) {
         productRes = await supabase.from('products').select(PRODUCT_SAFE_COLUMNS.replace('file_ready,', '')).eq('published', true);
         if (!productRes.error) productRes = { ...productRes, data: (productRes.data || []).map(p => ({ ...p, file_ready: false })) };
       }
-      const [bundleRes, membershipRes] = await Promise.all([
-        supabase.from('bundles').select(BUNDLE_SAFE_COLUMNS).eq('published', true),
-        supabase.from('bundle_products').select('bundle_id,product_id'),
-      ]);
       if (cancelled) return;
       if (productRes.error || bundleRes.error) {
         setProducts([]); setBundles([]); setCatalogueError('Premium catalogue could not be loaded. Please refresh before buying.');
@@ -1266,11 +1268,14 @@ export default function App() {
     if (!supabase || !canAccess) return;
     let cancelled = false;
     (async () => {
-      const rpc = await supabase.rpc('resource_counts').catch(() => ({ data: null, error: true }));
+      // NOTE: supabase-js query builders are thenables without .catch();
+      // calling .catch() throws and previously left counts stuck at '…'.
+      let rpc;
+      try { rpc = await supabase.rpc('resource_counts'); } catch { rpc = { data: null, error: true }; }
       if (!cancelled && !rpc.error && rpc.data) {
         const bySection = rpc.data.bySection || rpc.data.by_section || rpc.data; const rows = Array.isArray(bySection) ? bySection : Object.entries(bySection).map(([section, count]) => ({ section, count }));
         const next = {}; rows.forEach(r => { if (r.section) next[r.section] = Number(r.count ?? r.total ?? 0); });
-        if (Object.keys(next).length) { setResCounts(prev => ({ ...prev, ...next })); return; }
+        if (Object.keys(next).length) { setResCounts(prev => { const merged = { ...prev, ...next }; try { localStorage.setItem('sh_res_counts', JSON.stringify(merged)); } catch { /* ignore */ } return merged; }); return; }
       }
       const pairs = await Promise.all(resourceSections.map(async (sec) => {
         let { count, error } = await supabase.from('resources')
@@ -1286,6 +1291,7 @@ export default function App() {
       setResCounts(prev => {
         const next = { ...prev };
         pairs.forEach(([k, c]) => { if (c != null) next[k] = c; });
+        try { localStorage.setItem('sh_res_counts', JSON.stringify(next)); } catch { /* ignore */ }
         return next;
       });
     })();
@@ -1340,6 +1346,9 @@ export default function App() {
       if (seen.has(key)) return false; seen.add(key); return true;
     });
     setResTotal(count ?? rows.length);
+    if (!offset && !query.trim() && resBoard === 'All' && resSem === 'All' && resSession === 'All' && resYear === 'All' && count != null) {
+      setResCounts(prev => prev[requestedSection] === count ? prev : { ...prev, [requestedSection]: count });
+    }
     setResourcesSection(requestedSection);
     setResources(prev => { if (!offset) return rows; const ids = new Set(prev.map(r => r.id)); const keys = new Set(prev.map(r => normalizedTitleKey(r.title))); return [...prev, ...rows.filter(r => !ids.has(r.id) && !keys.has(normalizedTitleKey(r.title)))]; });
     // Filter options grow from the data actually loaded.
@@ -1627,8 +1636,7 @@ export default function App() {
       }
 
       // Students: explicit profile columns, with graceful fallback if an
-      // older database has not run 0005/0006 yet. For co-admins, email and
-      // phone are masked before they ever enter UI state.
+      // older database has not run 0005/0006 yet.
       let studentsRes = await supabase.from('profiles')
         .select('id,email,role,suspended,created_at,full_name,phone,course,university,avatar_url')
         .order('created_at', { ascending: false }).limit(1000);
@@ -1643,9 +1651,9 @@ export default function App() {
           .order('created_at', { ascending: false }).limit(1000);
       }
       const studentRows = studentsRes.data || [];
-      take('Students', studentsRes, () => setAdminStudents(isOwner
-        ? studentRows
-        : studentRows.map(student => ({ ...student, email: maskEmail(student.email), phone: maskPhone(student.phone) }))));
+      // Owner decision 2026-12-27: co-admins see students like the admin
+      // (full email/phone in the student list).
+      take('Students', studentsRes, () => setAdminStudents(studentRows));
       if (isOwner) {
         const coAdminsRes = await supabase.rpc('list_co_admins');
         if (coAdminsRes.error) {
@@ -3632,7 +3640,7 @@ export default function App() {
             {quizNeedsMigration && isAdmin && <p className="mt-4 bg-amber-50 border border-amber-200 text-amber-900 rounded-3xl p-4 text-sm font-semibold">Quiz attempts could not be refreshed. Please check the DBATU quiz database setup and refresh.</p>}
 
             <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_320px] gap-4 mt-5 items-start w-full min-w-0">
-              <DbatuQuiz key={user?.id || 'guest'} supabase={supabase} user={user} isAdmin={isAdmin} setMsg={setMsg} accountId={user?.id || ''} onAttemptSaved={async payload => { if (!payload?.userId || payload.userId === user?.id) { await loadQuiz(); await loadRewardsSummary(); } }} onPointsChanged={async payload => { if (!payload?.userId || payload.userId === user?.id) { await loadQuiz(); await loadRewardsSummary(); } }} />
+              <Suspense fallback={<div role="status" className="p-8 text-center font-extrabold text-violet-800">Loading quiz…</div>}><DbatuQuiz key={user?.id || 'guest'} supabase={supabase} user={user} isAdmin={isAdmin} setMsg={setMsg} accountId={user?.id || ''} onAttemptSaved={async payload => { if (!payload?.userId || payload.userId === user?.id) { await loadQuiz(); await loadRewardsSummary(); } }} onPointsChanged={async payload => { if (!payload?.userId || payload.userId === user?.id) { await loadQuiz(); await loadRewardsSummary(); } }} /></Suspense>
 
               <aside className="space-y-4 w-full min-w-0 max-w-full overflow-hidden">
                 <div className="bg-white rounded-[2rem] shadow-soft p-4 sm:p-5 w-full min-w-0 overflow-hidden">
@@ -4321,7 +4329,7 @@ export default function App() {
             <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-3 min-w-0">
               <div className="flex-1 min-w-0">
                 <h2 className="text-3xl sm:text-4xl font-black text-violet-950 leading-tight">👑 Admin Dashboard</h2>
-                <p className="text-sm text-slate-600 mt-1">{isOwner ? '👑 Owner Admin' : '🛡️ Co-Admin'} · Manual UPI approval, catalogue, students, resources and notifications in one place.{isCoAdmin ? ' Team, support messages and CSV export are owner-only; student email/phone are masked.' : ''}</p>
+                <p className="text-sm text-slate-600 mt-1">{isOwner ? '👑 Owner Admin' : '🛡️ Co-Admin'} · Manual UPI approval, catalogue, students, resources and notifications in one place.{isCoAdmin ? ' Team, support messages and CSV export are owner-only.' : ''}</p>
               </div>
               {isAdmin && <button disabled={adminLoading} onClick={loadAdminDashboard} className="self-start sm:self-auto sm:ml-auto shrink-0 whitespace-nowrap px-5 py-2.5 rounded-full bg-violet-700 text-white font-extrabold shadow-soft disabled:opacity-40">{adminLoading ? 'Refreshing…' : '↻ Refresh All'}</button>}
             </div>
@@ -4786,7 +4794,7 @@ export default function App() {
 
 
               {adminTab === 'quiz' && (
-                <AdminDbatuQuiz key={user?.id || 'guest'} accountId={user?.id || ''} supabase={supabase} user={user} setMsg={setMsg} navigate={navigate} />
+                <Suspense fallback={<div role="status" className="p-8 text-center font-extrabold text-violet-800">Loading quiz admin…</div>}><AdminDbatuQuiz key={user?.id || 'guest'} accountId={user?.id || ''} supabase={supabase} user={user} setMsg={setMsg} navigate={navigate} /></Suspense>
               )}
 
               {adminTab === 'doubts' && (<>
@@ -4859,7 +4867,7 @@ export default function App() {
                               <span className="ml-auto text-xs text-slate-500">{fmtDateTime(entry.created_at)}</span>
                             </div>
                             <p className="text-sm text-slate-600 mt-2 break-all">
-                              By {entry.actor_email || 'Unknown admin'} · {entry.actor_role === 'admin' ? 'Owner Admin' : 'Co-Admin'} · {String(entry.entity_type || 'record').replaceAll('_', ' ')} {entry.entity_id || ''}
+                              By {entry.actor_email || 'Unknown admin'} · {entry.actor_role === 'admin' ? 'Owner Admin' : entry.actor_role === 'co_admin' ? 'Co-Admin' : entry.actor_role === 'student' ? 'Student' : entry.actor_role ? String(entry.actor_role).replaceAll('_', ' ') : 'System'} · {String(entry.entity_type || 'record').replaceAll('_', ' ')} {entry.entity_id || ''}
                             </p>
                           </article>
                         ))}
