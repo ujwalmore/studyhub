@@ -160,6 +160,21 @@ const SETTINGS_LABELS = {
 };
 const fmtDate = (v) => v ? new Date(v).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
 const fmtDateTime = (v) => v ? new Date(v).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : '—';
+// Student presence (migration 0035): heartbeat stamps profiles.last_seen_at
+// every 30s while the site is open. Online = seen within the last 2 minutes.
+const presenceInfo = (lastSeenAt, nowMs = Date.now()) => {
+  if (!lastSeenAt) return { online: false, label: 'Offline · never seen' };
+  const seenMs = new Date(lastSeenAt).getTime();
+  if (!Number.isFinite(seenMs)) return { online: false, label: 'Offline' };
+  const diffSec = Math.max(0, Math.floor((nowMs - seenMs) / 1000));
+  if (diffSec < 120) return { online: true, label: 'Online now' };
+  const mins = Math.floor(diffSec / 60);
+  const rel = mins < 60 ? `${mins} min ago`
+    : mins < 1440 ? `${Math.floor(mins / 60)} hr ago`
+    : mins < 10080 ? `${Math.floor(mins / 1440)} day(s) ago`
+    : fmtDate(lastSeenAt);
+  return { online: false, label: `Offline · last seen ${rel}` };
+};
 // Tolerate older/alternate notification column names from partial migrations
 // (recipient vs recipient_id, message vs body, url vs link, ...).
 const normalizeNotification = (n) => n && ({
@@ -572,6 +587,13 @@ export default function App() {
   const [reviewConfirm, setReviewConfirm] = useState(null);
   const [proofViewer, setProofViewer] = useState(null);
   const [adminTab, setAdminTab] = useState('overview');
+  const [presenceNow, setPresenceNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (page !== 'admin' || adminTab !== 'students') return;
+    setPresenceNow(Date.now());
+    const t = setInterval(() => setPresenceNow(Date.now()), 30000);
+    return () => clearInterval(t);
+  }, [page, adminTab]);
   const [adminLoading, setAdminLoading] = useState(false);
   const [adminBusy, setAdminBusy] = useState('');
   const [adminStats, setAdminStats] = useState(null);
@@ -1638,8 +1660,14 @@ export default function App() {
       // Students: explicit profile columns, with graceful fallback if an
       // older database has not run 0005/0006 yet.
       let studentsRes = await supabase.from('profiles')
-        .select('id,email,role,suspended,created_at,full_name,phone,course,university,avatar_url')
+        .select('id,email,role,suspended,created_at,full_name,phone,course,university,avatar_url,last_seen_at')
         .order('created_at', { ascending: false }).limit(1000);
+      if (studentsRes.error) {
+        // Pre-0035 database: no last_seen_at column yet.
+        studentsRes = await supabase.from('profiles')
+          .select('id,email,role,suspended,created_at,full_name,phone,course,university,avatar_url')
+          .order('created_at', { ascending: false }).limit(1000);
+      }
       if (studentsRes.error) {
         studentsRes = await supabase.from('profiles')
           .select('id,email,role,suspended,created_at,full_name,phone')
@@ -4608,7 +4636,7 @@ export default function App() {
               </>)}
 
               {adminTab === 'students' && (<>
-                <div className="flex flex-wrap items-center gap-3 mt-4"><h3 className="text-2xl font-black">🎓 Accounts</h3><span className="px-3 py-1 rounded-full bg-violet-100 font-bold text-sm">{adminStudents.filter(x => x.role === 'student').length} student(s) · {adminStudents.length} account(s)</span></div>
+                <div className="flex flex-wrap items-center gap-3 mt-4"><h3 className="text-2xl font-black">🎓 Accounts</h3><span className="px-3 py-1 rounded-full bg-violet-100 font-bold text-sm">{adminStudents.filter(x => x.role === 'student').length} student(s) · {adminStudents.length} account(s)</span><span className="px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 font-bold text-sm">🟢 {adminStudents.filter(x => presenceInfo(x.last_seen_at, presenceNow).online).length} online now</span></div>
                 <input value={studentSearch} onChange={e => setStudentSearch(e.target.value)} placeholder="🔍 Search name, email, phone, course or university…" className="w-full border border-violet-100 rounded-full px-5 py-3 bg-white shadow-sm mt-4" />
                 <p className="text-sm font-semibold text-slate-500 mt-3">Showing {filteredAdminStudents.length} of {adminStudents.length} account(s), including owner/co-admin accounts. Suspension blocks new manual-payment submissions.</p>
                 <div className="space-y-3 mt-3">
@@ -4616,12 +4644,13 @@ export default function App() {
                     const stats = studentOrderStats[student.id] || { orders: 0, spent: 0 };
                     const studentIsOwner = student.role === 'admin' || student.email?.toLowerCase() === ADMIN_EMAIL;
                     const studentIsCoAdmin = student.role === 'co_admin';
+                    const presence = presenceInfo(student.last_seen_at, presenceNow);
                     return (
                       <div key={student.id} className="bg-white rounded-3xl p-5 shadow-soft min-w-0 overflow-hidden">
                         <div className="flex flex-wrap items-start gap-3">
                           <Avatar src={student.avatar_url} name={student.full_name} email={student.email} className="w-12 h-12 text-base" />
                           <div className="flex-1 min-w-0">
-                            <div className="flex flex-wrap items-center gap-2"><b className="text-lg break-words [overflow-wrap:anywhere]">{student.full_name || student.email}</b><span className={`px-2.5 py-1 rounded-full text-[11px] font-black ${studentIsOwner ? 'bg-amber-100' : studentIsCoAdmin ? 'bg-violet-100 text-violet-800' : student.suspended ? 'bg-pink-100 text-pink-700' : 'bg-emerald-100'}`}>{studentIsOwner ? '👑 OWNER ADMIN' : studentIsCoAdmin ? '🛡️ CO-ADMIN' : student.suspended ? '⛔ SUSPENDED' : '✅ ACTIVE'}</span></div>
+                            <div className="flex flex-wrap items-center gap-2"><b className="text-lg break-words [overflow-wrap:anywhere]">{student.full_name || student.email}</b><span className={`px-2.5 py-1 rounded-full text-[11px] font-black ${studentIsOwner ? 'bg-amber-100' : studentIsCoAdmin ? 'bg-violet-100 text-violet-800' : student.suspended ? 'bg-pink-100 text-pink-700' : 'bg-emerald-100'}`}>{studentIsOwner ? '👑 OWNER ADMIN' : studentIsCoAdmin ? '🛡️ CO-ADMIN' : student.suspended ? '⛔ SUSPENDED' : '✅ ACTIVE'}</span><span title={student.last_seen_at ? `Last seen ${fmtDateTime(student.last_seen_at)}` : 'Never seen online'} className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-black ${presence.online ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-500'}`}><span className={`w-2 h-2 rounded-full ${presence.online ? 'bg-emerald-500' : 'bg-slate-400'}`} />{presence.online ? 'ONLINE' : presence.label.toUpperCase()}</span></div>
                             <div className="text-sm text-slate-600 mt-1 break-words [overflow-wrap:anywhere]">
                               {student.email}{student.phone ? ` · ${student.phone}` : ''}<br />
                               {[student.course, student.university].filter(Boolean).join(' · ') || 'Course/university not added'} · Joined {fmtDate(student.created_at)}<br />
