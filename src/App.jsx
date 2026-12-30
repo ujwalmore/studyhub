@@ -2438,11 +2438,28 @@ export default function App() {
       .toLowerCase().includes(studentSearch.trim().toLowerCase()));
   const filteredAdminMessages = adminMessages.filter(message =>
     `${message.name || ''} ${message.email || ''} ${message.body || ''}`.toLowerCase().includes(messageSearch.trim().toLowerCase()));
-  const fallbackRevenue = adminPayments.filter(p => p.status === 'approved').reduce((sum, p) => sum + Number(p.amount || 0), 0)
-    + adminOrders.filter(o => o.status === 'paid' && !adminPayments.some(p => p.order_id === o.id && p.status === 'approved'))
+  // Revenue reset baseline (owner request 2026-12-30 16:02 IST): Approved
+  // revenue shows ₹0 from the reset moment; orders/payments are untouched
+  // and revenue approved/paid after the reset counts normally. The server
+  // baseline lives in admin_settings (migration 0036) and the stats RPC
+  // returns revenueResetAt; this constant keeps the fallback in sync and
+  // covers the window before the migration runs.
+  const REVENUE_RESET_AT = Date.parse('2026-12-30T10:32:00Z');
+  const afterRevenueReset = value => {
+    const t = Date.parse(value || '');
+    return Number.isFinite(t) && t > REVENUE_RESET_AT;
+  };
+  const fallbackRevenue = adminPayments
+    .filter(p => p.status === 'approved' && afterRevenueReset(p.reviewed_at || p.created_at))
+    .reduce((sum, p) => sum + Number(p.amount || 0), 0)
+    + adminOrders
+      .filter(o => o.status === 'paid' && afterRevenueReset(o.paid_at || o.created_at)
+        && !adminPayments.some(p => p.order_id === o.id && p.status === 'approved'))
       .reduce((sum, o) => sum + Number(o.amount_paise || 0) / 100, 0);
   const adminOverview = {
-    revenue: Number(adminStats?.revenueApproved ?? fallbackRevenue),
+    // Trust the RPC total only once it carries the reset baseline (0036);
+    // an older RPC would still include pre-reset revenue.
+    revenue: Number(adminStats?.revenueResetAt ? adminStats.revenueApproved : fallbackRevenue),
     pending: Number(adminStats?.pendingPayments ?? adminPayments.filter(p => p.status === 'pending').length),
     orders: Number(adminStats?.orders ?? adminOrders.length),
     students: Number(adminStats?.students ?? adminStudents.filter(x => x.role === 'student').length),
